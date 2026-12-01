@@ -15,7 +15,7 @@
 //! [`Diagnostic`]: crate::validation::Diagnostic
 //! [`OperationOutcome`]: crate::operations::OperationOutcome
 
-use rmcp::model::{CallToolResult, Content};
+use rmcp::model::{CallToolResult, ContentBlock};
 use serde_json::{Map, Value};
 
 use crate::operations::{OperationError, OperationOutcome};
@@ -153,7 +153,7 @@ fn text_and_structured(
     // constructed via a helper and then mutated to attach the second
     // channel. The success helper seeds `is_error = Some(false)`;
     // we override when the result represents a validation failure.
-    let mut result = CallToolResult::success(vec![Content::text(text)]);
+    let mut result = CallToolResult::success(vec![ContentBlock::text(text)]);
     result.structured_content = Some(Value::Object(structured));
     if is_error {
         result.is_error = Some(true);
@@ -162,7 +162,7 @@ fn text_and_structured(
 }
 
 fn tool_error(message: String) -> CallToolResult {
-    CallToolResult::error(vec![Content::text(message)])
+    CallToolResult::error(vec![ContentBlock::text(message)])
 }
 
 /// Coerces a structured payload to an object. Operations are

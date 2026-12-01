@@ -14,7 +14,7 @@ use nb_api::{Config as NbConfig, NbClient, derive_git_notebook_name};
 use rmcp::{
     ErrorData as McpError, ServiceExt,
     handler::server::wrapper::Parameters,
-    model::{CallToolResult, ServerCapabilities, ServerInfo},
+    model::{CallToolResult, ServerCapabilities, ServerConfig},
     tool, tool_handler, tool_router,
     transport::stdio,
 };
@@ -440,8 +440,8 @@ impl McpServer {
 
 #[tool_handler]
 impl rmcp::ServerHandler for McpServer {
-    fn get_info(&self) -> ServerInfo {
-        ServerInfo::new(ServerCapabilities::builder().enable_tools().build())
+    fn get_info(&self) -> ServerConfig {
+        ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
             .with_instructions(
                 "nbspec MCP server wrapping the operations library. \
              Exposes one tool per CLI verb: create, display, validate, \
