@@ -81,4 +81,5 @@ These specialize `@.auxiliary/agents/procedures/notebook.md` for this project:
 
 - Team org, role ownership, signoff policy, and merge workflow: `coordination/general/2`.
 - Reviews go to `reviewer@notebook` unless a packet names another principal; review packets carry base/commit list/validation/contract/concerns. Release rule: CI green before tagging; version bump + changelog ride the release commit; merge --no-ff; never rewrite shared refs. Eric approves push/merge/tag.
+- Consistency holds (bundle-wide, operator 2026-12-01): a hold must name artifact + notebook + single next-edit owner, or it does not gate. Cross-project consistency holds route through Coordinator.
 - Custom MCP servers beyond the template set: `nbspec` (this repo's own server, via `cargo run --release -- serve mcp`). Keep it across template updates.
