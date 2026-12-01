@@ -11,7 +11,7 @@ Nbspec is a Rust CLI and MCP server for notebook-first OpenSpec orchestration. C
 
 - **Language:** Rust 2024 edition, MSRV 1.98; `cargo` for build, test, and release.
 - **Notebook backend:** `nb-api` 0.4.6 Rust client; `nb.sh@7.24.0` in CI.
-- **Surfaces:** `clap` for the CLI grammar; `rmcp` 1.7 with `transport-io` for the MCP server; `tokio` async runtime.
+- **Surfaces:** `clap` for the CLI grammar; `rmcp` 3.12 with `transport-io` for the MCP server; `tokio` async runtime.
 - **Serialization:** `serde`, `serde_json`, `toml`, `schemars` (MCP JSON Schema).
 - **Plumbing:** `anyhow`/`thiserror` (errors); `directories` (platform config); `jiff` (timestamps); `sha2` (provenance hashes); `similar` (unified diffs); `tar`/`zstd` (change archives).
 

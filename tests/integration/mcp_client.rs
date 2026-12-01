@@ -46,6 +46,16 @@ pub(crate) struct McpHarness {
 
 impl McpHarness {
     pub(crate) async fn spawn(fixture: &Fixture) -> Self {
+        let mut harness = Self::spawn_uninitialized(fixture).await;
+        harness.initialize().await;
+        harness
+    }
+
+    /// Spawns the server without running the MCP initialize handshake,
+    /// so tests can prove pre-initialize requests (e.g. the SEP-2575
+    /// `server/discover` probe) are answered instead of terminating
+    /// the server.
+    pub(crate) async fn spawn_uninitialized(fixture: &Fixture) -> Self {
         let mut command = TokioCommand::new(env!("CARGO_BIN_EXE_nbspec"));
         fixture.configure_tokio(&mut command);
         command
@@ -69,10 +79,6 @@ impl McpHarness {
         let stderr_buffer: Arc<Mutex<Vec<u8>>> =
             Arc::new(Mutex::new(Vec::new()));
         let stderr_drain_target = Arc::clone(&stderr_buffer);
-        // Drain the subprocess's stderr into a shared buffer. The
-        // task ends naturally when the subprocess closes its stderr
-        // (i.e., on exit). EOF-on-stdout panic awaits the task
-        // before reading the buffer so all output is captured.
         let stderr_task = tokio::spawn(async move {
             let mut reader = BufReader::new(stderr);
             let mut line = String::new();
@@ -90,16 +96,14 @@ impl McpHarness {
             }
         });
 
-        let mut harness = Self {
+        Self {
             child,
             stdin: Some(stdin),
             stdout: BufReader::new(stdout),
             stderr_buffer,
             stderr_task,
             next_id: AtomicI64::new(1),
-        };
-        harness.initialize().await;
-        harness
+        }
     }
 
     fn next_id(&self) -> i64 {
@@ -117,17 +121,38 @@ impl McpHarness {
         String::from_utf8_lossy(&buffer).into_owned()
     }
 
-    async fn initialize(&mut self) {
-        let initialize = InitializeRequest::new(InitializeRequestParams::new(
-            ClientCapabilities::default(),
-            Implementation::new("nbspec-mcp-itest", "0.0.0"),
-        ));
+    /// Runs the MCP initialize handshake against an uninitialized
+    /// server (see [`McpHarness::spawn_uninitialized`]). Pins the
+    /// legacy 2025-11-25 wire version and asserts the server
+    /// negotiates that version with the tools capability, so the
+    /// suite proves legacy-request parity rather than only the
+    /// SDK-default fallback negotiation.
+    pub(crate) async fn initialize(&mut self) {
+        use rmcp::model::ProtocolVersion;
+        let initialize = InitializeRequest::new(
+            InitializeRequestParams::new(
+                ClientCapabilities::default(),
+                Implementation::new("nbspec-mcp-itest", "0.0.0"),
+            )
+            .with_protocol_version(ProtocolVersion::V_2025_11_25),
+        );
         let id = self.next_id();
         self.send_request(initialize.into(), id).await;
         let response = self.read_response(id).await;
+        let result = response
+            .get("result")
+            .expect("initialize response must contain result");
+        assert_eq!(
+            result.get("protocolVersion").and_then(Value::as_str),
+            Some("2025-11-25"),
+            "server negotiates the requested legacy version: {result}"
+        );
         assert!(
-            response.get("result").is_some(),
-            "initialize response must contain result: {response}"
+            result
+                .get("capabilities")
+                .and_then(|c| c.get("tools"))
+                .is_some(),
+            "negotiated capabilities include tools: {result}"
         );
 
         self.send_notification(InitializedNotification::default().into())
@@ -139,6 +164,30 @@ impl McpHarness {
         self.send_request(
             ListToolsRequest::with_param(PaginatedRequestParams::default())
                 .into(),
+            id,
+        )
+        .await;
+        self.read_response(id).await
+    }
+
+    /// Sends the SEP-2575 `server/discover` probe. The caller decides
+    /// whether to initialize first: pre-initialize probes must be
+    /// answered without terminating the server.
+    pub(crate) async fn discover(&mut self) -> Value {
+        use rmcp::model::{
+            ClientCapabilities, DiscoverRequest, DiscoverRequestParams,
+            Implementation, ProtocolVersion, RequestMetaObject,
+        };
+        let id = self.next_id();
+        let meta = RequestMetaObject::with_client_context(
+            ProtocolVersion::default(),
+            Implementation::new("nbspec-mcp-itest", "0.0.0"),
+            ClientCapabilities::default(),
+        );
+        let mut request = DiscoverRequest::new(DiscoverRequestParams {});
+        request.extensions.insert(meta);
+        self.send_request(
+            rmcp::model::ClientRequest::DiscoverRequest(request),
             id,
         )
         .await;

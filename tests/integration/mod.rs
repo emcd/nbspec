@@ -9,6 +9,8 @@ mod lifecycle;
 #[cfg(all(unix, feature = "live-nb"))]
 mod mcp_client;
 #[cfg(all(unix, feature = "live-nb"))]
+mod mcp_discover;
+#[cfg(all(unix, feature = "live-nb"))]
 mod mcp_lifecycle;
 #[cfg(all(unix, feature = "live-nb"))]
 mod retirement;

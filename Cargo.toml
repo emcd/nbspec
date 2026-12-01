@@ -65,7 +65,7 @@ schemars = "1.0"
 # MCP server framework; macros and the tool-router are default
 # features; `transport-io` enables the stdio transport used by the
 # `nbspec serve mcp` subcommand.
-rmcp = { version = "1.7.0", features = ["transport-io"] }
+rmcp = { version = "3.12.0", features = ["transport-io"] }
 
 # Timestamps for the meta note control plane
 jiff = { version = "0.2", features = ["serde"] }
