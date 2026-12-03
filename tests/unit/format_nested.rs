@@ -260,3 +260,103 @@ fn nested_coedit_refuses_instead_of_silently_dropping() {
         error.message()
     );
 }
+
+#[test]
+#[cfg(unix)]
+fn same_start_coedit_on_distinct_units_refuses() {
+    // Distinct parent and child units sharing one start line:
+    // differently addressed replacements would both splice at
+    // the same line, leaving the later span stale. The blanket
+    // same-start exemption must not pass this through — slot
+    // tracking refuses it as a co-edit.
+    struct SameStartFixture;
+    impl Format for SameStartFixture {
+        fn format_name(&self) -> &'static str {
+            "same-start-fixture"
+        }
+
+        fn normalize_unit_name(&self, name: &str) -> String {
+            MarkdownFormat.normalize_unit_name(name)
+        }
+
+        fn parse_target_units(
+            &self,
+            _content: &str,
+        ) -> Result<Vec<TargetUnit>, nbspec::extension::NamedFailure> {
+            Ok(vec![
+                TargetUnit {
+                    name: "P".to_string(),
+                    raw: "### Requirement: P\nParent body.\n".to_string(),
+                    scenarios: vec![],
+                    start_line: 5,
+                    end_line: 10,
+                },
+                TargetUnit {
+                    name: "P/C".to_string(),
+                    raw: "### Requirement: C\nChild body.\n".to_string(),
+                    scenarios: vec![],
+                    start_line: 5,
+                    end_line: 7,
+                },
+            ])
+        }
+
+        fn parse_delta(
+            &self,
+            content: &str,
+        ) -> Result<DeltaPlan, nbspec::extension::NamedFailure> {
+            MarkdownFormat.parse_delta(content)
+        }
+
+        fn check_delta_coherence(&self, content: &str) -> Result<(), String> {
+            MarkdownFormat.check_delta_coherence(content)
+        }
+
+        fn has_delta_content(&self, content: &str) -> bool {
+            MarkdownFormat.has_delta_content(content)
+        }
+
+        fn reheader_unit(&self, name: &str, current_header: &str) -> String {
+            MarkdownFormat.reheader_unit(name, current_header)
+        }
+
+        fn supports_nested_units(&self) -> bool {
+            true
+        }
+
+        fn document_frame(
+            &self,
+            content: &str,
+        ) -> nbspec::format::DocumentFrame {
+            MarkdownFormat.document_frame(content)
+        }
+
+        fn structural_mask(&self, lines: &[&str]) -> Vec<bool> {
+            MarkdownFormat.structural_mask(lines)
+        }
+    }
+    let target = "# doc\n\n## S\n\n### Requirement: P\nParent body.\nline7\nline8\nline9\nline10\n";
+    let delta = "# doc\n\n## MODIFIED Requirements\n\n### Requirement: P\nNew parent.\n\n### Requirement: P/C\nNew child.\n";
+    let error = match plan_delta_merge_with(
+        &SameStartFixture,
+        delta,
+        Some(target),
+        "doc",
+        false,
+    ) {
+        Ok(applied) => {
+            panic!("same-start co-edit must refuse, merged: {}", applied.body)
+        },
+        Err(error) => error,
+    };
+    assert!(
+        error.message().contains("disjoint"),
+        "refusal names the rule: {}",
+        error.message()
+    );
+    assert!(
+        error.message().contains("same-start"),
+        "refusal names the bypass it closes: {}",
+        error.message()
+    );
+}

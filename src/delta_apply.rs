@@ -17,6 +17,7 @@ use serde::Serialize;
 
 use crate::extension::NamedFailure;
 use crate::format::{DeltaPlan, Format, MarkdownFormat};
+use crate::span_edits::reconcile_span_edits;
 
 pub use crate::grammar::has_requirements_section;
 
@@ -88,11 +89,11 @@ fn push_diagnostic(
 }
 
 impl ApplyFailure {
-    fn incoherent(message: String) -> Self {
+    pub(crate) fn incoherent(message: String) -> Self {
         Self::Incoherent(message)
     }
 
-    fn dangling(message: String) -> Self {
+    pub(crate) fn dangling(message: String) -> Self {
         Self::Dangling(message)
     }
 
@@ -328,10 +329,14 @@ fn apply_onto_existing(
         .iter()
         .map(|rename| (rename.from.as_str(), rename.to.as_str()))
         .collect();
-    // Unified span edits; ties at one start line apply reheaders
-    // first so MODIFIED replacements (which already hold the new
-    // header) win their span.
-    let mut span_edits: Vec<(usize, SpanEdit)> = Vec::new();
+    // Unified span edits as (start line, target slot, edit);
+    // ties at one start line apply reheaders first so MODIFIED
+    // replacements (which already hold the new header) win their
+    // span. The slot distinguishes designed same-unit rename
+    // ties (one block's reheader plus its replacement or
+    // deletion, or chained reheaders converging on one slot)
+    // from same-start co-edits on different units, which refuse.
+    let mut span_edits: Vec<(usize, usize, SpanEdit)> = Vec::new();
     // Original target lines for seam cleanup: deletion seams are
     // resolved here, before any edit mutates the buffer.
     let target_lines: Vec<&str> = target.split('\n').collect();
@@ -411,6 +416,7 @@ fn apply_onto_existing(
                 block.raw.lines().next().unwrap_or(&block.name).to_string();
             span_edits.push((
                 block.start_line,
+                slot,
                 SpanEdit::Reheader(
                     format.reheader_unit(&rename.to, &current_header),
                 ),
@@ -470,7 +476,11 @@ fn apply_onto_existing(
             } else if from > 0 && target_lines[from - 1].trim().is_empty() {
                 from -= 1;
             }
-            span_edits.push((block.start_line, SpanEdit::Delete { from, to }));
+            span_edits.push((
+                block.start_line,
+                slot,
+                SpanEdit::Delete { from, to },
+            ));
         } else {
             if let Some(near) = near_miss(format, &by_name, &order, name, None)
             {
@@ -538,6 +548,7 @@ fn apply_onto_existing(
             let block = &blocks[slot];
             span_edits.push((
                 block.start_line,
+                slot,
                 SpanEdit::Replace(
                     modified.raw.lines().map(str::to_string).collect(),
                     block.end_line,
@@ -567,6 +578,7 @@ fn apply_onto_existing(
                 );
                 span_edits.push((
                     block.start_line,
+                    slot,
                     SpanEdit::Replace(
                         added.raw.lines().map(str::to_string).collect(),
                         block.end_line,
@@ -612,7 +624,7 @@ fn apply_onto_existing(
         }
     }
 
-    reconcile_span_edits(&mut span_edits)?;
+    reconcile_span_edits(&mut span_edits, target)?;
     Ok(AppliedDoc {
         body: recompose(target, span_edits, appended, format),
         warnings: std::mem::take(warnings),
@@ -624,7 +636,12 @@ fn apply_onto_existing(
 /// One surgical edit at a 1-indexed line span. Ties at one start
 /// line apply reheaders first so MODIFIED replacements (which
 /// already hold the new header) win their span.
-enum SpanEdit {
+///
+/// The target slot (index into the parsed target units) travels
+/// with each edit so reconciliation can distinguish designed
+/// same-unit rename ties from same-start co-edits on distinct
+/// units; see [`crate::span_edits::reconcile_span_edits`].
+pub(crate) enum SpanEdit {
     /// Delete a precomputed half-open range. Bounds are fixed at
     /// plan time against the original target lines (including one
     /// adjacent blank for seam cleanup); recompose applies them
@@ -669,117 +686,6 @@ fn typo_error(operation: &str, wanted: &str, near: &str) -> ApplyFailure {
     ))
 }
 
-/// Reconciles span edits before any application: every edit
-/// addresses original coordinates, and two edits covering one
-/// line would apply against different document states (the later
-/// edit's span is stale the moment the earlier one writes).
-/// Same-start edits are the designed exception: rename chains
-/// converge several reheaders onto one slot, a
-/// rename-then-remove lands a reheader under its deletion, and a
-/// rename paired with a MODIFIED of its destination lands a
-/// reheader under its replacement — every other same-start
-/// combination is incoherent before planning ever runs.
-/// Containment drops the contained edit (an ancestor delete or
-/// replace subsumes its descendants). Adjacent-delete seam claims
-/// trim to the boundary. Anything left overlapping refuses
-/// instead of misapplying. Ranges are half-open [start, end): an
-/// edit ending exactly where the next begins is adjacent, not
-/// overlapping.
-fn reconcile_span_edits(
-    edits: &mut Vec<(usize, SpanEdit)>,
-) -> Result<(), ApplyFailure> {
-    // Half-open 0-based [start, end): reheaders occupy their
-    // header line, Replace converts its 1-based inclusive end,
-    // Deletes already carry adjusted 0-based bounds. One
-    // coordinate system throughout: the comparison below never
-    // mixes bases.
-    fn span(start: usize, edit: &SpanEdit) -> (usize, usize) {
-        match edit {
-            SpanEdit::Reheader(_) => (start - 1, start),
-            SpanEdit::Replace(_, end) => (start - 1, *end),
-            SpanEdit::Delete { from, to } => (*from, *to),
-        }
-    }
-    fn overlaps(a: (usize, usize), b: (usize, usize)) -> bool {
-        a.0 < b.1 && b.0 < a.1
-    }
-    fn contains(outer: (usize, usize), inner: (usize, usize)) -> bool {
-        outer.0 <= inner.0 && inner.1 <= outer.1
-    }
-    loop {
-        let mut conflict: Option<(usize, usize)> = None;
-        'scan: for (i, (start, edit)) in edits.iter().enumerate() {
-            let current = span(*start, edit);
-            for (j, (other_start, other_edit)) in edits.iter().enumerate() {
-                if i == j || *start == *other_start {
-                    continue;
-                }
-                if overlaps(current, span(*other_start, other_edit)) {
-                    conflict = Some((i, j));
-                    break 'scan;
-                }
-            }
-        }
-        let Some((i, j)) = conflict else {
-            return Ok(());
-        };
-        // Order by position, not by discovery: the lower edit is
-        // the one that starts first.
-        let (lower, upper) = if edits[i].0 <= edits[j].0 {
-            (i, j)
-        } else {
-            (j, i)
-        };
-        let lower_range = {
-            let (start, edit) = &edits[lower];
-            span(*start, edit)
-        };
-        let upper_range = {
-            let (start, edit) = &edits[upper];
-            span(*start, edit)
-        };
-        // Nesting has no defined composition in one delta:
-        // refuse instead of silently dropping the inner edit.
-        // (The scenario-removal follow-up will define nested
-        // operations; the seam only addresses disjoint units.)
-        if contains(lower_range, upper_range)
-            || contains(upper_range, lower_range)
-        {
-            return Err(ApplyFailure::dangling(
-                "delta operations overlap on the target: nested edits need explicit nested syntax, independent operations must address disjoint spans"
-                    .to_string(),
-            ));
-        }
-        // Partial overlap is only legitimate between adjacent
-        // deletes sharing a seam blank: trim the lower one to the
-        // boundary. Anything else refuses instead of misapplying.
-        let lower_is_delete =
-            matches!(edits[lower].1, SpanEdit::Delete { .. });
-        let upper_is_delete =
-            matches!(edits[upper].1, SpanEdit::Delete { .. });
-        if !(lower_is_delete && upper_is_delete) {
-            return Err(ApplyFailure::dangling(
-                "delta operations overlap on the target: independent operations must address disjoint spans"
-                    .to_string(),
-            ));
-        }
-        let boundary = upper_range.0;
-        match &mut edits[lower].1 {
-            SpanEdit::Delete { to, .. } => {
-                *to = (*to).min(boundary);
-            },
-            _ => unreachable!("lower is a delete"),
-        }
-        let trimmed_empty = match &edits[lower].1 {
-            SpanEdit::Delete { from, to } => *to <= *from,
-            _ => unreachable!("lower is a delete"),
-        };
-        if trimmed_empty {
-            edits.remove(lower);
-        }
-    }
-}
-
 /// Resolves a removal name through applied renames: a removal
 /// naming a rename destination addresses the pre-rename block.
 fn rename_to_from(renamed: &[(String, String)], name: &str) -> Option<String> {
@@ -821,7 +727,7 @@ fn chain_final_in(
 /// normalization ever runs here.
 fn recompose(
     target: &str,
-    span_edits: Vec<(usize, SpanEdit)>,
+    span_edits: Vec<(usize, usize, SpanEdit)>,
     appended: Vec<Vec<String>>,
     format: &dyn Format,
 ) -> String {
@@ -838,9 +744,9 @@ fn recompose(
     let mut edits = span_edits;
     edits.sort_by(|a, b| {
         b.0.cmp(&a.0)
-            .then_with(|| span_edit_order(&a.1).cmp(&span_edit_order(&b.1)))
+            .then_with(|| span_edit_order(&a.2).cmp(&span_edit_order(&b.2)))
     });
-    for (start, edit) in edits {
+    for (start, _, edit) in edits {
         match edit {
             SpanEdit::Reheader(header) => {
                 lines[start - 1] = eol_terminated(header, eol);

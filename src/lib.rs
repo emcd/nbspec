@@ -23,5 +23,6 @@ pub mod rendering;
 pub mod retirement;
 pub mod reviews;
 pub mod schemata;
+pub mod span_edits;
 pub mod validation;
 pub mod worknotes;

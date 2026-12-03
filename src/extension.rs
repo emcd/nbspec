@@ -226,28 +226,44 @@ struct WireDelta {
 const MAX_FRAME_BYTES: u64 = 8 * 1024 * 1024;
 
 /// Owns a spawned extension process and guarantees process-scope
-/// cleanup: dropping the guard kills the whole process group and
+/// cleanup: dropping the guard kills the whole process scope and
 /// reaps the direct child, so descendants holding pipes die with
 /// the request instead of stranding readers or leaking workers.
 /// Every failure path funnels through the drop: transfer errors,
-/// framing errors, timeouts, and refusal construction.
+/// framing errors, timeouts, and refusal construction. The guard
+/// is lifecycle-safe: once the wait loop observes the direct
+/// child has exited (try_wait reaps it), the guard is disarmed
+/// and drop never signals the old group again, so a recycled
+/// group ID is never targeted — including on the normal success
+/// path.
 ///
 /// The reader consumes a bounded prefix and parses the first
 /// complete JSON value from it. Pipe-closing order does not
-/// matter: a lingering pipe only delays the trailing-data check
-/// up to the deadline, never the direct child, and the group
-/// kill closes every writer at once.
+/// matter: the main thread waits on channels with the deadline
+/// (cancellable I/O — a lingering pipe only delays the verdict
+/// up to the deadline, never beyond it), and the scope kill
+/// closes every writer at once so the reader thread unblocks.
 struct ChildGuard {
     child: Option<std::process::Child>,
+    reaped: bool,
 }
 
 impl ChildGuard {
     fn new(child: std::process::Child) -> Self {
-        Self { child: Some(child) }
+        Self {
+            child: Some(child),
+            reaped: false,
+        }
     }
 
     fn inner(&mut self) -> &mut std::process::Child {
         self.child.as_mut().expect("child taken")
+    }
+
+    /// Marks the direct child as already reaped via try_wait:
+    /// drop must not signal the old process scope afterwards.
+    fn mark_reaped(&mut self) {
+        self.reaped = true;
     }
 
     /// Terminates the whole process scope: the direct child and
@@ -264,11 +280,27 @@ impl ChildGuard {
                 libc::kill(-(child.id() as libc::pid_t), libc::SIGKILL)
             };
         }
+        #[cfg(windows)]
+        {
+            // Windows has no process groups: taskkill with /T
+            // terminates the whole tree (the direct child plus
+            // pipe-holding descendants), matching the Unix
+            // scope kill without extra dependencies.
+            let pid = child.id().to_string();
+            let _ = std::process::Command::new("taskkill")
+                .args(["/PID", &pid, "/T", "/F"])
+                .output();
+        }
         let _ = child.kill();
     }
 
     fn reap(&mut self) {
         if let Some(mut child) = self.child.take() {
+            if self.reaped {
+                // Direct child already reaped via try_wait:
+                // never signal the old scope again.
+                return;
+            }
             Self::kill_tree(&mut child);
             let _ = child.wait();
         }
@@ -293,10 +325,11 @@ fn invoke(
     let (program, arguments) = command
         .split_first()
         .ok_or_else(|| ExtensionFailure::Start("empty command".to_string()))?;
-    // Own process group on Unix so the timeout kill reaches the
-    // whole tree, including pipe-holding descendants. Elsewhere
-    // the direct-child kill applies; descendant-held pipes are a
-    // documented platform limitation.
+    // Own process group on Unix so the scope kill reaches the
+    // whole tree, including pipe-holding descendants. On
+    // Windows the scope kill uses taskkill /T for the same tree
+    // coverage; other platforms fall back to the direct-child
+    // kill as best effort.
     let mut spawn = Command::new(program);
     spawn
         .args(arguments)
@@ -374,6 +407,11 @@ fn invoke(
             ExtensionFailure::Start(format!("wait failed: {source}"))
         })? {
             Some(status) => {
+                // try_wait reaps the direct child: disarm the
+                // guard so drop never signals the old scope
+                // again (recycled group IDs stay untouched),
+                // whether the exit was success or failure.
+                child.mark_reaped();
                 if !status.success() {
                     return Err(ExtensionFailure::Exit(status.to_string()));
                 }

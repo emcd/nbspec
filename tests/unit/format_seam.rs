@@ -841,6 +841,85 @@ fn descendant_pipe_holders_die_with_the_request() {
 }
 
 #[test]
+#[cfg(target_os = "linux")]
+fn silent_holder_dies_on_no_reply_timeout() {
+    // No-reply cleanup, proved with a lock: the grandchild holds
+    // an exclusive flock while the direct child hangs without
+    // ever answering. A prompt Timeout followed by an acquirable
+    // lock proves the scope kill reclaimed the silent holder —
+    // the no-output sibling of the descendant-pipe kill test.
+    // Requires flock(1); skips honestly without it.
+    if std::process::Command::new("flock")
+        .arg("--version")
+        .output()
+        .is_err()
+    {
+        eprintln!("SKIP: flock(1) unavailable; cannot prove holder death");
+        return;
+    }
+    let _spawn_guard = extension_spawn_lock();
+    let root = unique_temp_root("format-no-reply-kill");
+    fs::create_dir_all(&root).unwrap();
+    let lock = root.join("silent.lock");
+    let started_path = root.join("holder-started");
+    let script = root.join("vet.sh");
+    std::fs::write(
+        &script,
+        format!(
+            "#!/bin/sh\nread -r request\n( flock \"{lock}\" -c \"touch \"{started}\" ; sleep 30\" ) &\nsleep 30\n",
+            lock = lock.display(),
+            started = started_path.display()
+        ),
+    )
+    .unwrap();
+    let mut permissions = std::fs::metadata(&script).unwrap().permissions();
+    permissions.set_mode(0o755);
+    std::fs::set_permissions(&script, permissions).unwrap();
+    let mut extension = ValidatorExtension::new(
+        "vet".to_string(),
+        vec![script.to_string_lossy().into_owned()],
+    );
+    extension.timeout = std::time::Duration::from_millis(300);
+    let started = std::time::Instant::now();
+    let error = extension.check("# alpha\n").unwrap_err();
+    assert!(
+        matches!(error, nbspec::extension::ExtensionFailure::Timeout),
+        "silent hang times out: {error:?}"
+    );
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(10),
+        "the verdict never waits for the silent holder"
+    );
+    let deadline =
+        std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while !started_path.exists() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "silent holder never started"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    let deadline =
+        std::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        let probe = std::process::Command::new("flock")
+            .arg("-n")
+            .arg(&lock)
+            .arg("true")
+            .status();
+        if probe.map(|status| status.success()).unwrap_or(false) {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "silent holder survived the scope kill"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
 #[cfg(unix)]
 fn registered_parser_adjacent_spans_merge_cleanly() {
     // The reviewer's exact case through a registered parser: the
