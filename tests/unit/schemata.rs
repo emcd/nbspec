@@ -32,7 +32,11 @@ fn default_configuration(root: &std::path::Path) -> Configuration {
         archives: true,
         archive_directory: PathBuf::from("documentation/archives"),
         validators: Vec::new(),
+        project_validators: Vec::new(),
         parsers: Vec::new(),
+        project_parsers: Vec::new(),
+        trust_project_extensions: false,
+        default_format: None,
     }
 }
 
@@ -302,7 +306,11 @@ fn resolution_prefers_explicit_name_over_configuration() {
         archives: true,
         archive_directory: PathBuf::from("documentation/archives"),
         validators: Vec::new(),
+        project_validators: Vec::new(),
         parsers: Vec::new(),
+        project_parsers: Vec::new(),
+        trust_project_extensions: false,
+        default_format: None,
     };
     let schema =
         resolve_schema(Some(SCHEMA_NAME_DEFAULT), &configuration).unwrap();
@@ -674,7 +682,7 @@ fn relative_empty_explicit_directory_keeps_legacy_join() {
 }
 
 #[test]
-fn extension_registrations_concatenate_across_layers() {
+fn extension_registrations_stay_layered_until_trusted() {
     let root = unique_temp_root("configuration-extensions");
     let project_dir = root.join(PROJECT_CONFIGURATION_DIR_DEFAULT);
     fs::create_dir_all(&project_dir).unwrap();
@@ -691,12 +699,23 @@ fn extension_registrations_concatenate_across_layers() {
         ..SettingsDocument::default()
     };
     let configuration = resolve_configuration(&root, global, None).unwrap();
+    // Trusted layer only: the repository registration stays parked.
     let names: Vec<&str> = configuration
         .validators
         .iter()
         .map(|registration| registration.name.as_str())
         .collect();
-    assert_eq!(names, vec!["global-vet", "project-vet"]);
+    assert_eq!(names, vec!["global-vet"]);
+    let project_names: Vec<&str> = configuration
+        .project_validators
+        .iter()
+        .map(|registration| registration.name.as_str())
+        .collect();
+    assert_eq!(project_names, vec!["project-vet"]);
+    // The trust grant comes only from the user-global layer and
+    // defaults off; a repository can never self-authorize.
+    assert!(!configuration.trust_project_extensions);
     assert!(configuration.parsers.is_empty());
+    assert!(configuration.project_parsers.is_empty());
     fs::remove_dir_all(&root).unwrap();
 }

@@ -7,6 +7,7 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::format::MarkdownFormat;
 use crate::merging::{
     MergeError, Refusal, RefusalReason, is_surgical_document,
     plan_document_body,
@@ -191,14 +192,20 @@ pub fn target_status(
         && let Err(failure) =
             crate::delta_apply::check_delta_coherence(&document.content)
     {
-        return Ok(TargetStatus::Unmergeable(failure.message));
+        return Ok(TargetStatus::Unmergeable(failure.message()));
     }
     // State before application: fix target state before hearing
     // about dangling names. Only clean targets plan for comparison.
     match target {
         TargetRead::Absent => {
             // Display never forces: status reflects the unforced plan.
-            match plan_document_body(document, target_path, &target, false) {
+            match plan_document_body(
+                document,
+                target_path,
+                &target,
+                false,
+                &MarkdownFormat,
+            ) {
                 Ok(_) => Ok(TargetStatus::NotMerged),
                 Err(RefusalReason::IncoherentDelta(message))
                 | Err(RefusalReason::DanglingDelta(message)) => {
@@ -215,7 +222,13 @@ pub fn target_status(
             if state != TargetStatus::UpdatePending {
                 return Ok(state);
             }
-            match plan_document_body(document, target_path, &target, false) {
+            match plan_document_body(
+                document,
+                target_path,
+                &target,
+                false,
+                &MarkdownFormat,
+            ) {
                 Ok(planned) => {
                     if planned.skipped {
                         return Ok(TargetStatus::NotMerged);

@@ -124,6 +124,7 @@ fn validator_registry(command: &str) -> ExtensionRegistry {
             name: "vet".to_string(),
             command: vec![command.to_string()],
         }],
+        default_format: None,
     }
 }
 
@@ -187,12 +188,18 @@ impl Format for FixtureFormat {
         MarkdownFormat.normalize_unit_name(name)
     }
 
-    fn parse_target_units(&self, _content: &str) -> Vec<TargetUnit> {
-        self.units.clone()
+    fn parse_target_units(
+        &self,
+        _content: &str,
+    ) -> Result<Vec<TargetUnit>, nbspec::extension::NamedFailure> {
+        Ok(self.units.clone())
     }
 
-    fn parse_delta(&self, _content: &str) -> DeltaPlan {
-        self.delta.clone()
+    fn parse_delta(
+        &self,
+        _content: &str,
+    ) -> Result<DeltaPlan, nbspec::extension::NamedFailure> {
+        Ok(self.delta.clone())
     }
 
     fn check_delta_coherence(&self, content: &str) -> Result<(), String> {
@@ -201,6 +208,10 @@ impl Format for FixtureFormat {
 
     fn has_delta_content(&self, content: &str) -> bool {
         MarkdownFormat.has_delta_content(content)
+    }
+
+    fn reheader_unit(&self, name: &str) -> String {
+        MarkdownFormat.reheader_unit(name)
     }
 
     fn supports_nested_units(&self) -> bool {
@@ -379,6 +390,162 @@ fn extension_protocol_mismatch_refuses() {
     assert!(
         matches!(error, nbspec::extension::ExtensionFailure::Protocol(_)),
         "old protocol refuses: {error:?}"
+    );
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+#[cfg(unix)]
+fn coarse_format_replaces_whole_unit_without_scenario_accounting() {
+    // A format reporting no sub-units applies whole-block
+    // replacement: dropping scenario text the format never
+    // reported is the declared granularity, not a diagnostic.
+    let format = FixtureFormat {
+        units: vec![TargetUnit {
+            name: "Alpha".to_string(),
+            raw: "### Requirement: Alpha\nOld text.\n\n#### Scenario: Old\n- **WHEN** x\n- **THEN** y\n"
+                .to_string(),
+            scenarios: vec![],
+            start_line: 5,
+            end_line: 10,
+        }],
+        delta: DeltaPlan {
+            added: vec![],
+            modified: vec![nbspec::grammar::Requirement {
+                name: "Alpha".to_string(),
+                text: Some("The system SHALL alpha.".to_string()),
+                scenarios: vec![],
+                raw: "### Requirement: Alpha\nThe system SHALL alpha.\n"
+                    .to_string(),
+                line: 5,
+            }],
+            removed: vec![],
+            renamed: vec![],
+            has_delta_content: true,
+        },
+    };
+    assert!(!format.supports_nested_units());
+    let applied = plan_delta_merge_with(
+        &format,
+        "# alpha\n\n## MODIFIED Requirements\n\n### Requirement: Alpha\nThe system SHALL alpha.\n",
+        Some("# alpha\n\n## ADDED Requirements\n\n### Requirement: Alpha\nOld text.\n\n#### Scenario: Old\n- **WHEN** x\n- **THEN** y\n"),
+        "alpha",
+        false,
+    )
+    .expect("coarse modify applies");
+    assert!(
+        applied.diagnostics.is_empty(),
+        "no ScenarioDropped for unreported sub-structure: {:?}",
+        applied.diagnostics
+    );
+    assert!(
+        !applied.body.contains("#### Scenario: Old"),
+        "whole-unit replacement drops the text: {}",
+        applied.body
+    );
+    assert!(applied.body.contains("SHALL alpha."), "new text applied");
+}
+
+#[test]
+#[cfg(unix)]
+fn rename_preserves_slot_body_and_sibling_scope() {
+    // Rename in one document keeps its slot, body, and nested
+    // content; a same-named unit in another document is untouched.
+    let root = unique_temp_root("format-rename-scoping");
+    fs::create_dir_all(&root).unwrap();
+    let doc1 = "# alpha\n\n## ADDED Requirements\n\n### Requirement: Alpha\nBody one.\n\n#### Scenario: Keeps\n- **WHEN** x\n- **THEN** y\n\n### Requirement: Beta\nBody two.\n";
+    let doc2 = "# beta\n\n## ADDED Requirements\n\n### Requirement: Alpha\nOther body.\n";
+    seed_target(&root, "alpha", doc1);
+    seed_target(&root, "beta", doc2);
+    let renaming = "# alpha\n\n## RENAMED Requirements\n\n- FROM: `### Requirement: Alpha`\n- TO: `### Requirement: Alpha2`\n";
+    let noop_beta = "# beta\n\n## ADDED Requirements\n\n### Requirement: Alpha\nOther body.\n";
+    let report = merge_documents(
+        &[document("alpha", renaming), document("beta", noop_beta)],
+        &root,
+        "add-demo",
+        "home",
+        None,
+        false,
+        false,
+        &ExtensionRegistry::native(),
+    )
+    .expect("rename applies");
+    assert_eq!(
+        report.written.len(),
+        2,
+        "rename writes; beta re-stamps under clean succession"
+    );
+    let target_of = |name: &str| {
+        root.join(format!("documentation/specifications/{name}.md"))
+    };
+    let merged = fs::read_to_string(target_of("alpha")).unwrap();
+    let renamed_at = merged.find("### Requirement: Alpha2").expect("renamed");
+    let beta_at = merged.find("### Requirement: Beta").expect("sibling");
+    assert!(
+        renamed_at < beta_at,
+        "renamed unit keeps its slot: {merged}"
+    );
+    assert!(merged.contains("Body one."), "body intact: {merged}");
+    assert!(
+        merged.contains("#### Scenario: Keeps"),
+        "nested content intact: {merged}"
+    );
+    assert!(
+        !merged.contains("### Requirement: Alpha\n"),
+        "old header gone: {merged}"
+    );
+    let other = fs::read_to_string(target_of("beta")).unwrap();
+    assert!(
+        other.contains("### Requirement: Alpha\nOther body."),
+        "same-named unit in the other document untouched: {other}"
+    );
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+#[cfg(unix)]
+fn extension_nonzero_exit_refuses_despite_valid_json() {
+    let root = unique_temp_root("format-exit-status");
+    fs::create_dir_all(&root).unwrap();
+    // Well-formed findings followed by a failed exit: no status
+    // contract exists, so the response cannot be trusted.
+    let script = root.join("vet.sh");
+    std::fs::write(
+        &script,
+        "#!/bin/sh\nread -r request\nprintf '%s\\n' '{\"protocol\":\"nbspec-ext/1\",\"findings\":[]}'\nexit 3\n",
+    )
+    .unwrap();
+    let mut permissions = std::fs::metadata(&script).unwrap().permissions();
+    permissions.set_mode(0o755);
+    std::fs::set_permissions(&script, permissions).unwrap();
+    let extension = ValidatorExtension {
+        name: "vet".to_string(),
+        command: vec![script.to_string_lossy().into_owned()],
+    };
+    let error = extension.check("# alpha\n").unwrap_err();
+    assert!(
+        matches!(error, nbspec::extension::ExtensionFailure::Exit(_)),
+        "non-zero exit refuses: {error:?}"
+    );
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+#[cfg(unix)]
+fn extension_missing_payload_refuses_as_malformed() {
+    let root = unique_temp_root("format-missing-payload");
+    fs::create_dir_all(&root).unwrap();
+    // Version-only response answers no operation.
+    let script =
+        write_fixture(&root, "vet.sh", r##"{"protocol":"nbspec-ext/1"}"##);
+    let extension = ValidatorExtension {
+        name: "vet".to_string(),
+        command: vec![script],
+    };
+    let error = extension.check("# alpha\n").unwrap_err();
+    assert!(
+        matches!(error, nbspec::extension::ExtensionFailure::Malformed(_)),
+        "missing findings refuse: {error:?}"
     );
     fs::remove_dir_all(&root).unwrap();
 }

@@ -152,6 +152,20 @@ pub struct SettingsDocument {
     /// User-registered parser extensions for non-native formats.
     #[serde(default)]
     pub parsers: Vec<ExtensionRegistration>,
+
+    /// Whether repository-local (`general.toml`) extension
+    /// registrations may run. Honored ONLY from user-global
+    /// settings: a repository must never self-authorize its own
+    /// executables. Defaults to false.
+    #[serde(default)]
+    pub trust_project_extensions: bool,
+
+    /// Default parser format for merge planning, naming a
+    /// registered parser. Unset selects native Markdown. A name is
+    /// not a command, so either layer may set it; unknown names
+    /// refuse fail-closed.
+    #[serde(default)]
+    pub default_format: Option<String>,
 }
 
 /// Resolved configuration after layering.
@@ -176,11 +190,30 @@ pub struct Configuration {
     /// paths are repository-relative.
     pub archive_directory: PathBuf,
 
-    /// User-registered validator extensions.
+    /// User-registered validator extensions from the trusted
+    /// (user-global) layer. Repository-local registrations live
+    /// in `project_validators` until explicitly trusted.
     pub validators: Vec<ExtensionRegistration>,
 
-    /// User-registered parser extensions.
+    /// Repository-local validator registrations: inert unless
+    /// `trust_project_extensions` grants them.
+    pub project_validators: Vec<ExtensionRegistration>,
+
+    /// User-registered parser extensions from the trusted
+    /// (user-global) layer.
     pub parsers: Vec<ExtensionRegistration>,
+
+    /// Repository-local parser registrations: inert unless
+    /// `trust_project_extensions` grants them.
+    pub project_parsers: Vec<ExtensionRegistration>,
+
+    /// Whether repository-local extension registrations may run.
+    /// Sourced ONLY from user-global settings.
+    pub trust_project_extensions: bool,
+
+    /// Default parser format naming a registered parser. `None`
+    /// selects native Markdown.
+    pub default_format: Option<String>,
 }
 
 /// Legacy `directories::ProjectDirs::from("", "", "nbspec")` layout
@@ -324,12 +357,19 @@ pub fn resolve_configuration(
         scratch_directory,
         archives: project.archives.or(global.archives).unwrap_or(true),
         archive_directory,
-        validators: global
-            .validators
-            .into_iter()
-            .chain(project.validators)
-            .collect(),
-        parsers: global.parsers.into_iter().chain(project.parsers).collect(),
+        // Trusted layer only. Repository-local registrations stay
+        // inert in project_* until the user-global trust grant.
+        validators: global.validators,
+        project_validators: project.validators,
+        parsers: global.parsers,
+        project_parsers: project.parsers,
+        // Sourced ONLY from the user-global file: a repository
+        // must never self-authorize its own executables. The
+        // project-layer value is ignored entirely.
+        trust_project_extensions: global.trust_project_extensions,
+        // A name is not a command, so either layer may select a
+        // registered parser.
+        default_format: project.default_format.or(global.default_format),
     })
 }
 

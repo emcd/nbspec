@@ -26,7 +26,9 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use crate::format::{DeltaPlan, TargetUnit};
+use crate::format::{
+    DeltaPlan, DocumentFrame, Format, MarkdownFormat, TargetUnit,
+};
 use crate::grammar::{Rename, Requirement};
 
 /// Wire protocol version spoken on every request and response.
@@ -76,12 +78,18 @@ pub struct ValidatorFinding {
 pub enum ExtensionFailure {
     /// The program could not be started.
     Start(String),
-    /// The program exceeded [`EXTENSION_TIMEOUT`].
+    /// Request transfer, response, and process exit exceeded
+    /// [`EXTENSION_TIMEOUT`].
     Timeout,
-    /// Output was not a protocol-conformant response.
+    /// Output was unreadable, empty, or violated the framing or
+    /// payload contract.
     Malformed(String),
     /// The response spoke another protocol version.
     Protocol(String),
+    /// The process exited unsuccessfully. Findings ride a
+    /// successful response and exit; the protocol defines no
+    /// status-code contract, so any other exit refuses.
+    Exit(String),
 }
 
 impl std::fmt::Display for ExtensionFailure {
@@ -96,6 +104,10 @@ impl std::fmt::Display for ExtensionFailure {
             ExtensionFailure::Timeout => {
                 write!(formatter, "timed out after 30s")
             },
+            ExtensionFailure::Exit(detail) => write!(
+                formatter,
+                "exited unsuccessfully ({detail}); findings require a successful response and exit"
+            ),
             ExtensionFailure::Malformed(detail) => {
                 write!(formatter, "malformed output ({detail})")
             },
@@ -116,6 +128,11 @@ pub struct ExtensionRegistry {
     /// Enabled validator extensions, run against every planned
     /// document in registration order.
     pub validators: Vec<ValidatorExtension>,
+    /// Default parser format naming a registered parser. `None`
+    /// selects native Markdown. A name is not a command, so either
+    /// configuration layer may set it; unknown names refuse
+    /// fail-closed.
+    pub default_format: Option<String>,
 }
 
 impl ExtensionRegistry {
@@ -135,12 +152,9 @@ struct WireRequest<'a> {
 #[derive(Deserialize)]
 struct WireResponse {
     protocol: String,
-    #[serde(default)]
-    units: Vec<TargetUnit>,
-    #[serde(default)]
+    units: Option<Vec<TargetUnit>>,
     delta: Option<WireDelta>,
-    #[serde(default)]
-    findings: Vec<ValidatorFinding>,
+    findings: Option<Vec<ValidatorFinding>>,
 }
 
 #[derive(Deserialize)]
@@ -155,13 +169,23 @@ struct WireDelta {
     renamed: Vec<Rename>,
 }
 
-/// Runs `command` with `request` on stdin and parses one JSON
-/// response line from stdout. Carries the extension name for
-/// failure attribution.
+/// Runs `command` with a request on stdin and parses one JSON
+/// response line from stdout, then waits for process exit — all
+/// under a single [`EXTENSION_TIMEOUT`] deadline covering request
+/// transfer, response, and exit. Cleans up (kill plus reap) on
+/// timeout so a hung extension can never wedge a merge.
+///
+/// A non-zero exit refuses even with well-formed output: findings
+/// ride a successful response and exit, and the protocol defines
+/// no status-code contract. The operation's payload must be
+/// present (an empty list is fine); a version-only or
+/// wrong-operation response is malformed.
 fn invoke(
     command: &[String],
+    op: &'static str,
     request: &WireRequest<'_>,
 ) -> Result<WireResponse, ExtensionFailure> {
+    use std::time::Instant;
     let (program, arguments) = command
         .split_first()
         .ok_or_else(|| ExtensionFailure::Start("empty command".to_string()))?;
@@ -174,13 +198,22 @@ fn invoke(
         .map_err(|source| {
             ExtensionFailure::Start(format!("{program}: {source}"))
         })?;
+    let deadline = Instant::now() + EXTENSION_TIMEOUT;
+    let remaining = || deadline.saturating_duration_since(Instant::now());
+    let fail_timeout = |child: &mut std::process::Child| {
+        let _ = child.kill();
+        let _ = child.wait();
+        ExtensionFailure::Timeout
+    };
     let payload = serde_json::to_string(request).expect("request serializes");
     let mut stdin = child.stdin.take().expect("piped stdin");
-    let writer = std::thread::spawn(move || {
+    let (writer_done, writer_wait) = mpsc::channel::<()>();
+    std::thread::spawn(move || {
         let _ = writeln!(stdin, "{payload}");
+        let _ = writer_done.send(());
     });
     let stdout = child.stdout.take().expect("piped stdout");
-    let (sender, receiver) = mpsc::channel();
+    let (line_done, line_wait) = mpsc::channel();
     std::thread::spawn(move || {
         let mut lines = BufReader::new(stdout).lines();
         let mut line = String::new();
@@ -189,15 +222,32 @@ fn invoke(
                 line.push_str(&first);
             })
         });
-        let _ = sender.send((outcome, line));
+        let _ = line_done.send((outcome, line));
     });
-    let _ = writer.join();
-    let (outcome, line) =
-        receiver.recv_timeout(EXTENSION_TIMEOUT).map_err(|_| {
-            let _ = child.kill();
-            ExtensionFailure::Timeout
-        })?;
-    let _ = child.wait();
+    writer_wait
+        .recv_timeout(remaining())
+        .map_err(|_| fail_timeout(&mut child))?;
+    let (outcome, line) = line_wait
+        .recv_timeout(remaining())
+        .map_err(|_| fail_timeout(&mut child))?;
+    loop {
+        match child.try_wait().map_err(|source| {
+            ExtensionFailure::Start(format!("wait failed: {source}"))
+        })? {
+            Some(status) => {
+                if !status.success() {
+                    return Err(ExtensionFailure::Exit(status.to_string()));
+                }
+                break;
+            },
+            None => {
+                if Instant::now() >= deadline {
+                    return Err(fail_timeout(&mut child));
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            },
+        }
+    }
     outcome.map_err(|source| {
         ExtensionFailure::Malformed(format!("unreadable stdout: {source}"))
     })?;
@@ -214,6 +264,24 @@ fn invoke(
             response.protocol
         )));
     }
+    match op {
+        "parse_target_units" if response.units.is_none() => {
+            return Err(ExtensionFailure::Malformed(
+                "response missing `units`".to_string(),
+            ));
+        },
+        "parse_delta" if response.delta.is_none() => {
+            return Err(ExtensionFailure::Malformed(
+                "response missing `delta`".to_string(),
+            ));
+        },
+        "check" if response.findings.is_none() => {
+            return Err(ExtensionFailure::Malformed(
+                "response missing `findings`".to_string(),
+            ));
+        },
+        _ => {},
+    }
     Ok(response)
 }
 
@@ -228,7 +296,8 @@ impl ParserExtension {
             op: "parse_target_units",
             document,
         };
-        invoke(&self.command, &request).map(|response| response.units)
+        invoke(&self.command, "parse_target_units", &request)
+            .map(|response| response.units.expect("payload checked"))
     }
 
     /// Parses delta operations through the extension subprocess.
@@ -241,13 +310,8 @@ impl ParserExtension {
             op: "parse_delta",
             document,
         };
-        invoke(&self.command, &request).map(|response| {
-            let delta = response.delta.unwrap_or(WireDelta {
-                added: Vec::new(),
-                modified: Vec::new(),
-                removed: Vec::new(),
-                renamed: Vec::new(),
-            });
+        invoke(&self.command, "parse_delta", &request).map(|response| {
+            let delta = response.delta.expect("payload checked");
             let has_delta_content = !delta.added.is_empty()
                 || !delta.modified.is_empty()
                 || !delta.removed.is_empty()
@@ -276,6 +340,168 @@ impl ValidatorExtension {
             op: "check",
             document,
         };
-        invoke(&self.command, &request).map(|response| response.findings)
+        invoke(&self.command, "check", &request)
+            .map(|response| response.findings.expect("payload checked"))
+    }
+}
+
+/// A parse failure attributed to the extension that produced
+/// it. Planning surfaces this as a fail-closed refusal naming
+/// the extension.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NamedFailure {
+    /// Extension name for refusal attribution.
+    pub extension: String,
+    /// What went wrong.
+    pub failure: ExtensionFailure,
+}
+
+/// A stdio-backed [`Format`]: units and deltas come from the
+/// parser subprocess (validated for structure before use);
+/// syntax-adjacent behavior (coherence, normalization, masking,
+/// framing, reheadering, granularity) delegates to
+/// [`MarkdownFormat`], so this bridge covers Markdown-syntax
+/// content parsed out of process. A genuinely foreign syntax
+/// implements [`Format`] directly instead.
+pub struct ExtensionFormat<'a> {
+    parser: &'a ParserExtension,
+}
+
+impl<'a> ExtensionFormat<'a> {
+    /// Binds a registered parser as a [`Format`].
+    pub fn new(parser: &'a ParserExtension) -> Self {
+        Self { parser }
+    }
+
+    /// Attributes a parse failure to the bound parser.
+    fn named(&self, failure: ExtensionFailure) -> NamedFailure {
+        NamedFailure {
+            extension: self.parser.name.clone(),
+            failure,
+        }
+    }
+
+    /// Validates subprocess-parsed units before planning uses
+    /// them: names are non-empty, spans are sane and inside the
+    /// document, and exact duplicates refuse here rather than
+    /// indexing out of bounds downstream.
+    fn validate_units(
+        &self,
+        document: &str,
+        units: Vec<TargetUnit>,
+    ) -> Result<Vec<TargetUnit>, NamedFailure> {
+        let lines = document.lines().count().max(1);
+        let mut seen = std::collections::HashSet::new();
+        for unit in &units {
+            if unit.name.is_empty() {
+                return Err(self.named(ExtensionFailure::Malformed(
+                    "unit with empty name".to_string(),
+                )));
+            }
+            if unit.start_line < 1
+                || unit.end_line < unit.start_line
+                || unit.end_line > lines + 1
+            {
+                return Err(self.named(ExtensionFailure::Malformed(format!(
+                    "unit {:?} has span {}..{} outside a {lines}-line document",
+                    unit.name, unit.start_line, unit.end_line
+                ))));
+            }
+            if !seen.insert(unit.name.clone()) {
+                return Err(self.named(ExtensionFailure::Malformed(format!(
+                    "duplicate unit {:?}",
+                    unit.name
+                ))));
+            }
+        }
+        Ok(units)
+    }
+
+    /// Validates a subprocess-parsed delta: every operation names
+    /// a non-empty unit.
+    fn validate_delta(
+        &self,
+        delta: DeltaPlan,
+    ) -> Result<DeltaPlan, NamedFailure> {
+        let non_empty = |what: &str, name: &str| {
+            if name.is_empty() {
+                Err(ExtensionFailure::Malformed(format!(
+                    "{what} with empty name"
+                )))
+            } else {
+                Ok(())
+            }
+        };
+        for req in delta.added.iter().chain(delta.modified.iter()) {
+            non_empty("requirement", &req.name).map_err(|e| self.named(e))?;
+            for scenario in &req.scenarios {
+                non_empty("scenario", &scenario.name)
+                    .map_err(|e| self.named(e))?;
+            }
+        }
+        for name in &delta.removed {
+            non_empty("removed requirement", name)
+                .map_err(|e| self.named(e))?;
+        }
+        for rename in &delta.renamed {
+            non_empty("rename source", &rename.from)
+                .map_err(|e| self.named(e))?;
+            non_empty("rename destination", &rename.to)
+                .map_err(|e| self.named(e))?;
+        }
+        Ok(delta)
+    }
+}
+
+impl<'a> Format for ExtensionFormat<'a> {
+    fn format_name(&self) -> &'static str {
+        "extension"
+    }
+
+    fn normalize_unit_name(&self, name: &str) -> String {
+        MarkdownFormat.normalize_unit_name(name)
+    }
+
+    fn parse_target_units(
+        &self,
+        content: &str,
+    ) -> Result<Vec<TargetUnit>, NamedFailure> {
+        let units = self
+            .parser
+            .parse_target_units(content)
+            .map_err(|failure| self.named(failure))?;
+        self.validate_units(content, units)
+    }
+
+    fn parse_delta(&self, content: &str) -> Result<DeltaPlan, NamedFailure> {
+        let delta = self
+            .parser
+            .parse_delta(content)
+            .map_err(|failure| self.named(failure))?;
+        self.validate_delta(delta)
+    }
+
+    fn check_delta_coherence(&self, content: &str) -> Result<(), String> {
+        MarkdownFormat.check_delta_coherence(content)
+    }
+
+    fn has_delta_content(&self, content: &str) -> bool {
+        MarkdownFormat.has_delta_content(content)
+    }
+
+    fn reheader_unit(&self, name: &str) -> String {
+        MarkdownFormat.reheader_unit(name)
+    }
+
+    fn supports_nested_units(&self) -> bool {
+        MarkdownFormat.supports_nested_units()
+    }
+
+    fn document_frame(&self, content: &str) -> DocumentFrame {
+        MarkdownFormat.document_frame(content)
+    }
+
+    fn structural_mask(&self, lines: &[&str]) -> Vec<bool> {
+        MarkdownFormat.structural_mask(lines)
     }
 }

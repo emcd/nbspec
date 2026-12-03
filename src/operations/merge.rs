@@ -77,7 +77,19 @@ pub async fn merge(
     let notebook_name = resolve_notebook_name(notebook)?;
     let root = project_root();
     let configuration = load_configuration(&root)?;
-    let extensions = extension_registry(&configuration);
+    let (extensions, untrusted) = extension_registry(&configuration);
+    if !untrusted.is_empty() {
+        return Err(OperationError::Merge(
+            crate::merging::MergeError::Refused {
+                refusals: vec![crate::merging::Refusal {
+                    target: change_id.to_string(),
+                    reason: crate::merging::RefusalReason::UntrustedExtensions(
+                        untrusted,
+                    ),
+                }],
+            },
+        ));
+    }
     let folder = change_folder(change_id);
     let notebook_path = client
         .show_notebook_path(Some(notebook_name.as_str()))
@@ -340,10 +352,14 @@ pub async fn merge(
 /// only after the live namespace still matches it.
 /// Builds the third-party extension registry from user-controlled
 /// configuration. Authored proposal content never selects
-/// executables: only registered commands run.
+/// executables: only registered commands run. Repository-local
+/// registrations stay inert unless the user-global
+/// `trust_project_extensions` grant exists; the untrusted names
+/// are returned alongside so the caller refuses before any
+/// planning rather than silently ignoring them.
 fn extension_registry(
     configuration: &crate::configuration::Configuration,
-) -> ExtensionRegistry {
+) -> (ExtensionRegistry, Vec<String>) {
     fn convert(
         registrations: &[ExtensionRegistration],
     ) -> Vec<(String, Vec<String>)> {
@@ -354,18 +370,40 @@ fn extension_registry(
             })
             .collect()
     }
-    ExtensionRegistry {
-        parsers: convert(&configuration.parsers)
+    let mut untrusted: Vec<String> = configuration
+        .project_validators
+        .iter()
+        .map(|registration| format!("validator {}", registration.name))
+        .chain(
+            configuration
+                .project_parsers
+                .iter()
+                .map(|registration| format!("parser {}", registration.name)),
+        )
+        .collect();
+    untrusted.sort();
+    let mut parsers: Vec<(String, Vec<String>)> =
+        convert(&configuration.parsers);
+    let mut validators = convert(&configuration.validators);
+    if configuration.trust_project_extensions {
+        parsers.extend(convert(&configuration.project_parsers));
+        validators.extend(convert(&configuration.project_validators));
+        untrusted.clear();
+    }
+    let registry = ExtensionRegistry {
+        parsers: parsers
             .into_iter()
             .map(|(name, command)| {
                 (name.clone(), ParserExtension { name, command })
             })
             .collect(),
-        validators: convert(&configuration.validators)
+        validators: validators
             .into_iter()
             .map(|(name, command)| ValidatorExtension { name, command })
             .collect(),
-    }
+        default_format: configuration.default_format.clone(),
+    };
+    (registry, untrusted)
 }
 
 fn materialize(

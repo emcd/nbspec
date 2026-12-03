@@ -20,10 +20,11 @@ use std::path::{Path, PathBuf};
 use thiserror::Error;
 
 pub use crate::delta_apply::MergeDiagnostic;
-use crate::delta_apply::plan_delta_merge;
-use crate::extension::ExtensionFailure;
+use crate::delta_apply::{ApplyFailure, plan_delta_merge_with};
 pub use crate::extension::ExtensionRegistry;
-use crate::grammar::{parse_delta_specification, parse_target_blocks};
+use crate::extension::{ExtensionFailure, ExtensionFormat};
+use crate::format::{Format, MarkdownFormat};
+use crate::grammar::parse_delta_specification;
 use crate::provenance;
 use crate::rendering::RenderedDocument;
 
@@ -111,6 +112,11 @@ pub enum RefusalReason {
         source_note: String,
         new_target: String,
     },
+    /// Project settings register extensions without a user trust
+    /// grant. Never force-overridable: either the user-global
+    /// `trust_project_extensions` grant exists or the
+    /// registrations go.
+    UntrustedExtensions(Vec<String>),
     /// A validator extension failed to execute (start, timeout,
     /// malformed output, protocol mismatch). Fail-closed: a failed
     /// check never counts as passing, under `--strict`, `--force`,
@@ -188,6 +194,11 @@ impl std::fmt::Display for RefusalReason {
                     count = diagnostics.len(),
                 )
             },
+            RefusalReason::UntrustedExtensions(names) => write!(
+                formatter,
+                "project settings register extension(s) {} without a user trust grant; set trust_project_extensions in user-global settings to run them, or remove the registrations (--force does not override)",
+                names.join(", ")
+            ),
             RefusalReason::ExtensionFailed { extension, failure } => write!(
                 formatter,
                 "validator extension {extension} failed ({failure}); a failed check never passes (--force and non-strict mode do not override)"
@@ -276,8 +287,9 @@ pub(crate) fn plan_document_body(
     target_path: &str,
     target: &TargetRead,
     overwrite_collisions: bool,
+    format: &dyn Format,
 ) -> Result<PlannedDoc, RefusalReason> {
-    let surgical = is_surgical_document(document);
+    let surgical = format.has_delta_content(&document.content);
     if !surgical {
         return Ok(PlannedDoc {
             new_body: document.content.clone(),
@@ -301,7 +313,8 @@ pub(crate) fn plan_document_body(
         .next()
         .and_then(|file| file.strip_suffix(".md"))
         .unwrap_or(target_path);
-    match plan_delta_merge(
+    match plan_delta_merge_with(
+        format,
         &document.content,
         target_body,
         fallback,
@@ -321,10 +334,17 @@ pub(crate) fn plan_document_body(
                 skipped: applied.skipped,
             })
         },
-        Err(failure) => Err(if failure.incoherent {
-            RefusalReason::IncoherentDelta(failure.message)
-        } else {
-            RefusalReason::DanglingDelta(failure.message)
+        Err(failure) => Err(match failure {
+            ApplyFailure::Incoherent(message) => {
+                RefusalReason::IncoherentDelta(message)
+            },
+            ApplyFailure::Dangling(message) => {
+                RefusalReason::DanglingDelta(message)
+            },
+            ApplyFailure::Extension(named) => RefusalReason::ExtensionFailed {
+                extension: named.extension,
+                failure: named.failure,
+            },
         }),
     }
 }
@@ -390,10 +410,38 @@ pub fn merge_documents(
     } else {
         refusals.extend(stale);
     }
+    // Format resolution: native Markdown unless user configuration
+    // names a registered third-party parser. Unknown names refuse
+    // fail-closed before any planning.
+    let markdown = MarkdownFormat;
+    let override_format: Option<ExtensionFormat> =
+        match &extensions.default_format {
+            None => None,
+            Some(name) => match extensions.parsers.get(name) {
+                Some(parser) => Some(ExtensionFormat::new(parser)),
+                None => {
+                    return Err(MergeError::Refused {
+                        refusals: vec![Refusal {
+                            target: change_id.to_string(),
+                            reason: RefusalReason::ExtensionFailed {
+                                extension: name.clone(),
+                                failure: ExtensionFailure::Start(
+                                    "not registered".to_string(),
+                                ),
+                            },
+                        }],
+                    });
+                },
+            },
+        };
     for document in documents {
         let Some(target_path) = &document.target_path else {
             continue;
         };
+        let format: &dyn Format = override_format
+            .as_ref()
+            .map(|format| format as &dyn Format)
+            .unwrap_or(&markdown);
         let target = read_target_body(project_root, target_path)?;
         if matches!(target, TargetRead::NonFile) {
             refusals.push(Refusal {
@@ -405,13 +453,16 @@ pub fn merge_documents(
         // Coherence before state: target-independent authoring
         // errors refuse before drift, succession, or force are
         // consulted, so authors fix the note first.
-        if is_surgical_document(document)
+        if format.has_delta_content(&document.content)
             && let Err(failure) =
-                crate::delta_apply::check_delta_coherence(&document.content)
+                crate::delta_apply::check_delta_coherence_with(
+                    format,
+                    &document.content,
+                )
         {
             refusals.push(Refusal {
                 target: target_path.clone(),
-                reason: RefusalReason::IncoherentDelta(failure.message),
+                reason: RefusalReason::IncoherentDelta(failure.message()),
             });
             continue;
         }
@@ -435,12 +486,24 @@ pub fn merge_documents(
         // heading: adopt populated targets under `--force`, refuse
         // block-less ones even then (there is nothing to apply
         // onto, and whole-writing a sparse delta note would corrupt).
-        if is_surgical_document(document)
+        if format.has_delta_content(&document.content)
             && matches!(state, TargetStatus::Unmanaged)
         {
             let populated = match &target {
                 TargetRead::Body(body) => {
-                    !parse_target_blocks(body).is_empty()
+                    match format.parse_target_units(body) {
+                        Ok(units) => !units.is_empty(),
+                        Err(named) => {
+                            refusals.push(Refusal {
+                                target: target_path.clone(),
+                                reason: RefusalReason::ExtensionFailed {
+                                    extension: named.extension,
+                                    failure: named.failure,
+                                },
+                            });
+                            continue;
+                        },
+                    }
                 },
                 _ => false,
             };
@@ -503,6 +566,7 @@ pub fn merge_documents(
             target_path,
             &target,
             overwrite_collisions,
+            format,
         ) {
             Ok(planned) => planned,
             Err(reason) => {

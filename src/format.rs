@@ -21,6 +21,7 @@ use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
 
+use crate::extension::NamedFailure;
 use crate::grammar::{
     Rename, Requirement, TargetBlock, UnpairedSide, duplicate_section_kinds,
     find_unpaired_renames, fold_requirement_name, parse_delta_specification,
@@ -95,15 +96,26 @@ pub trait Format {
     /// name unchanged.
     fn normalize_unit_name(&self, name: &str) -> String;
     /// Parses the addressable units of a target document.
-    fn parse_target_units(&self, content: &str) -> Vec<TargetUnit>;
-    /// Parses the delta operations of a delta note.
-    fn parse_delta(&self, content: &str) -> DeltaPlan;
+    /// Subprocess failures and structurally invalid results
+    /// (empty names, out-of-document spans, exact duplicates)
+    /// refuse; planning never applies unchecked structure.
+    fn parse_target_units(
+        &self,
+        content: &str,
+    ) -> Result<Vec<TargetUnit>, NamedFailure>;
+    /// Parses the delta operations of a delta note. Operations
+    /// naming empty units refuse; planning never applies
+    /// unchecked operations.
+    fn parse_delta(&self, content: &str) -> Result<DeltaPlan, NamedFailure>;
     /// Rejects incoherent deltas before any write. Returns the
     /// human-readable diagnostic on failure.
     fn check_delta_coherence(&self, content: &str) -> Result<(), String>;
     /// Reports whether the note carries delta content (surgical
     /// path) or plain content (whole-write path).
     fn has_delta_content(&self, content: &str) -> bool;
+    /// Renders an in-place reheader for a renamed unit. Rename
+    /// preserves the unit's slot; only the header line changes.
+    fn reheader_unit(&self, name: &str) -> String;
     /// Reports whether the format nests sub-units inside units.
     /// Merge applies the finest operation the format reports and
     /// never synthesizes sub-structure.
@@ -129,16 +141,19 @@ impl Format for MarkdownFormat {
         fold_requirement_name(name)
     }
 
-    fn parse_target_units(&self, content: &str) -> Vec<TargetUnit> {
-        parse_target_blocks(content)
+    fn parse_target_units(
+        &self,
+        content: &str,
+    ) -> Result<Vec<TargetUnit>, NamedFailure> {
+        Ok(parse_target_blocks(content)
             .iter()
             .map(TargetUnit::from)
-            .collect()
+            .collect())
     }
 
-    fn parse_delta(&self, content: &str) -> DeltaPlan {
+    fn parse_delta(&self, content: &str) -> Result<DeltaPlan, NamedFailure> {
         let delta = parse_delta_specification(content);
-        DeltaPlan {
+        Ok(DeltaPlan {
             added: delta.added,
             modified: delta.modified,
             removed: delta.removed,
@@ -147,7 +162,7 @@ impl Format for MarkdownFormat {
                 || delta.presence.modified
                 || delta.presence.removed
                 || delta.presence.renamed,
-        }
+        })
     }
 
     fn check_delta_coherence(&self, content: &str) -> Result<(), String> {
@@ -160,6 +175,10 @@ impl Format for MarkdownFormat {
             || presence.modified
             || presence.removed
             || presence.renamed
+    }
+
+    fn reheader_unit(&self, name: &str) -> String {
+        format!("### Requirement: {name}")
     }
 
     fn supports_nested_units(&self) -> bool {
@@ -256,6 +275,21 @@ fn prevalidate(
             .collect(),
         "REMOVED",
     )?;
+    // Scenario names are unique within their containing
+    // requirement (per-scope uniqueness): a repeated scenario
+    // header is an authoring error, never a merge choice.
+    for requirement in delta.added.iter().chain(delta.modified.iter()) {
+        let mut seen: std::collections::HashSet<String> =
+            std::collections::HashSet::new();
+        for scenario in &requirement.scenarios {
+            if !seen.insert(fold_requirement_name(&scenario.name)) {
+                return Err(format!(
+                    "duplicate scenario \"{}\" in \"### Requirement: {}\": scenario names must be unique within their requirement",
+                    scenario.name, requirement.name
+                ));
+            }
+        }
+    }
 
     let added_names: Vec<String> =
         delta.added.iter().map(|req| req.name.clone()).collect();

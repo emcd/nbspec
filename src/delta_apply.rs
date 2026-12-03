@@ -15,6 +15,7 @@ use std::collections::HashMap;
 
 use serde::Serialize;
 
+use crate::extension::NamedFailure;
 use crate::format::{DeltaPlan, Format, MarkdownFormat};
 
 pub use crate::grammar::has_requirements_section;
@@ -52,14 +53,18 @@ pub struct AppliedDoc {
     pub skipped: bool,
 }
 
-/// Why delta planning failed. Both kinds are validation failures:
-/// `--force` overrides drift, never these.
+/// Why delta planning failed. Incoherence and dangling names are
+/// validation failures: `--force` overrides drift, never these.
+/// Extension failures are subprocess failures: fail-closed under
+/// every flag.
 #[derive(Debug)]
-pub struct ApplyFailure {
-    /// True for intra-note incoherence, false for target-application faults.
-    pub incoherent: bool,
-    /// Human-readable diagnostic naming names and lines.
-    pub message: String,
+pub enum ApplyFailure {
+    /// Intra-note incoherence: an authoring error.
+    Incoherent(String),
+    /// A delta operation cannot apply to the target.
+    Dangling(String),
+    /// A third-party parser failed to produce structure.
+    Extension(NamedFailure),
 }
 
 /// Records one preflight diagnostic, keeping the `warnings` string
@@ -84,16 +89,23 @@ fn push_diagnostic(
 
 impl ApplyFailure {
     fn incoherent(message: String) -> Self {
-        Self {
-            incoherent: true,
-            message,
-        }
+        Self::Incoherent(message)
     }
 
     fn dangling(message: String) -> Self {
-        Self {
-            incoherent: false,
-            message,
+        Self::Dangling(message)
+    }
+
+    /// Human-readable diagnostic naming names and lines. Extension
+    /// failures report the parser and the failure kind.
+    pub fn message(&self) -> String {
+        match self {
+            ApplyFailure::Incoherent(message)
+            | ApplyFailure::Dangling(message) => message.clone(),
+            ApplyFailure::Extension(named) => format!(
+                "extension {} failed: {}",
+                named.extension, named.failure
+            ),
         }
     }
 }
@@ -138,7 +150,9 @@ pub fn plan_delta_merge_with(
     overwrite_collisions: bool,
 ) -> Result<AppliedDoc, ApplyFailure> {
     check_delta_coherence_with(format, delta_content)?;
-    let delta = format.parse_delta(delta_content);
+    let delta = format
+        .parse_delta(delta_content)
+        .map_err(ApplyFailure::Extension)?;
 
     let added_names: Vec<String> =
         delta.added.iter().map(|req| req.name.clone()).collect();
@@ -284,7 +298,9 @@ fn apply_onto_existing(
     diagnostics: &mut Vec<MergeDiagnostic>,
     overwrite_collisions: bool,
 ) -> Result<AppliedDoc, ApplyFailure> {
-    let blocks = format.parse_target_units(target);
+    let blocks = format
+        .parse_target_units(target)
+        .map_err(ApplyFailure::Extension)?;
     // Structural refusal before application: duplicate target names
     // (exact or normalized) would apply partially while the twin
     // survives, so the target itself is invalid merge state.
@@ -389,7 +405,7 @@ fn apply_onto_existing(
             }
             span_edits.push((
                 blocks[slot].start_line,
-                SpanEdit::Reheader(format!("### Requirement: {}", rename.to)),
+                SpanEdit::Reheader(format.reheader_unit(&rename.to)),
             ));
             renamed.push((rename.from.clone(), rename.to.clone()));
             pending[index] = false;
@@ -464,17 +480,25 @@ fn apply_onto_existing(
             )));
         };
         let current = &blocks[slot];
-        let missing: Vec<&str> = current
-            .scenarios
-            .iter()
-            .map(String::as_str)
-            .filter(|scenario| {
-                !modified
-                    .scenarios
-                    .iter()
-                    .any(|updated| updated.name == **scenario)
-            })
-            .collect();
+        // Scenario accounting only runs when the format reports
+        // nested sub-units. Coarse formats bottom out at whole-unit
+        // replacement: dropping unreported sub-structure is the
+        // declared granularity, not a diagnostic event.
+        let missing: Vec<&str> = if format.supports_nested_units() {
+            current
+                .scenarios
+                .iter()
+                .map(String::as_str)
+                .filter(|scenario| {
+                    !modified
+                        .scenarios
+                        .iter()
+                        .any(|updated| updated.name == **scenario)
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
         for scenario in &missing {
             push_diagnostic(
                 warnings,
