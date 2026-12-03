@@ -688,13 +688,14 @@ fn typo_error(operation: &str, wanted: &str, near: &str) -> ApplyFailure {
 fn reconcile_span_edits(
     edits: &mut Vec<(usize, SpanEdit)>,
 ) -> Result<(), ApplyFailure> {
-    // Half-open 0-based [start, end): reheaders are points,
-    // Replace converts its 1-based inclusive end, Deletes already
-    // carry adjusted 0-based bounds. One coordinate system
-    // throughout: the comparison below never mixes bases.
+    // Half-open 0-based [start, end): reheaders occupy their
+    // header line, Replace converts its 1-based inclusive end,
+    // Deletes already carry adjusted 0-based bounds. One
+    // coordinate system throughout: the comparison below never
+    // mixes bases.
     fn span(start: usize, edit: &SpanEdit) -> (usize, usize) {
         match edit {
-            SpanEdit::Reheader(_) => (start - 1, start - 1),
+            SpanEdit::Reheader(_) => (start - 1, start),
             SpanEdit::Replace(_, end) => (start - 1, *end),
             SpanEdit::Delete { from, to } => (*from, *to),
         }
