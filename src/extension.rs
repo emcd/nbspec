@@ -21,8 +21,11 @@
 //! fail-closed: a failed check never counts as passing.
 
 use std::collections::HashMap;
+#[cfg(not(windows))]
 use std::io::{Read, Write};
+#[cfg(not(windows))]
 use std::process::{Command, Stdio};
+#[cfg(not(windows))]
 use std::sync::mpsc;
 use std::time::Duration;
 
@@ -175,30 +178,30 @@ impl ExtensionRegistry {
 }
 
 #[derive(Serialize)]
-struct WireRequest<'a> {
-    protocol: &'static str,
-    op: &'static str,
-    document: &'a str,
+pub(crate) struct WireRequest<'a> {
+    pub(crate) protocol: &'static str,
+    pub(crate) op: &'static str,
+    pub(crate) document: &'a str,
 }
 
 #[derive(Deserialize)]
-struct WireResponse {
-    protocol: String,
-    units: Option<Vec<TargetUnit>>,
-    delta: Option<WireDelta>,
-    findings: Option<Vec<ValidatorFinding>>,
+pub(crate) struct WireResponse {
+    pub(crate) protocol: String,
+    pub(crate) units: Option<Vec<TargetUnit>>,
+    pub(crate) delta: Option<WireDelta>,
+    pub(crate) findings: Option<Vec<ValidatorFinding>>,
 }
 
 #[derive(Deserialize)]
-struct WireDelta {
+pub(crate) struct WireDelta {
     #[serde(default)]
-    added: Vec<Requirement>,
+    pub(crate) added: Vec<Requirement>,
     #[serde(default)]
-    modified: Vec<Requirement>,
+    pub(crate) modified: Vec<Requirement>,
     #[serde(default)]
-    removed: Vec<String>,
+    pub(crate) removed: Vec<String>,
     #[serde(default)]
-    renamed: Vec<Rename>,
+    pub(crate) renamed: Vec<Rename>,
 }
 
 /// Runs `command` with a request on stdin and frames exactly one
@@ -222,8 +225,9 @@ struct WireDelta {
 /// Maximum response frame: one line, bounded so untrusted
 /// extensions cannot grow memory without limit. Structured
 /// responses carry parsed units and findings, never document
-/// bodies, so real output stays far below this.
-const MAX_FRAME_BYTES: u64 = 8 * 1024 * 1024;
+/// bodies, so real output stays far below this. Shared with the
+/// Windows invocation path so neither platform drifts the cap.
+pub(crate) const MAX_FRAME_BYTES: u64 = 8 * 1024 * 1024;
 
 /// Owns a spawned extension process and guarantees process-scope
 /// cleanup: dropping the guard kills the whole process scope and
@@ -243,11 +247,16 @@ const MAX_FRAME_BYTES: u64 = 8 * 1024 * 1024;
 /// (cancellable I/O — a lingering pipe only delays the verdict
 /// up to the deadline, never beyond it), and the scope kill
 /// closes every writer at once so the reader thread unblocks.
+///
+/// Unix-only: Windows routes through `extension_windows` (Job
+/// Object scope established at spawn) instead of this guard.
+#[cfg(not(windows))]
 struct ChildGuard {
     child: Option<std::process::Child>,
     reaped: bool,
 }
 
+#[cfg(not(windows))]
 impl ChildGuard {
     fn new(child: std::process::Child) -> Self {
         Self {
@@ -270,27 +279,13 @@ impl ChildGuard {
     /// any descendants it spawned (which otherwise inherit the
     /// pipes and keep them open). Best effort; failures are
     /// ignored because callers already have their verdict.
+    /// Unix-only: the child is its own group leader (see spawn
+    /// below), so a negative-pid kill reaches the whole tree
+    /// including pipe-holding descendants. Windows routes
+    /// through `extension_windows` Job-Object scope instead.
     fn kill_tree(child: &mut std::process::Child) {
-        #[cfg(unix)]
-        {
-            // The child is its own group leader (see spawn
-            // below), so a negative-pid kill reaches the whole
-            // tree including pipe-holding descendants.
-            let _ = unsafe {
-                libc::kill(-(child.id() as libc::pid_t), libc::SIGKILL)
-            };
-        }
-        #[cfg(windows)]
-        {
-            // Windows has no process groups: taskkill with /T
-            // terminates the whole tree (the direct child plus
-            // pipe-holding descendants), matching the Unix
-            // scope kill without extra dependencies.
-            let pid = child.id().to_string();
-            let _ = std::process::Command::new("taskkill")
-                .args(["/PID", &pid, "/T", "/F"])
-                .output();
-        }
+        let _ =
+            unsafe { libc::kill(-(child.id() as libc::pid_t), libc::SIGKILL) };
         let _ = child.kill();
     }
 
@@ -307,12 +302,26 @@ impl ChildGuard {
     }
 }
 
+#[cfg(not(windows))]
 impl Drop for ChildGuard {
     fn drop(&mut self) {
         self.reap();
     }
 }
 
+/// Windows entry point: Job-Object confinement established at
+/// spawn with bounded teardown. See `extension_windows`.
+#[cfg(windows)]
+fn invoke(
+    command: &[String],
+    op: &'static str,
+    request: &WireRequest<'_>,
+    timeout: Duration,
+) -> Result<WireResponse, ExtensionFailure> {
+    crate::extension_windows::invoke_windows(command, op, request, timeout)
+}
+
+#[cfg(not(windows))]
 fn invoke(
     command: &[String],
     op: &'static str,
@@ -325,11 +334,9 @@ fn invoke(
     let (program, arguments) = command
         .split_first()
         .ok_or_else(|| ExtensionFailure::Start("empty command".to_string()))?;
-    // Own process group on Unix so the scope kill reaches the
-    // whole tree, including pipe-holding descendants. On
-    // Windows the scope kill uses taskkill /T for the same tree
-    // coverage; other platforms fall back to the direct-child
-    // kill as best effort.
+    // Own process group so the scope kill reaches the whole
+    // tree, including pipe-holding descendants. (Windows takes
+    // the `invoke` branch above: Job-Object scope at spawn.)
     let mut spawn = Command::new(program);
     spawn
         .args(arguments)

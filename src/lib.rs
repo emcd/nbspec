@@ -10,6 +10,7 @@ pub mod cli;
 pub mod configuration;
 pub mod delta_apply;
 pub mod extension;
+pub mod extension_windows;
 pub mod format;
 pub mod git_env;
 pub mod grammar;

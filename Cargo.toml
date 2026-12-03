@@ -89,6 +89,20 @@ libc = "0.2"
 anyhow = "1.0"
 thiserror = "2.0"
 
+# Windows extension-process confinement (private Job Objects
+# established atomically at spawn, handle-anchored bounded
+# teardown). Windows-only; mirrors the reviewed mcp-revolver
+# process pattern. Never resolved on other platforms.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_System_JobObjects",
+    "Win32_System_Pipes",
+    "Win32_System_Threading",
+] }
+
 [features]
 # Opt-in test support compiled out of default builds: gates the
 # private post-materialization drift-injection seam used by the

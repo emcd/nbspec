@@ -3,6 +3,7 @@ mod changes;
 mod cli;
 mod delta_apply;
 mod delta_merge;
+mod extension_windows;
 mod format_nested;
 mod format_seam;
 mod grammar;
