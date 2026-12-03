@@ -234,3 +234,29 @@ fn nested_scenario_drop_warns_with_parent_identity() {
         applied.body
     );
 }
+
+#[test]
+fn nested_coedit_refuses_instead_of_silently_dropping() {
+    // An ancestor replacement and a descendant modification in
+    // the same delta have no defined composition: the planner
+    // refuses rather than silently dropping the inner edit.
+    let format = NestedFixtureFormat;
+    let delta = "# doc\n\n## MODIFIED Requirements\n\n### Requirement: Group North\nNew parent.\n\n### Requirement: Group North/Item one\nNew child.\n";
+    let error = match plan_delta_merge_with(
+        &format,
+        delta,
+        Some(NESTED_TARGET),
+        "doc",
+        false,
+    ) {
+        Ok(applied) => {
+            panic!("nested co-edit must refuse, merged: {}", applied.body)
+        },
+        Err(error) => error,
+    };
+    assert!(
+        error.message().contains("disjoint"),
+        "refusal names the rule: {}",
+        error.message()
+    );
+}

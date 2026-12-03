@@ -688,18 +688,22 @@ fn typo_error(operation: &str, wanted: &str, near: &str) -> ApplyFailure {
 fn reconcile_span_edits(
     edits: &mut Vec<(usize, SpanEdit)>,
 ) -> Result<(), ApplyFailure> {
-    // Half-open [start, end): reheaders are points, Replace ends
-    // are 1-based inclusive, Deletes already carry 0-based
-    // exclusive bounds.
+    // Half-open 0-based [start, end): reheaders are points,
+    // Replace converts its 1-based inclusive end, Deletes already
+    // carry adjusted 0-based bounds. One coordinate system
+    // throughout: the comparison below never mixes bases.
     fn span(start: usize, edit: &SpanEdit) -> (usize, usize) {
         match edit {
-            SpanEdit::Reheader(_) => (start, start),
-            SpanEdit::Replace(_, end) => (start, end + 1),
+            SpanEdit::Reheader(_) => (start - 1, start - 1),
+            SpanEdit::Replace(_, end) => (start - 1, *end),
             SpanEdit::Delete { from, to } => (*from, *to),
         }
     }
     fn overlaps(a: (usize, usize), b: (usize, usize)) -> bool {
         a.0 < b.1 && b.0 < a.1
+    }
+    fn contains(outer: (usize, usize), inner: (usize, usize)) -> bool {
+        outer.0 <= inner.0 && inner.1 <= outer.1
     }
     loop {
         let mut conflict: Option<(usize, usize)> = None;
@@ -718,6 +722,8 @@ fn reconcile_span_edits(
         let Some((i, j)) = conflict else {
             return Ok(());
         };
+        // Order by position, not by discovery: the lower edit is
+        // the one that starts first.
         let (lower, upper) = if edits[i].0 <= edits[j].0 {
             (i, j)
         } else {
@@ -731,20 +737,21 @@ fn reconcile_span_edits(
             let (start, edit) = &edits[upper];
             span(*start, edit)
         };
-        // Containment drops the contained edit: its effect is
-        // subsumed by the covering edit.
-        if lower_range.0 >= upper_range.0 && lower_range.1 <= upper_range.1 {
-            edits.remove(lower);
-            continue;
-        }
-        if upper_range.0 >= lower_range.0 && upper_range.1 <= lower_range.1 {
-            edits.remove(upper);
-            continue;
+        // Nesting has no defined composition in one delta:
+        // refuse instead of silently dropping the inner edit.
+        // (The scenario-removal follow-up will define nested
+        // operations; the seam only addresses disjoint units.)
+        if contains(lower_range, upper_range)
+            || contains(upper_range, lower_range)
+        {
+            return Err(ApplyFailure::dangling(
+                "delta operations overlap on the target: nested edits need explicit nested syntax, independent operations must address disjoint spans"
+                    .to_string(),
+            ));
         }
         // Partial overlap is only legitimate between adjacent
         // deletes sharing a seam blank: trim the lower one to the
-        // boundary (dropping it if nothing remains). Anything else
-        // refuses instead of misapplying.
+        // boundary. Anything else refuses instead of misapplying.
         let lower_is_delete =
             matches!(edits[lower].1, SpanEdit::Delete { .. });
         let upper_is_delete =
@@ -755,19 +762,18 @@ fn reconcile_span_edits(
                     .to_string(),
             ));
         }
-        let upper_from = upper_range.0;
+        let boundary = upper_range.0;
         match &mut edits[lower].1 {
             SpanEdit::Delete { to, .. } => {
-                *to = (*to).min(upper_from);
+                *to = (*to).min(boundary);
             },
             _ => unreachable!("lower is a delete"),
         }
-        let (lower_from, lower_to) = match &edits[lower].1 {
-            SpanEdit::Delete { from, to } => (*from, *to),
+        let trimmed_empty = match &edits[lower].1 {
+            SpanEdit::Delete { from, to } => *to <= *from,
             _ => unreachable!("lower is a delete"),
         };
-        if lower_to <= lower_from {
-            // Trimmed away entirely; the upper edit already covers it.
+        if trimmed_empty {
             edits.remove(lower);
         }
     }
