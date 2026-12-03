@@ -19,7 +19,7 @@
 //! fail-closed: a failed check never counts as passing.
 
 use std::collections::HashMap;
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::process::{Command, Stdio};
 use std::sync::mpsc;
 use std::time::Duration;
@@ -214,6 +214,42 @@ struct WireDelta {
 /// The operation's payload must be present (an empty list is
 /// fine); a version-only or wrong-operation response is
 /// malformed.
+/// Maximum response frame: one line, bounded so untrusted
+/// extensions cannot grow memory without limit. Structured
+/// responses carry parsed units and findings, never document
+/// bodies, so real output stays far below this.
+const MAX_FRAME_BYTES: u64 = 8 * 1024 * 1024;
+
+/// Owns a spawned extension process and guarantees cleanup:
+/// dropping the guard kills a still-running child and reaps it,
+/// so every post-spawn failure path — transfer errors, framing
+/// errors, timeouts — leaves no process behind. Descendants
+/// that outlive the direct child inherit nothing from us: our
+/// pipe ends close on drop, and their own lifetime is the
+/// supervisor's concern, not the merge's.
+struct ChildGuard {
+    child: Option<std::process::Child>,
+}
+
+impl ChildGuard {
+    fn new(child: std::process::Child) -> Self {
+        Self { child: Some(child) }
+    }
+
+    fn inner(&mut self) -> &mut std::process::Child {
+        self.child.as_mut().expect("child taken")
+    }
+}
+
+impl Drop for ChildGuard {
+    fn drop(&mut self) {
+        if let Some(mut child) = self.child.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
 fn invoke(
     command: &[String],
     op: &'static str,
@@ -224,7 +260,7 @@ fn invoke(
     let (program, arguments) = command
         .split_first()
         .ok_or_else(|| ExtensionFailure::Start("empty command".to_string()))?;
-    let mut child = Command::new(program)
+    let spawned = Command::new(program)
         .args(arguments)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -233,15 +269,11 @@ fn invoke(
         .map_err(|source| {
             ExtensionFailure::Start(format!("{program}: {source}"))
         })?;
+    let mut child = ChildGuard::new(spawned);
     let deadline = Instant::now() + timeout;
     let remaining = || deadline.saturating_duration_since(Instant::now());
-    let fail_timeout = |child: &mut std::process::Child| {
-        let _ = child.kill();
-        let _ = child.wait();
-        ExtensionFailure::Timeout
-    };
     let payload = serde_json::to_string(request).expect("request serializes");
-    let mut stdin = child.stdin.take().expect("piped stdin");
+    let mut stdin = child.inner().stdin.take().expect("piped stdin");
     let (writer_done, writer_wait) = mpsc::channel();
     std::thread::spawn(move || {
         let transferred = writeln!(stdin, "{payload}")
@@ -250,20 +282,20 @@ fn invoke(
         let _ = writer_done.send(transferred);
         // stdin drops here: the child sees EOF after the request.
     });
-    let stdout = child.stdout.take().expect("piped stdout");
+    let stdout = child.inner().stdout.take().expect("piped stdout");
     let (frame_done, frame_wait) = mpsc::channel();
     std::thread::spawn(move || {
-        let mut lines = BufReader::new(stdout).lines();
+        let mut lines = BufReader::new(stdout.take(MAX_FRAME_BYTES)).lines();
         let mut line = String::new();
         let outcome = lines.next().map_or(Ok(()), |result| {
             result.map(|first| {
                 line.push_str(&first);
             })
         });
-        // Exactly one frame: anything after the first line —
-        // including a second line that never arrives before EOF —
-        // resolves here. EOF (None) is clean; a second line is
-        // trailing output and malformed.
+        // Exactly one frame: anything after the first line is
+        // trailing output and malformed; EOF is clean. A second
+        // line that never arrives resolves by the caller's
+        // deadline, never by waiting on the child.
         let trailing = match outcome {
             Err(source) => Err(format!("unreadable stdout: {source}")),
             Ok(()) => match lines.next() {
@@ -280,14 +312,14 @@ fn invoke(
     });
     writer_wait
         .recv_timeout(remaining())
-        .map_err(|_| fail_timeout(&mut child))?
+        .map_err(|_| ExtensionFailure::Timeout)?
         .map_err(ExtensionFailure::Malformed)?;
     let (trailing, line) = frame_wait
         .recv_timeout(remaining())
-        .map_err(|_| fail_timeout(&mut child))?;
+        .map_err(|_| ExtensionFailure::Timeout)?;
     trailing.map_err(ExtensionFailure::Malformed)?;
     loop {
-        match child.try_wait().map_err(|source| {
+        match child.inner().try_wait().map_err(|source| {
             ExtensionFailure::Start(format!("wait failed: {source}"))
         })? {
             Some(status) => {
@@ -298,7 +330,7 @@ fn invoke(
             },
             None => {
                 if Instant::now() >= deadline {
-                    return Err(fail_timeout(&mut child));
+                    return Err(ExtensionFailure::Timeout);
                 }
                 std::thread::sleep(Duration::from_millis(10));
             },
@@ -437,46 +469,83 @@ impl<'a> ExtensionFormat<'a> {
     }
 
     /// Validates subprocess-parsed units before planning uses
-    /// them: names are non-empty, spans are sane, ordered, and
-    /// non-overlapping inside the actual line model, and exact
-    /// duplicates refuse here rather than indexing out of bounds
-    /// downstream.
+    /// them: names are non-empty and addressable, spans are sane
+    /// against the actual line model, and sibling scopes are
+    /// ordered and non-overlapping. Nested units are addressed by
+    /// path (`Parent/Child`): every nested unit's parent path must
+    /// exist as a unit, and the child's span must sit inside the
+    /// parent's. Duplicates refuse here rather than indexing out
+    /// of bounds downstream.
     fn validate_units(
         &self,
         document: &str,
         units: Vec<TargetUnit>,
     ) -> Result<Vec<TargetUnit>, NamedFailure> {
         let lines = document.split('\n').count();
-        let mut seen = std::collections::HashSet::new();
-        let mut previous_end = 0;
+        let malformed =
+            |detail: String| self.named(ExtensionFailure::Malformed(detail));
+        let mut seen: std::collections::HashSet<String> =
+            std::collections::HashSet::new();
+        let mut by_path: HashMap<&str, &TargetUnit> = HashMap::new();
         for unit in &units {
             if unit.name.is_empty() {
-                return Err(self.named(ExtensionFailure::Malformed(
-                    "unit with empty name".to_string(),
-                )));
+                return Err(malformed("unit with empty name".to_string()));
             }
             if unit.start_line < 1
                 || unit.end_line < unit.start_line
                 || unit.end_line > lines
             {
-                return Err(self.named(ExtensionFailure::Malformed(format!(
+                return Err(malformed(format!(
                     "unit {:?} has span {}..{} outside a {lines}-line document",
                     unit.name, unit.start_line, unit.end_line
-                ))));
+                )));
             }
-            if unit.start_line <= previous_end {
-                return Err(self.named(ExtensionFailure::Malformed(format!(
-                    "unit {:?} overlaps or precedes the previous unit",
-                    unit.name
-                ))));
-            }
-            previous_end = unit.end_line;
             if !seen.insert(unit.name.clone()) {
-                return Err(self.named(ExtensionFailure::Malformed(format!(
+                return Err(malformed(format!(
                     "duplicate unit {:?}",
                     unit.name
-                ))));
+                )));
             }
+            by_path.insert(unit.name.as_str(), unit);
+        }
+        for unit in &units {
+            if let Some(slash) = unit.name.rfind('/') {
+                let parent = &unit.name[..slash];
+                match by_path.get(parent) {
+                    None => {
+                        return Err(malformed(format!(
+                            "unit {:?} names missing parent {:?}",
+                            unit.name, parent
+                        )));
+                    },
+                    Some(container) => {
+                        if unit.start_line < container.start_line
+                            || unit.end_line > container.end_line
+                        {
+                            return Err(malformed(format!(
+                                "unit {:?} escapes its parent {:?} span",
+                                unit.name, parent
+                            )));
+                        }
+                    },
+                }
+            }
+        }
+        let mut ends: HashMap<String, usize> = HashMap::new();
+        for unit in &units {
+            let scope = match unit.name.rfind('/') {
+                Some(slash) => unit.name[..slash].to_string(),
+                None => String::new(),
+            };
+            if let Some(previous) = ends.get(&scope)
+                && unit.start_line <= *previous
+            {
+                return Err(malformed(format!(
+                    "unit {:?} overlaps or precedes its sibling scope",
+                    unit.name
+                )));
+            }
+            ends.insert(scope, unit.end_line);
         }
         Ok(units)
     }
@@ -559,8 +628,8 @@ impl<'a> Format for ExtensionFormat<'a> {
         MarkdownFormat.has_delta_content(content)
     }
 
-    fn reheader_unit(&self, name: &str) -> String {
-        MarkdownFormat.reheader_unit(name)
+    fn reheader_unit(&self, name: &str, _current_header: &str) -> String {
+        MarkdownFormat.reheader_unit(name, _current_header)
     }
 
     fn supports_nested_units(&self) -> bool {

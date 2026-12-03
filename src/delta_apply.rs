@@ -403,9 +403,14 @@ fn apply_onto_existing(
             {
                 *key = rename.to.clone();
             }
+            let block = &blocks[slot];
+            let current_header =
+                block.raw.lines().next().unwrap_or(&block.name).to_string();
             span_edits.push((
-                blocks[slot].start_line,
-                SpanEdit::Reheader(format.reheader_unit(&rename.to)),
+                block.start_line,
+                SpanEdit::Reheader(
+                    format.reheader_unit(&rename.to, &current_header),
+                ),
             ));
             renamed.push((rename.from.clone(), rename.to.clone()));
             pending[index] = false;

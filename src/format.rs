@@ -121,7 +121,11 @@ pub trait Format {
     fn has_delta_content(&self, content: &str) -> bool;
     /// Renders an in-place reheader for a renamed unit. Rename
     /// preserves the unit's slot; only the header line changes.
-    fn reheader_unit(&self, name: &str) -> String;
+    /// `current_header` is the unit's existing header line: flat
+    /// formats ignore it and emit their canonical header, while
+    /// nested formats preserve the line's structural marker so a
+    /// nested unit keeps its level.
+    fn reheader_unit(&self, name: &str, current_header: &str) -> String;
     /// Reports whether the format nests sub-units inside units.
     /// Merge applies the finest operation the format reports and
     /// never synthesizes sub-structure.
@@ -173,7 +177,7 @@ impl Format for MarkdownFormat {
             || presence.renamed
     }
 
-    fn reheader_unit(&self, name: &str) -> String {
+    fn reheader_unit(&self, name: &str, _current_header: &str) -> String {
         format!("### Requirement: {name}")
     }
 
