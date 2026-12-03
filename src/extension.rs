@@ -6,7 +6,9 @@
 //! content never selects executables: registration lives in
 //! user-controlled configuration (or test fixtures) only.
 //!
-//! Wire shape (both directions, one JSON object per line):
+//! Wire shape: one JSON request object per invocation on stdin;
+//! one JSON response value on stdout followed by end of stream.
+//! Trailing non-whitespace after the first value is malformed.
 //!
 //! - Request: `{"protocol":"nbspec-ext/1","op":...,"document":...}`
 //! - Parser response: `{"protocol":"nbspec-ext/1","units":[...]}` or
@@ -223,13 +225,18 @@ struct WireDelta {
 /// bodies, so real output stays far below this.
 const MAX_FRAME_BYTES: u64 = 8 * 1024 * 1024;
 
-/// Owns a spawned extension process and guarantees cleanup:
-/// dropping the guard kills a still-running child and reaps it,
-/// so every post-spawn failure path — transfer errors, framing
-/// errors, timeouts — leaves no process behind. Descendants
-/// that outlive the direct child inherit nothing from us: our
-/// pipe ends close on drop, and their own lifetime is the
-/// supervisor's concern, not the merge's.
+/// Owns a spawned extension process and guarantees process-scope
+/// cleanup: dropping the guard kills the whole process group and
+/// reaps the direct child, so descendants holding pipes die with
+/// the request instead of stranding readers or leaking workers.
+/// Every failure path funnels through the drop: transfer errors,
+/// framing errors, timeouts, and refusal construction.
+///
+/// The reader consumes a bounded prefix and parses the first
+/// complete JSON value from it. Pipe-closing order does not
+/// matter: a lingering pipe only delays the trailing-data check
+/// up to the deadline, never the direct child, and the group
+/// kill closes every writer at once.
 struct ChildGuard {
     child: Option<std::process::Child>,
 }
@@ -242,14 +249,35 @@ impl ChildGuard {
     fn inner(&mut self) -> &mut std::process::Child {
         self.child.as_mut().expect("child taken")
     }
+
+    /// Terminates the whole process scope: the direct child and
+    /// any descendants it spawned (which otherwise inherit the
+    /// pipes and keep them open). Best effort; failures are
+    /// ignored because callers already have their verdict.
+    fn kill_tree(child: &mut std::process::Child) {
+        #[cfg(unix)]
+        {
+            // The child is its own group leader (see spawn
+            // below), so a negative-pid kill reaches the whole
+            // tree including pipe-holding descendants.
+            let _ = unsafe {
+                libc::kill(-(child.id() as libc::pid_t), libc::SIGKILL)
+            };
+        }
+        let _ = child.kill();
+    }
+
+    fn reap(&mut self) {
+        if let Some(mut child) = self.child.take() {
+            Self::kill_tree(&mut child);
+            let _ = child.wait();
+        }
+    }
 }
 
 impl Drop for ChildGuard {
     fn drop(&mut self) {
-        if let Some(mut child) = self.child.take() {
-            let _ = child.kill();
-            let _ = child.wait();
-        }
+        self.reap();
     }
 }
 
@@ -259,19 +287,27 @@ fn invoke(
     request: &WireRequest<'_>,
     timeout: Duration,
 ) -> Result<WireResponse, ExtensionFailure> {
+    #[cfg(unix)]
+    use std::os::unix::process::CommandExt as _;
     use std::time::Instant;
     let (program, arguments) = command
         .split_first()
         .ok_or_else(|| ExtensionFailure::Start("empty command".to_string()))?;
-    let spawned = Command::new(program)
+    // Own process group on Unix so the timeout kill reaches the
+    // whole tree, including pipe-holding descendants. Elsewhere
+    // the direct-child kill applies; descendant-held pipes are a
+    // documented platform limitation.
+    let mut spawn = Command::new(program);
+    spawn
         .args(arguments)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|source| {
-            ExtensionFailure::Start(format!("{program}: {source}"))
-        })?;
+        .stderr(Stdio::null());
+    #[cfg(unix)]
+    spawn.process_group(0);
+    let spawned = spawn.spawn().map_err(|source| {
+        ExtensionFailure::Start(format!("{program}: {source}"))
+    })?;
     let mut child = ChildGuard::new(spawned);
     let deadline = Instant::now() + timeout;
     let remaining = || deadline.saturating_duration_since(Instant::now());

@@ -23,10 +23,12 @@ use nbspec::provenance;
 use nbspec::rendering::RenderedDocument;
 
 fn unique_temp_root(label: &str) -> PathBuf {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT_ID: AtomicU64 = AtomicU64::new(0);
     let unique = format!(
-        "{label}-{}-{:?}-{}",
+        "{label}-{}-{}-{}",
         std::process::id(),
-        std::thread::current().id(),
+        NEXT_ID.fetch_add(1, Ordering::SeqCst),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
@@ -730,21 +732,16 @@ fn adjacent_units_with_blank_seam_and_unterminated_tail_merge_cleanly() {
 fn descendant_holding_the_pipe_does_not_wedge_merge() {
     // The direct child answers and exits, but a backgrounded
     // grandchild keeps stdout open: the frame is complete but no
-    // EOF arrives, so the unified deadline — not the grandchild —
-    // decides. The verdict must arrive promptly, and the
-    // descendant must run its independent course afterwards
-    // (proving cleanup targeted only the direct child).
+    // EOF arrives, so the unified deadline decides, not the
+    // descendant. The verdict must arrive promptly rather than
+    // waiting for it.
     let _spawn_guard = extension_spawn_lock();
     let root = unique_temp_root("format-descendant-pipe");
     fs::create_dir_all(&root).unwrap();
-    let marker = root.join("grandchild-done");
     let script = root.join("vet.sh");
     std::fs::write(
         &script,
-        format!(
-            "#!/bin/sh\nread -r request\n( sleep 2; touch \"{}\" ) &\nprintf '%s\\n' '{{\"protocol\":\"nbspec-ext/1\",\"findings\":[]}}'\nexit 0\n",
-            marker.display()
-        ),
+        "#!/bin/sh\nread -r request\n( sleep 2 ) &\nprintf '%s\\n' '{\"protocol\":\"nbspec-ext/1\",\"findings\":[]}'\nexit 0\n",
     )
     .unwrap();
     let mut permissions = std::fs::metadata(&script).unwrap().permissions();
@@ -765,17 +762,80 @@ fn descendant_holding_the_pipe_does_not_wedge_merge() {
         started.elapsed() < std::time::Duration::from_secs(2),
         "the verdict never waits for the descendant"
     );
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn descendant_pipe_holders_die_with_the_request() {
+    // Process-scope cleanup, proved with a lock: the grandchild
+    // holds an exclusive flock while sleeping. A prompt Timeout
+    // followed by an acquirable lock proves the group kill
+    // reclaimed the pipe holder instead of stranding it. Requires
+    // flock(1); skips honestly without it.
+    if std::process::Command::new("flock")
+        .arg("--version")
+        .output()
+        .is_err()
+    {
+        eprintln!("SKIP: flock(1) unavailable; cannot prove holder death");
+        return;
+    }
+    let _spawn_guard = extension_spawn_lock();
+    let root = unique_temp_root("format-descendant-kill");
+    fs::create_dir_all(&root).unwrap();
+    let lock = root.join("pipe.lock");
+    let started_path = root.join("holder-started");
+    let script = root.join("vet.sh");
+    std::fs::write(
+        &script,
+        format!(
+            "#!/bin/sh\nread -r request\n( flock \"{lock}\" -c \"touch \"{started}\" ; sleep 30\" ) &\nprintf '%s\\n' '{{\"protocol\":\"nbspec-ext/1\",\"findings\":[]}}'\nexit 0\n",
+            lock = lock.display(),
+            started = started_path.display()
+        ),
+    )
+    .unwrap();
+    let mut permissions = std::fs::metadata(&script).unwrap().permissions();
+    permissions.set_mode(0o755);
+    std::fs::set_permissions(&script, permissions).unwrap();
+    let mut extension = ValidatorExtension::new(
+        "vet".to_string(),
+        vec![script.to_string_lossy().into_owned()],
+    );
+    extension.timeout = std::time::Duration::from_millis(300);
+    let error = extension.check("# alpha\n").unwrap_err();
+    assert!(
+        matches!(error, nbspec::extension::ExtensionFailure::Timeout),
+        "open pipe after the frame times out: {error:?}"
+    );
+    // The holder must have started (it is the only remaining pipe
+    // writer), and then it must die with the request's scope.
+    let deadline =
+        std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while !started_path.exists() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "pipe holder never started"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
     let deadline =
         std::time::Instant::now() + std::time::Duration::from_secs(10);
     loop {
-        if marker.exists() {
+        let probe = std::process::Command::new("flock")
+            .arg("-n")
+            .arg(&lock)
+            .arg("true")
+            .status();
+        if probe.map(|status| status.success()).unwrap_or(false) {
             break;
         }
         assert!(
             std::time::Instant::now() < deadline,
-            "grandchild never ran its course"
+            "descendant survived the group kill"
         );
-        std::thread::sleep(std::time::Duration::from_millis(50));
+        std::thread::sleep(std::time::Duration::from_millis(100));
     }
     fs::remove_dir_all(&root).unwrap();
 }
