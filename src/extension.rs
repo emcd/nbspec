@@ -19,7 +19,7 @@
 //! fail-closed: a failed check never counts as passing.
 
 use std::collections::HashMap;
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{Read, Write};
 use std::process::{Command, Stdio};
 use std::sync::mpsc;
 use std::time::Duration;
@@ -199,14 +199,17 @@ struct WireDelta {
     renamed: Vec<Rename>,
 }
 
-/// Runs `command` with a request on stdin, reads exactly one JSON
-/// response line, requires end-of-stream (no trailing frames),
-/// then waits for process exit — all under one `timeout`
-/// deadline covering transfer, response, and exit. Cleans up
-/// (kill plus reap) on timeout so a hung extension can never
-/// wedge a merge; late pipe workers find closed ends and exit
-/// on their own.
+/// Runs `command` with a request on stdin and frames exactly one
+/// JSON response value from stdout, then waits for process exit —
+/// all under one `timeout` deadline covering transfer, response,
+/// and exit. Cleans up (kill plus reap) on timeout via guard
+/// drop, so no failure path leaves a process behind: worker
+/// threads own no handles the guard does not close, and a
+/// descendant-held pipe resolves by the same deadline rather
+/// than wedging the merge.
 ///
+/// The frame is size-bounded well below memory pressure: anything
+/// past the cap refuses without treating the cap as stream EOF.
 /// Transfer errors refuse: a child that closes stdin without
 /// reading never saw the request. A non-zero exit refuses even
 /// with well-formed output: findings ride a successful response
@@ -285,39 +288,51 @@ fn invoke(
     let stdout = child.inner().stdout.take().expect("piped stdout");
     let (frame_done, frame_wait) = mpsc::channel();
     std::thread::spawn(move || {
-        let mut lines = BufReader::new(stdout.take(MAX_FRAME_BYTES)).lines();
-        let mut line = String::new();
-        let outcome = lines.next().map_or(Ok(()), |result| {
-            result.map(|first| {
-                line.push_str(&first);
-            })
-        });
-        // Exactly one frame: anything after the first line is
-        // trailing output and malformed; EOF is clean. A second
-        // line that never arrives resolves by the caller's
-        // deadline, never by waiting on the child.
-        let trailing = match outcome {
-            Err(source) => Err(format!("unreadable stdout: {source}")),
-            Ok(()) => match lines.next() {
-                None => Ok(()),
-                Some(Ok(_)) => {
-                    Err("trailing output after response".to_string())
-                },
-                Some(Err(source)) => {
-                    Err(format!("unreadable stdout: {source}"))
-                },
-            },
-        };
-        let _ = frame_done.send((trailing, line));
+        // Bounded read: at most one frame plus one byte. Hitting
+        // the cap is itself malformed — the cap is a limit, never
+        // a synthetic EOF — so a valid prefix padded past it can
+        // never pass while trailing bytes go unread.
+        let mut capped = stdout.take(MAX_FRAME_BYTES + 1);
+        let mut buf = Vec::new();
+        let outcome = capped.read_to_end(&mut buf).map(|_| buf);
+        let _ = frame_done.send(outcome);
     });
-    writer_wait
-        .recv_timeout(remaining())
-        .map_err(|_| ExtensionFailure::Timeout)?
-        .map_err(ExtensionFailure::Malformed)?;
-    let (trailing, line) = frame_wait
+    let transferred = writer_wait
         .recv_timeout(remaining())
         .map_err(|_| ExtensionFailure::Timeout)?;
-    trailing.map_err(ExtensionFailure::Malformed)?;
+    transferred.map_err(ExtensionFailure::Malformed)?;
+    let received = frame_wait
+        .recv_timeout(remaining())
+        .map_err(|_| ExtensionFailure::Timeout)?;
+    let buf = received.map_err(|source: std::io::Error| {
+        ExtensionFailure::Malformed(format!("unreadable stdout: {source}"))
+    })?;
+    if buf.len() > MAX_FRAME_BYTES as usize {
+        return Err(ExtensionFailure::Malformed(format!(
+            "response frame exceeds {MAX_FRAME_BYTES} bytes"
+        )));
+    }
+    // Frame exactly one JSON value, then require end of stream:
+    // anything but trailing whitespace after the value is
+    // trailing output and malformed. A missing trailing newline
+    // is fine — EOF delimits the frame.
+    let mut stream = serde_json::Deserializer::from_slice(&buf).into_iter();
+    let response: WireResponse = match stream.next() {
+        None => {
+            return Err(ExtensionFailure::Malformed(
+                "empty stdout".to_string(),
+            ));
+        },
+        Some(result) => result.map_err(|source| {
+            ExtensionFailure::Malformed(format!("invalid JSON: {source}"))
+        })?,
+    };
+    let rest = &buf[stream.byte_offset()..];
+    if rest.iter().any(|byte| !byte.is_ascii_whitespace()) {
+        return Err(ExtensionFailure::Malformed(
+            "trailing output after response".to_string(),
+        ));
+    }
     loop {
         match child.inner().try_wait().map_err(|source| {
             ExtensionFailure::Start(format!("wait failed: {source}"))
@@ -336,13 +351,6 @@ fn invoke(
             },
         }
     }
-    if line.trim().is_empty() {
-        return Err(ExtensionFailure::Malformed("empty stdout".to_string()));
-    }
-    let response: WireResponse =
-        serde_json::from_str(line.trim()).map_err(|source| {
-            ExtensionFailure::Malformed(format!("invalid JSON: {source}"))
-        })?;
     if response.protocol != PROTOCOL_VERSION {
         return Err(ExtensionFailure::Protocol(format!(
             "expected {PROTOCOL_VERSION}, got {}",

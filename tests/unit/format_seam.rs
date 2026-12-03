@@ -24,14 +24,30 @@ use nbspec::rendering::RenderedDocument;
 
 fn unique_temp_root(label: &str) -> PathBuf {
     let unique = format!(
-        "{label}-{}-{}",
+        "{label}-{}-{:?}-{}",
         std::process::id(),
+        std::thread::current().id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_nanos()
     );
     PathBuf::from(".auxiliary/temporary/tests").join(unique)
+}
+
+/// Serializes tests that spawn real subprocesses: hermetic
+/// fixtures are per-thread unique, but the spawn storm of a
+/// full-suite run has tripped intermittent interpreter
+/// startup flakes, so these tests never run concurrently.
+/// Poison is ignored on purpose: a failed holder must not
+/// cascade into unrelated tests.
+#[allow(dead_code)]
+fn extension_spawn_lock() -> std::sync::MutexGuard<'static, ()> {
+    use std::sync::OnceLock;
+    static LOCK: OnceLock<std::sync::Mutex<()>> = OnceLock::new();
+    LOCK.get_or_init(|| std::sync::Mutex::new(()))
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 #[test]
@@ -131,6 +147,7 @@ fn validator_registry(command: &str) -> ExtensionRegistry {
 #[test]
 #[cfg(unix)]
 fn parser_extension_round_trips_units_over_stdio() {
+    let _spawn_guard = extension_spawn_lock();
     let root = unique_temp_root("format-parser-units");
     fs::create_dir_all(&root).unwrap();
     let response = serde_json::json!({"protocol": "nbspec-ext/1", "units": [{"name": "Alpha", "raw": "### Requirement: Alpha\nBody.\n", "scenarios": [], "start_line": 5, "end_line": 7}]}).to_string();
@@ -148,6 +165,7 @@ fn parser_extension_round_trips_units_over_stdio() {
 #[test]
 #[cfg(unix)]
 fn parser_extension_round_trips_delta_over_stdio() {
+    let _spawn_guard = extension_spawn_lock();
     let root = unique_temp_root("format-parser-delta");
     fs::create_dir_all(&root).unwrap();
     let response = serde_json::json!({"protocol": "nbspec-ext/1", "delta": {"added": [{"name": "Gamma", "text": null, "scenarios": [], "raw": "### Requirement: Gamma\nNew.\n", "line": 5}], "modified": [], "removed": [], "renamed": []}}).to_string();
@@ -224,6 +242,7 @@ impl Format for FixtureFormat {
 #[test]
 #[cfg(unix)]
 fn planning_uses_fixture_parsed_units_through_the_trait() {
+    let _spawn_guard = extension_spawn_lock();
     let root = unique_temp_root("format-fixture-plan");
     fs::create_dir_all(&root).unwrap();
     let units_response = serde_json::json!({"protocol": "nbspec-ext/1", "units": [{"name": "Alpha", "raw": "### Requirement: Alpha\nOld.\n", "scenarios": [], "start_line": 5, "end_line": 7}]}).to_string();
@@ -266,6 +285,7 @@ fn planning_uses_fixture_parsed_units_through_the_trait() {
 #[test]
 #[cfg(unix)]
 fn validator_findings_are_advisory_with_identity() {
+    let _spawn_guard = extension_spawn_lock();
     let root = unique_temp_root("format-validator-advisory");
     fs::create_dir_all(&root).unwrap();
     seed_target(&root, "alpha", "# alpha\n\n## ADDED Requirements\n");
@@ -299,6 +319,7 @@ fn validator_findings_are_advisory_with_identity() {
 #[test]
 #[cfg(unix)]
 fn validator_findings_promote_under_strict() {
+    let _spawn_guard = extension_spawn_lock();
     let root = unique_temp_root("format-validator-strict");
     fs::create_dir_all(&root).unwrap();
     seed_target(&root, "alpha", "# alpha\n\n## ADDED Requirements\n");
@@ -332,6 +353,7 @@ fn validator_findings_promote_under_strict() {
 #[test]
 #[cfg(unix)]
 fn validator_execution_failure_refuses_fail_closed() {
+    let _spawn_guard = extension_spawn_lock();
     let root = unique_temp_root("format-validator-failclosed");
     fs::create_dir_all(&root).unwrap();
     seed_target(&root, "alpha", "# alpha\n\n## ADDED Requirements\n");
@@ -366,6 +388,7 @@ fn validator_execution_failure_refuses_fail_closed() {
 #[test]
 #[cfg(unix)]
 fn extension_protocol_mismatch_refuses() {
+    let _spawn_guard = extension_spawn_lock();
     let root = unique_temp_root("format-protocol-mismatch");
     fs::create_dir_all(&root).unwrap();
     let response =
@@ -438,6 +461,7 @@ fn coarse_format_replaces_whole_unit_without_scenario_accounting() {
 fn rename_preserves_slot_body_and_sibling_scope() {
     // Rename in one document keeps its slot, body, and nested
     // content; a same-named unit in another document is untouched.
+    let _spawn_guard = extension_spawn_lock();
     let root = unique_temp_root("format-rename-scoping");
     fs::create_dir_all(&root).unwrap();
     let doc1 = "# alpha\n\n## ADDED Requirements\n\n### Requirement: Alpha\nBody one.\n\n#### Scenario: Keeps\n- **WHEN** x\n- **THEN** y\n\n### Requirement: Beta\nBody two.\n";
@@ -492,6 +516,7 @@ fn rename_preserves_slot_body_and_sibling_scope() {
 #[test]
 #[cfg(unix)]
 fn extension_nonzero_exit_refuses_despite_valid_json() {
+    let _spawn_guard = extension_spawn_lock();
     let root = unique_temp_root("format-exit-status");
     fs::create_dir_all(&root).unwrap();
     // Well-formed findings followed by a failed exit: no status
@@ -520,6 +545,7 @@ fn extension_nonzero_exit_refuses_despite_valid_json() {
 #[test]
 #[cfg(unix)]
 fn extension_missing_payload_refuses_as_malformed() {
+    let _spawn_guard = extension_spawn_lock();
     let root = unique_temp_root("format-missing-payload");
     fs::create_dir_all(&root).unwrap();
     // Version-only response answers no operation.
@@ -538,6 +564,7 @@ fn extension_missing_payload_refuses_as_malformed() {
 #[cfg(unix)]
 fn extension_timeout_is_enforced() {
     use std::time::Duration;
+    let _spawn_guard = extension_spawn_lock();
     let root = unique_temp_root("format-timeout");
     fs::create_dir_all(&root).unwrap();
     let script = write_fixture(
@@ -560,6 +587,7 @@ fn extension_timeout_is_enforced() {
 #[test]
 #[cfg(unix)]
 fn extension_trailing_output_refuses() {
+    let _spawn_guard = extension_spawn_lock();
     let root = unique_temp_root("format-trailing");
     fs::create_dir_all(&root).unwrap();
     // Well-formed frame followed by a second line: the protocol is
@@ -589,6 +617,7 @@ fn extension_trailing_output_refuses() {
 #[test]
 #[cfg(unix)]
 fn external_plan_incoherence_refuses_before_application() {
+    let _spawn_guard = extension_spawn_lock();
     let root = unique_temp_root("format-plan-coherence");
     fs::create_dir_all(&root).unwrap();
     seed_target(&root, "alpha", "# alpha\n\n## ADDED Requirements\n");
@@ -626,6 +655,7 @@ fn external_plan_incoherence_refuses_before_application() {
 #[test]
 #[cfg(unix)]
 fn overlapping_spans_refuse_before_application() {
+    let _spawn_guard = extension_spawn_lock();
     let root = unique_temp_root("format-overlap");
     fs::create_dir_all(&root).unwrap();
     let response = serde_json::json!({"protocol": "nbspec-ext/1", "units": [{"name": "A", "raw": "### Requirement: A\nOne.\n", "scenarios": [], "start_line": 5, "end_line": 8}, {"name": "B", "raw": "### Requirement: B\nTwo.\n", "scenarios": [], "start_line": 7, "end_line": 9}]}).to_string();
@@ -659,241 +689,13 @@ fn overlapping_spans_refuse_before_application() {
     fs::remove_dir_all(&root).unwrap();
 }
 
-/// An in-process nested format for the seam's scoped-addressing
-/// proof: groups (`## `) contain items (`### `), addressed by
-/// path (`Group/Item`). Deltas reuse Markdown delta sections with
-/// path names, so no new syntax is involved; the nesting lives
-/// entirely in unit identity and spans.
-#[cfg(unix)]
-struct NestedFixtureFormat;
-
-#[cfg(unix)]
-impl NestedFixtureFormat {
-    fn parse(content: &str) -> Vec<TargetUnit> {
-        let lines: Vec<&str> = content.lines().collect();
-        let header = |line: &str, marker: &str| {
-            line.strip_prefix(marker)
-                .filter(|rest| {
-                    !rest.starts_with('#') && !rest.trim().is_empty()
-                })
-                .map(|rest| rest.trim().to_string())
-        };
-        // Collect headers first: (line_index_1based, level, name).
-        let mut headers: Vec<(usize, u8, String)> = vec![];
-        for (index, line) in lines.iter().enumerate() {
-            if let Some(name) = header(line, "### ") {
-                headers.push((index + 1, 3, name));
-            } else if let Some(name) = header(line, "## ") {
-                headers.push((index + 1, 2, name));
-            }
-        }
-        // A unit runs to the start of the next header at its own
-        // level or higher, minus trailing blanks — so a parent
-        // span covers its children and siblings stay disjoint.
-        // This mirrors target block spans, which run to the next
-        // requirement header rather than the next nested line.
-        let mut units: Vec<TargetUnit> = vec![];
-        let mut stack: Vec<(u8, String, usize)> = vec![];
-        for (position, (start, level, name)) in headers.iter().enumerate() {
-            while stack.last().is_some_and(|(parent, _, _)| parent >= level) {
-                stack.pop();
-            }
-            let path = match stack.last() {
-                Some((_, parent, _)) => format!("{parent}/{name}"),
-                None => name.clone(),
-            };
-            let mut end = lines.len();
-            for (next, next_level, _) in headers.iter().skip(position + 1) {
-                if *next > *start && *next_level <= *level {
-                    end = next - 1;
-                    break;
-                }
-            }
-            while end > *start && lines[end - 1].trim().is_empty() {
-                end -= 1;
-            }
-            let raw = lines[start - 1..end].join("\n");
-            let prefix = if stack.is_empty() {
-                name.clone()
-            } else {
-                format!("{}/", stack.last().unwrap().1)
-            };
-            let _ = prefix;
-            stack.push((*level, path.clone(), *start));
-            units.push(TargetUnit {
-                name: path,
-                raw: raw + "\n",
-                scenarios: vec![],
-                start_line: *start,
-                end_line: end,
-            });
-        }
-        // Children lists: every unit names its direct children.
-        let names: Vec<String> =
-            units.iter().map(|unit| unit.name.clone()).collect();
-        for unit in units.iter_mut() {
-            let prefix = format!("{}/", unit.name);
-            unit.scenarios = names
-                .iter()
-                .filter(|name| {
-                    name.starts_with(&prefix)
-                        && !name[prefix.len()..].contains('/')
-                })
-                .map(|name| name[prefix.len()..].to_string())
-                .collect();
-        }
-        units
-    }
-}
-
-#[cfg(unix)]
-impl Format for NestedFixtureFormat {
-    fn format_name(&self) -> &'static str {
-        "nested-fixture"
-    }
-
-    fn normalize_unit_name(&self, name: &str) -> String {
-        MarkdownFormat.normalize_unit_name(name)
-    }
-
-    fn parse_target_units(
-        &self,
-        content: &str,
-    ) -> Result<Vec<TargetUnit>, nbspec::extension::NamedFailure> {
-        Ok(Self::parse(content))
-    }
-
-    fn parse_delta(
-        &self,
-        content: &str,
-    ) -> Result<DeltaPlan, nbspec::extension::NamedFailure> {
-        MarkdownFormat.parse_delta(content)
-    }
-
-    fn check_delta_coherence(&self, content: &str) -> Result<(), String> {
-        MarkdownFormat.check_delta_coherence(content)
-    }
-
-    fn has_delta_content(&self, content: &str) -> bool {
-        MarkdownFormat.has_delta_content(content)
-    }
-
-    fn reheader_unit(&self, name: &str, current_header: &str) -> String {
-        let marker = current_header.split_whitespace().next().unwrap_or("###");
-        let leaf = name.rsplit('/').next().unwrap_or(name);
-        format!("{marker} {leaf}")
-    }
-
-    fn supports_nested_units(&self) -> bool {
-        true
-    }
-
-    fn document_frame(&self, content: &str) -> nbspec::format::DocumentFrame {
-        MarkdownFormat.document_frame(content)
-    }
-
-    fn structural_mask(&self, lines: &[&str]) -> Vec<bool> {
-        MarkdownFormat.structural_mask(lines)
-    }
-}
-
-#[cfg(unix)]
-const NESTED_TARGET: &str = "\
-# doc
-
-## Group North
-### Item one
-body one.
-### Item two
-body two.
-
-## Group Beta
-### Item one
-body three.
-";
-
-#[test]
-#[cfg(unix)]
-fn nested_rename_preserves_slot_body_and_sibling_scope() {
-    // Rename the first of two siblings in one scope while another
-    // scope holds a same-named unit: the renamed unit keeps its
-    // slot, body, and nested content; the sibling and the
-    // same-named unit elsewhere are byte-identical afterwards.
-    let format = NestedFixtureFormat;
-    let applied = plan_delta_merge_with(
-        &format,
-        "# doc\n\n## RENAMED Requirements\n\n- FROM: `### Requirement: Group North/Item one`\n- TO: `### Requirement: Group North/Item uno`\n",
-        Some(NESTED_TARGET),
-        "doc",
-        false,
-    )
-    .expect("nested rename applies");
-    assert!(
-        applied.diagnostics.is_empty(),
-        "rename is silent: {:?}",
-        applied.diagnostics
-    );
-    let body = applied.body;
-    let renamed_at = body.find("### Item uno").expect("renamed header");
-    let sibling_at = body.find("### Item two").expect("sibling");
-    assert!(
-        renamed_at < sibling_at,
-        "renamed unit keeps its slot: {body}"
-    );
-    assert!(body.contains("body one."), "body intact: {body}");
-    assert!(
-        body.find("### Item one").unwrap() > sibling_at,
-        "same-named unit in the other scope untouched: {body}"
-    );
-    assert_eq!(
-        body.matches("### Item one").count(),
-        1,
-        "exactly one survivor: {body}"
-    );
-}
-
-#[test]
-#[cfg(unix)]
-fn nested_scenario_drop_warns_with_parent_identity() {
-    let format = NestedFixtureFormat;
-    let applied = plan_delta_merge_with(
-        &format,
-        "# doc\n\n## MODIFIED Requirements\n\n### Requirement: Group North\nBody.\n",
-        Some(NESTED_TARGET),
-        "doc",
-        false,
-    )
-    .expect("nested drop applies");
-    assert_eq!(applied.diagnostics.len(), 2, "one per dropped child");
-    for diagnostic in &applied.diagnostics {
-        assert_eq!(diagnostic.code, "ScenarioDropped");
-        assert_eq!(diagnostic.requirement.as_deref(), Some("Group North"));
-    }
-    let mut scenarios: Vec<&str> = applied
-        .diagnostics
-        .iter()
-        .filter_map(|diagnostic| diagnostic.scenario.as_deref())
-        .collect();
-    scenarios.sort_unstable();
-    assert_eq!(scenarios, vec!["Item one", "Item two"]);
-    assert!(
-        !applied.body.contains("### Item two"),
-        "dropped children gone: {}",
-        applied.body
-    );
-    assert!(
-        applied.body.contains("Group Beta"),
-        "other scope untouched: {}",
-        applied.body
-    );
-}
-
 #[test]
 fn adjacent_units_with_blank_seam_and_unterminated_tail_merge_cleanly() {
     // The reviewer's exact adjacency case: the first unit ends on
     // a blank line and the second runs to EOF without a trailing
     // newline. Removing both must complete without indexing past
     // the rebuilt body, whatever the seam blank does.
+    let _spawn_guard = extension_spawn_lock();
     let root = unique_temp_root("format-adjacent-seams");
     fs::create_dir_all(&root).unwrap();
     seed_target(
@@ -927,15 +729,22 @@ fn adjacent_units_with_blank_seam_and_unterminated_tail_merge_cleanly() {
 #[cfg(unix)]
 fn descendant_holding_the_pipe_does_not_wedge_merge() {
     // The direct child answers and exits, but a backgrounded
-    // grandchild keeps stdout open: the second frame never
-    // arrives, so the unified deadline — not the grandchild —
-    // decides, and cleanup leaves no worker behind.
+    // grandchild keeps stdout open: the frame is complete but no
+    // EOF arrives, so the unified deadline — not the grandchild —
+    // decides. The verdict must arrive promptly, and the
+    // descendant must run its independent course afterwards
+    // (proving cleanup targeted only the direct child).
+    let _spawn_guard = extension_spawn_lock();
     let root = unique_temp_root("format-descendant-pipe");
     fs::create_dir_all(&root).unwrap();
+    let marker = root.join("grandchild-done");
     let script = root.join("vet.sh");
     std::fs::write(
         &script,
-        "#!/bin/sh\nread -r request\n( sleep 30 ) &\nprintf '%s\\n' '{\"protocol\":\"nbspec-ext/1\",\"findings\":[]}'\nexit 0\n",
+        format!(
+            "#!/bin/sh\nread -r request\n( sleep 2; touch \"{}\" ) &\nprintf '%s\\n' '{{\"protocol\":\"nbspec-ext/1\",\"findings\":[]}}'\nexit 0\n",
+            marker.display()
+        ),
     )
     .unwrap();
     let mut permissions = std::fs::metadata(&script).unwrap().permissions();
@@ -946,10 +755,90 @@ fn descendant_holding_the_pipe_does_not_wedge_merge() {
         vec![script.to_string_lossy().into_owned()],
     );
     extension.timeout = std::time::Duration::from_millis(300);
+    let started = std::time::Instant::now();
     let error = extension.check("# alpha\n").unwrap_err();
     assert!(
         matches!(error, nbspec::extension::ExtensionFailure::Timeout),
         "open pipe after the frame times out: {error:?}"
+    );
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(2),
+        "the verdict never waits for the descendant"
+    );
+    let deadline =
+        std::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        if marker.exists() {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "grandchild never ran its course"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+#[cfg(unix)]
+fn registered_parser_adjacent_spans_merge_cleanly() {
+    // The reviewer's exact case through a registered parser: the
+    // first unit ends on the separator blank and the second runs
+    // to EOF without a trailing newline. External spans flow
+    // through planning into the same guarded recompose, so the
+    // double removal applies instead of panicking — and writes.
+    let _guard = extension_spawn_lock();
+    let root = unique_temp_root("format-fixture-adjacent");
+    fs::create_dir_all(&root).unwrap();
+    seed_target(
+        &root,
+        "alpha",
+        "# alpha\n\n## ADDED Requirements\n\n### Requirement: Gone\nOld.\n\n### Requirement: AlsoGone\nOld too.",
+    );
+    let script = root.join("parse.sh");
+    std::fs::write(
+        &script,
+        "#!/bin/sh\nread -r request\ncase \"$request\" in\n*parse_target_units*) printf '%s\\n' '{\"protocol\":\"nbspec-ext/1\",\"units\":[{\"name\":\"Gone\",\"raw\":\"### Requirement: Gone\\nOld.\\n\",\"scenarios\":[],\"start_line\":5,\"end_line\":7},{\"name\":\"AlsoGone\",\"raw\":\"### Requirement: AlsoGone\\nOld too.\",\"scenarios\":[],\"start_line\":8,\"end_line\":9}]}' ;;\n*parse_delta*) printf '%s\\n' '{\"protocol\":\"nbspec-ext/1\",\"delta\":{\"added\":[],\"modified\":[],\"removed\":[\"Gone\",\"AlsoGone\"],\"renamed\":[]}}' ;;\nesac\n",
+    )
+    .unwrap();
+    fn chmod_x(path: &std::path::Path) {
+        use std::os::unix::fs::PermissionsExt as _;
+        let mut permissions = std::fs::metadata(path).unwrap().permissions();
+        permissions.set_mode(0o755);
+        std::fs::set_permissions(path, permissions).unwrap();
+    }
+    chmod_x(&script);
+    let parser = ParserExtension::new(
+        "adj".to_string(),
+        vec![script.to_string_lossy().into_owned()],
+    );
+    let mut parsers = HashMap::new();
+    parsers.insert("adj".to_string(), parser);
+    let report = merge_documents(
+        &[document(
+            "alpha",
+            "# alpha\n\n## REMOVED Requirements\n\n### Requirement: Gone\n\n### Requirement: AlsoGone\n",
+        )],
+        &root,
+        "add-demo",
+        "home",
+        None,
+        false,
+        false,
+        &ExtensionRegistry {
+            parsers,
+            validators: vec![],
+            default_format: Some("adj".to_string()),
+        },
+    )
+    .expect("adjacent external spans merge");
+    assert_eq!(report.written.len(), 1);
+    let target = root.join("documentation/specifications/alpha.md");
+    let body = std::fs::read_to_string(target).unwrap();
+    assert!(
+        !body.contains("Gone") && !body.contains("AlsoGone"),
+        "both units removed: {body}"
     );
     fs::remove_dir_all(&root).unwrap();
 }

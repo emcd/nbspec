@@ -332,6 +332,9 @@ fn apply_onto_existing(
     // first so MODIFIED replacements (which already hold the new
     // header) win their span.
     let mut span_edits: Vec<(usize, SpanEdit)> = Vec::new();
+    // Original target lines for seam cleanup: deletion seams are
+    // resolved here, before any edit mutates the buffer.
+    let target_lines: Vec<&str> = target.split('\n').collect();
     // Applied renames as (from, to) for removal resolution.
     let mut renamed: Vec<(String, String)> = Vec::new();
     // Fixpoint over declaration order: each pass applies every
@@ -452,8 +455,22 @@ fn apply_onto_existing(
         });
         if let Some(slot) = slot {
             let block = &blocks[slot];
-            span_edits
-                .push((block.start_line, SpanEdit::Delete(block.end_line)));
+            // Seam cleanup is decided here, against the original
+            // target lines: consuming one adjacent blank keeps
+            // deliberate spacing tidy. recompose must not re-derive
+            // bounds from the mutated buffer, where earlier
+            // bottom-up edits have already shifted lines.
+            let mut from = block.start_line - 1;
+            let mut to = block.end_line;
+            if target_lines
+                .get(to)
+                .is_some_and(|line| line.trim().is_empty())
+            {
+                to += 1;
+            } else if from > 0 && target_lines[from - 1].trim().is_empty() {
+                from -= 1;
+            }
+            span_edits.push((block.start_line, SpanEdit::Delete { from, to }));
         } else {
             if let Some(near) = near_miss(format, &by_name, &order, name, None)
             {
@@ -595,6 +612,7 @@ fn apply_onto_existing(
         }
     }
 
+    reconcile_span_edits(&mut span_edits)?;
     Ok(AppliedDoc {
         body: recompose(target, span_edits, appended, format),
         warnings: std::mem::take(warnings),
@@ -607,9 +625,12 @@ fn apply_onto_existing(
 /// line apply reheaders first so MODIFIED replacements (which
 /// already hold the new header) win their span.
 enum SpanEdit {
-    /// Delete span lines plus one adjacent blank (seam cleanup);
-    /// payload is the 1-indexed inclusive end line.
-    Delete(usize),
+    /// Delete a precomputed half-open range. Bounds are fixed at
+    /// plan time against the original target lines (including one
+    /// adjacent blank for seam cleanup); recompose applies them
+    /// verbatim, so earlier bottom-up edits can never invalidate
+    /// a later range.
+    Delete { from: usize, to: usize },
     /// Replace span lines with new content; payload is the content
     /// plus the 1-indexed inclusive end line.
     Replace(Vec<String>, usize),
@@ -646,6 +667,110 @@ fn typo_error(operation: &str, wanted: &str, near: &str) -> ApplyFailure {
     ApplyFailure::dangling(format!(
         "{operation} failed for \"### Requirement: {wanted}\": not found, but \"### Requirement: {near}\" exists; fix the header to match it exactly"
     ))
+}
+
+/// Reconciles span edits before any application: every edit
+/// addresses original coordinates, and two edits covering one
+/// line would apply against different document states (the later
+/// edit's span is stale the moment the earlier one writes).
+/// Same-start edits are the designed exception: rename chains
+/// converge several reheaders onto one slot, a
+/// rename-then-remove lands a reheader under its deletion, and a
+/// rename paired with a MODIFIED of its destination lands a
+/// reheader under its replacement — every other same-start
+/// combination is incoherent before planning ever runs.
+/// Containment drops the contained edit (an ancestor delete or
+/// replace subsumes its descendants). Adjacent-delete seam claims
+/// trim to the boundary. Anything left overlapping refuses
+/// instead of misapplying. Ranges are half-open [start, end): an
+/// edit ending exactly where the next begins is adjacent, not
+/// overlapping.
+fn reconcile_span_edits(
+    edits: &mut Vec<(usize, SpanEdit)>,
+) -> Result<(), ApplyFailure> {
+    // Half-open [start, end): reheaders are points, Replace ends
+    // are 1-based inclusive, Deletes already carry 0-based
+    // exclusive bounds.
+    fn span(start: usize, edit: &SpanEdit) -> (usize, usize) {
+        match edit {
+            SpanEdit::Reheader(_) => (start, start),
+            SpanEdit::Replace(_, end) => (start, end + 1),
+            SpanEdit::Delete { from, to } => (*from, *to),
+        }
+    }
+    fn overlaps(a: (usize, usize), b: (usize, usize)) -> bool {
+        a.0 < b.1 && b.0 < a.1
+    }
+    loop {
+        let mut conflict: Option<(usize, usize)> = None;
+        'scan: for (i, (start, edit)) in edits.iter().enumerate() {
+            let current = span(*start, edit);
+            for (j, (other_start, other_edit)) in edits.iter().enumerate() {
+                if i == j || *start == *other_start {
+                    continue;
+                }
+                if overlaps(current, span(*other_start, other_edit)) {
+                    conflict = Some((i, j));
+                    break 'scan;
+                }
+            }
+        }
+        let Some((i, j)) = conflict else {
+            return Ok(());
+        };
+        let (lower, upper) = if edits[i].0 <= edits[j].0 {
+            (i, j)
+        } else {
+            (j, i)
+        };
+        let lower_range = {
+            let (start, edit) = &edits[lower];
+            span(*start, edit)
+        };
+        let upper_range = {
+            let (start, edit) = &edits[upper];
+            span(*start, edit)
+        };
+        // Containment drops the contained edit: its effect is
+        // subsumed by the covering edit.
+        if lower_range.0 >= upper_range.0 && lower_range.1 <= upper_range.1 {
+            edits.remove(lower);
+            continue;
+        }
+        if upper_range.0 >= lower_range.0 && upper_range.1 <= lower_range.1 {
+            edits.remove(upper);
+            continue;
+        }
+        // Partial overlap is only legitimate between adjacent
+        // deletes sharing a seam blank: trim the lower one to the
+        // boundary (dropping it if nothing remains). Anything else
+        // refuses instead of misapplying.
+        let lower_is_delete =
+            matches!(edits[lower].1, SpanEdit::Delete { .. });
+        let upper_is_delete =
+            matches!(edits[upper].1, SpanEdit::Delete { .. });
+        if !(lower_is_delete && upper_is_delete) {
+            return Err(ApplyFailure::dangling(
+                "delta operations overlap on the target: independent operations must address disjoint spans"
+                    .to_string(),
+            ));
+        }
+        let upper_from = upper_range.0;
+        match &mut edits[lower].1 {
+            SpanEdit::Delete { to, .. } => {
+                *to = (*to).min(upper_from);
+            },
+            _ => unreachable!("lower is a delete"),
+        }
+        let (lower_from, lower_to) = match &edits[lower].1 {
+            SpanEdit::Delete { from, to } => (*from, *to),
+            _ => unreachable!("lower is a delete"),
+        };
+        if lower_to <= lower_from {
+            // Trimmed away entirely; the upper edit already covers it.
+            edits.remove(lower);
+        }
+    }
 }
 
 /// Resolves a removal name through applied renames: a removal
@@ -717,14 +842,7 @@ fn recompose(
                 let replacement = eol_lines(replacement, eol);
                 lines.splice(start - 1..end, replacement);
             },
-            SpanEdit::Delete(end) => {
-                let mut from = start - 1;
-                let mut to = end;
-                if lines.get(to).is_some_and(|line| line.trim().is_empty()) {
-                    to += 1;
-                } else if from > 0 && lines[from - 1].trim().is_empty() {
-                    from -= 1;
-                }
+            SpanEdit::Delete { from, to } => {
                 lines.drain(from..to);
             },
         }
@@ -742,7 +860,7 @@ fn span_edit_order(edit: &SpanEdit) -> u8 {
     match edit {
         SpanEdit::Reheader(_) => 0,
         SpanEdit::Replace(_, _) => 1,
-        SpanEdit::Delete(_) => 2,
+        SpanEdit::Delete { .. } => 2,
     }
 }
 
