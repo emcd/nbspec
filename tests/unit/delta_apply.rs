@@ -22,7 +22,7 @@ The system SHALL beta.
 fn plan(delta: &str, target: Option<&str>) -> Result<String, String> {
     plan_delta_merge(delta, target, "alpha", false)
         .map(|applied| applied.body)
-        .map_err(|failure| failure.message)
+        .map_err(|failure| failure.message())
 }
 
 #[test]

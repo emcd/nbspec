@@ -543,9 +543,24 @@ pub fn capture_notebook_head(
 ) -> Result<String, OperationError> {
     let mut command = std::process::Command::new("git");
     crate::git_env::scrub_git_env(&mut command);
-    let output = command
+    command
         .args(["rev-parse", "HEAD"])
-        .current_dir(notebook_path)
+        .current_dir(notebook_path);
+    // Spawn-only guard via run_locked on Windows (see
+    // extension_windows_spawn): a lock wait past the bound refuses
+    // fail-closed like any other unreadable-head failure.
+    #[cfg(windows)]
+    let output = crate::extension_windows_spawn::run_locked(command).map_err(
+        |_source| OperationError::RetirementRefused {
+            reason: "cannot read the notebook revision for the retirement snapshot"
+                .to_string(),
+            guidance: "Commit or repair the notebook repository state and re-run merge; \
+                nothing was published, moved, or deleted."
+                .to_string(),
+        },
+    )?;
+    #[cfg(not(windows))]
+    let output = command
         .output()
         .map_err(|_source| OperationError::RetirementRefused {
             reason: "cannot read the notebook revision for the retirement snapshot".to_string(),

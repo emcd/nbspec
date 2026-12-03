@@ -7,7 +7,10 @@ use crate::archives::{ArchiveEntry, build_archive, gitattributes_covers_lfs};
 use crate::changes::{
     ChangeStatus, META_NOTE, WORK_NOTE, change_folder, validate_change_id,
 };
-use crate::configuration::load_configuration;
+use crate::configuration::{ExtensionRegistration, load_configuration};
+use crate::extension::{
+    ExtensionRegistry, ParserExtension, ValidatorExtension,
+};
 use crate::interchange::archive::{
     commit_archive_staging, stage_archive_file,
 };
@@ -74,6 +77,19 @@ pub async fn merge(
     let notebook_name = resolve_notebook_name(notebook)?;
     let root = project_root();
     let configuration = load_configuration(&root)?;
+    let (extensions, untrusted) = extension_registry(&configuration, &root);
+    if !untrusted.is_empty() {
+        return Err(OperationError::Merge(
+            crate::merging::MergeError::Refused {
+                refusals: vec![crate::merging::Refusal {
+                    target: change_id.to_string(),
+                    reason: crate::merging::RefusalReason::UntrustedExtensions(
+                        untrusted,
+                    ),
+                }],
+            },
+        ));
+    }
     let folder = change_folder(change_id);
     let notebook_path = client
         .show_notebook_path(Some(notebook_name.as_str()))
@@ -83,8 +99,14 @@ pub async fn merge(
     if !configuration.archives {
         let context = load_change_context(client, notebook, change_id).await?;
         refuse_dead_status(read_metadata(&context.change_directory)?.status)?;
-        let (mut output, mut structured) =
-            materialize(&context, change_id, force, strict, None)?;
+        let (mut output, mut structured) = materialize(
+            &context,
+            change_id,
+            force,
+            strict,
+            &extensions,
+            None,
+        )?;
         let retention_warning = "warning: archives disabled; the namespace is left in place as \
             the only record; retirement skipped\n";
         output.push_str(retention_warning);
@@ -197,8 +219,14 @@ pub async fn merge(
         });
     }
 
-    let (mut output, mut structured) =
-        materialize(&context, change_id, force, strict, Some(&snapshot))?;
+    let (mut output, mut structured) = materialize(
+        &context,
+        change_id,
+        force,
+        strict,
+        &extensions,
+        Some(&snapshot),
+    )?;
 
     // Private test seam for the deterministic post-materialization
     // drift regression. Compiled ONLY with the non-default
@@ -322,11 +350,88 @@ pub async fn merge(
 /// materialization report. Used by every merge path that reaches the
 /// repository. The snapshot binds the gate inputs: verdicts are read
 /// only after the live namespace still matches it.
+/// Builds the third-party extension registry from user-controlled
+/// configuration. Authored proposal content never selects
+/// executables: only registered commands run. A project is
+/// explicitly trusted when its canonicalized root matches a
+/// user-global `trusted_projects` entry; only then do its
+/// repository-local registrations — and its default-format
+/// selection — take effect. Untrusted project registrations are
+/// returned alongside so the caller refuses before any planning
+/// rather than silently ignoring them.
+fn extension_registry(
+    configuration: &crate::configuration::Configuration,
+    project_root: &std::path::Path,
+) -> (ExtensionRegistry, Vec<String>) {
+    fn convert(
+        registrations: &[ExtensionRegistration],
+    ) -> Vec<(String, Vec<String>)> {
+        registrations
+            .iter()
+            .map(|registration| {
+                (registration.name.clone(), registration.command.clone())
+            })
+            .collect()
+    }
+    fn canonical(path: &std::path::Path) -> std::path::PathBuf {
+        path.canonicalize().unwrap_or_else(|_| path.to_path_buf())
+    }
+    let trusted = {
+        let root = canonical(project_root);
+        configuration
+            .trusted_projects
+            .iter()
+            .any(|allowed| canonical(allowed) == root)
+    };
+    let mut untrusted: Vec<String> = configuration
+        .project_validators
+        .iter()
+        .map(|registration| format!("validator {}", registration.name))
+        .chain(
+            configuration
+                .project_parsers
+                .iter()
+                .map(|registration| format!("parser {}", registration.name)),
+        )
+        .collect();
+    if configuration.project_default_format.is_some() {
+        untrusted.push("default_format selection".to_string());
+    }
+    untrusted.sort();
+    let mut parsers: Vec<(String, Vec<String>)> =
+        convert(&configuration.parsers);
+    let mut validators = convert(&configuration.validators);
+    let mut default_format = configuration.default_format.clone();
+    if trusted {
+        parsers.extend(convert(&configuration.project_parsers));
+        validators.extend(convert(&configuration.project_validators));
+        if default_format.is_none() {
+            default_format = configuration.project_default_format.clone();
+        }
+        untrusted.clear();
+    }
+    let registry = ExtensionRegistry {
+        parsers: parsers
+            .into_iter()
+            .map(|(name, command)| {
+                (name.clone(), ParserExtension::new(name, command))
+            })
+            .collect(),
+        validators: validators
+            .into_iter()
+            .map(|(name, command)| ValidatorExtension::new(name, command))
+            .collect(),
+        default_format,
+    };
+    (registry, untrusted)
+}
+
 fn materialize(
     context: &ChangeContext,
     change_id: &str,
     force: bool,
     strict: bool,
+    extensions: &ExtensionRegistry,
     snapshot: Option<&NamespaceSnapshot>,
 ) -> Result<(String, Value), OperationError> {
     if let Some(snapshot) = snapshot {
@@ -363,6 +468,7 @@ fn materialize(
         review_gate_state.as_deref(),
         force,
         strict,
+        extensions,
     )?;
 
     let mut output = String::new();

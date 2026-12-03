@@ -65,6 +65,16 @@ pub struct McpContext {
     pub notebook: String,
     pub source: NotebookSource,
     pub client: NbClient,
+    /// Serializes tool-call dispatch in serve mode (one holder at
+    /// a time across all eight tools). rmcp serves concurrent
+    /// requests on worker tasks; without this, two merges (or a
+    /// merge and any nb-api-spawning call) could interleave a
+    /// Windows extension-spawn inherit window with an unlocked
+    /// third-party spawn from nb-api, which shares this process
+    /// in serve mode. Lock ordering is dispatch-then-spawn-lock
+    /// and never the reverse; the guard is never held across
+    /// anything but the single tool call it wraps.
+    pub dispatch: tokio::sync::Mutex<()>,
 }
 
 pub struct McpServer {
@@ -115,6 +125,7 @@ impl McpServer {
                 notebook,
                 source,
                 client,
+                dispatch: tokio::sync::Mutex::new(()),
             }),
         })
     }
@@ -182,6 +193,7 @@ impl McpServer {
         &self,
         Parameters(args): Parameters<CreateArgs>,
     ) -> Result<CallToolResult, McpError> {
+        let _dispatch = self.context.dispatch.lock().await;
         let output = crate::operations::create(
             &self.context.client,
             Some(&self.context.notebook),
@@ -207,6 +219,7 @@ impl McpServer {
         &self,
         Parameters(args): Parameters<DisplayArgs>,
     ) -> Result<CallToolResult, McpError> {
+        let _dispatch = self.context.dispatch.lock().await;
         let output = crate::operations::display(
             &self.context.client,
             Some(&self.context.notebook),
@@ -235,6 +248,7 @@ impl McpServer {
         &self,
         Parameters(args): Parameters<ValidateArgs>,
     ) -> Result<CallToolResult, McpError> {
+        let _dispatch = self.context.dispatch.lock().await;
         let output = crate::operations::validate(
             &self.context.client,
             Some(&self.context.notebook),
@@ -259,6 +273,7 @@ impl McpServer {
         &self,
         Parameters(args): Parameters<RenderArgs>,
     ) -> Result<CallToolResult, McpError> {
+        let _dispatch = self.context.dispatch.lock().await;
         let output = crate::operations::render(
             &self.context.client,
             Some(&self.context.notebook),
@@ -307,6 +322,7 @@ impl McpServer {
         &self,
         Parameters(args): Parameters<MergeArgs>,
     ) -> Result<CallToolResult, McpError> {
+        let _dispatch = self.context.dispatch.lock().await;
         let output = crate::operations::merge(
             &self.context.client,
             Some(&self.context.notebook),
@@ -338,6 +354,7 @@ impl McpServer {
         &self,
         Parameters(args): Parameters<ReviewArgs>,
     ) -> Result<CallToolResult, McpError> {
+        let _dispatch = self.context.dispatch.lock().await;
         let output = crate::operations::review(
             &self.context.client,
             Some(&self.context.notebook),
@@ -383,6 +400,7 @@ impl McpServer {
         &self,
         Parameters(args): Parameters<ImportArgs>,
     ) -> Result<CallToolResult, McpError> {
+        let _dispatch = self.context.dispatch.lock().await;
         let output = crate::interchange::import(
             &self.context.client,
             Some(&self.context.notebook),
@@ -423,6 +441,7 @@ impl McpServer {
         &self,
         Parameters(args): Parameters<ExportArgs>,
     ) -> Result<CallToolResult, McpError> {
+        let _dispatch = self.context.dispatch.lock().await;
         let output = crate::interchange::export(
             &self.context.client,
             Some(&self.context.notebook),

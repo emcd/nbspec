@@ -191,12 +191,21 @@ pub fn extract_archive(
 pub fn gitattributes_covers_lfs(project_root: &Path, path: &Path) -> bool {
     let mut command = Command::new("git");
     scrub_git_env(&mut command);
-    let Ok(output) = command
+    command
         .args(["check-attr", "filter", "--"])
         .arg(path)
-        .current_dir(project_root)
-        .output()
+        .current_dir(project_root);
+    // Spawn-only guard via run_locked on Windows (see
+    // extension_windows_spawn). A lock wait past the bound fails the
+    // lookup as `false`; the archive size-mismatch check turns a
+    // wrongly-negative answer into a loud error downstream.
+    #[cfg(windows)]
+    let Ok(output) = crate::extension_windows_spawn::run_locked(command)
     else {
+        return false;
+    };
+    #[cfg(not(windows))]
+    let Ok(output) = command.output() else {
         return false;
     };
     if !output.status.success() {

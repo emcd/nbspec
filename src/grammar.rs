@@ -7,8 +7,10 @@
 //! case-insensitively. Parsed items carry 1-indexed line numbers within the
 //! source text to support note-level diagnostics.
 
+use serde::{Deserialize, Serialize};
+
 /// A parsed `#### Scenario:` block within a requirement.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Scenario {
     /// Scenario name from the header line.
     pub name: String,
@@ -19,7 +21,7 @@ pub struct Scenario {
 }
 
 /// A parsed `### Requirement:` block.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Requirement {
     /// Requirement name from the header line.
     pub name: String,
@@ -34,7 +36,7 @@ pub struct Requirement {
 }
 
 /// A `FROM:`/`TO:` pair from a `## RENAMED Requirements` section.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Rename {
     /// Previous requirement name.
     pub from: String,

@@ -2,8 +2,8 @@ use std::fs;
 use std::path::PathBuf;
 
 use nbspec::merging::{
-    MergeError, RefusalReason, Succession, TargetStatus, merge_documents,
-    target_status,
+    ExtensionRegistry, MergeError, RefusalReason, Succession, TargetStatus,
+    merge_documents, target_status,
 };
 use nbspec::provenance;
 use nbspec::rendering::RenderedDocument;
@@ -88,7 +88,14 @@ fn merge_writes_new_documents_with_provenance() {
         document("alpha", ADDED_SPEC),
     ];
     let report = merge_documents(
-        &documents, &root, "add-demo", "home", None, false, false,
+        &documents,
+        &root,
+        "add-demo",
+        "home",
+        None,
+        false,
+        false,
+        &ExtensionRegistry::native(),
     )
     .unwrap();
     assert_eq!(
@@ -110,13 +117,29 @@ fn remerge_of_identical_content_is_unchanged() {
     let root = unique_temp_root("merging-idempotent");
     fs::create_dir_all(&root).unwrap();
     let documents = vec![document("alpha", ADDED_SPEC)];
-    merge_documents(&documents, &root, "add-demo", "home", None, false, false)
-        .unwrap();
+    merge_documents(
+        &documents,
+        &root,
+        "add-demo",
+        "home",
+        None,
+        false,
+        false,
+        &ExtensionRegistry::native(),
+    )
+    .unwrap();
     let first =
         fs::read_to_string(root.join("documentation/specifications/alpha.md"))
             .unwrap();
     let report = merge_documents(
-        &documents, &root, "add-demo", "home", None, false, false,
+        &documents,
+        &root,
+        "add-demo",
+        "home",
+        None,
+        false,
+        false,
+        &ExtensionRegistry::native(),
     )
     .unwrap();
     assert!(report.written.is_empty());
@@ -144,6 +167,7 @@ fn hand_edited_target_refuses_and_writes_nothing() {
         None,
         false,
         false,
+        &ExtensionRegistry::native(),
     )
     .unwrap();
     let target = root.join("documentation/specifications/alpha.md");
@@ -163,6 +187,7 @@ fn hand_edited_target_refuses_and_writes_nothing() {
         None,
         false,
         false,
+        &ExtensionRegistry::native(),
     )
     .unwrap_err();
     let MergeError::Refused { refusals } = error else {
@@ -188,6 +213,7 @@ fn force_overwrites_drift_with_fresh_provenance() {
         None,
         false,
         false,
+        &ExtensionRegistry::native(),
     )
     .unwrap();
     let target = root.join("documentation/specifications/alpha.md");
@@ -204,6 +230,7 @@ fn force_overwrites_drift_with_fresh_provenance() {
         None,
         true,
         false,
+        &ExtensionRegistry::native(),
     )
     .unwrap();
     assert_eq!(report.written.len(), 1);
@@ -229,6 +256,7 @@ fn unmanaged_target_refuses_without_force() {
         None,
         false,
         false,
+        &ExtensionRegistry::native(),
     )
     .unwrap_err();
     let MergeError::Refused { refusals } = error else {
@@ -253,6 +281,7 @@ fn directory_at_target_refuses_and_writes_nothing() {
         None,
         false,
         false,
+        &ExtensionRegistry::native(),
     )
     .unwrap_err();
     let MergeError::Refused { refusals } = error else {
@@ -277,6 +306,7 @@ fn directory_at_target_refuses_even_with_force() {
         None,
         true,
         false,
+        &ExtensionRegistry::native(),
     )
     .unwrap_err();
     let MergeError::Refused { refusals } = error else {
@@ -311,6 +341,7 @@ fn clean_succession_proceeds_without_force() {
         None,
         false,
         false,
+        &ExtensionRegistry::native(),
     )
     .unwrap();
     // The successor's content differs from the inherited body; what
@@ -327,6 +358,7 @@ fn clean_succession_proceeds_without_force() {
         None,
         false,
         false,
+        &ExtensionRegistry::native(),
     )
     .unwrap();
     assert_eq!(report.written, vec![successor.target_path.clone().unwrap()]);
@@ -358,6 +390,7 @@ fn foreign_drifted_takeover_refuses_without_force() {
         None,
         false,
         false,
+        &ExtensionRegistry::native(),
     )
     .unwrap();
     let target = root.join("documentation/specifications/alpha.md");
@@ -371,6 +404,7 @@ fn foreign_drifted_takeover_refuses_without_force() {
         None,
         false,
         false,
+        &ExtensionRegistry::native(),
     )
     .unwrap_err();
     let message = error.to_string();
@@ -400,6 +434,7 @@ fn foreign_drifted_takeover_yields_to_force() {
         None,
         false,
         false,
+        &ExtensionRegistry::native(),
     )
     .unwrap();
     let target = root.join("documentation/specifications/alpha.md");
@@ -413,6 +448,7 @@ fn foreign_drifted_takeover_yields_to_force() {
         None,
         true,
         false,
+        &ExtensionRegistry::native(),
     )
     .unwrap();
     assert_eq!(report.written.len(), 1);
@@ -443,6 +479,7 @@ fn succession_does_not_bypass_review_gate() {
         None,
         false,
         false,
+        &ExtensionRegistry::native(),
     )
     .unwrap();
     let error = merge_documents(
@@ -453,6 +490,7 @@ fn succession_does_not_bypass_review_gate() {
         Some("no verdict recorded for gate merge"),
         false,
         false,
+        &ExtensionRegistry::native(),
     )
     .unwrap_err();
     let MergeError::Refused { refusals } = error else {
@@ -489,6 +527,7 @@ The system SHALL alpha.
         None,
         true,
         false,
+        &ExtensionRegistry::native(),
     )
     .unwrap_err();
     let message = error.to_string();
@@ -521,6 +560,7 @@ fn target_status_reflects_lifecycle() {
         None,
         false,
         false,
+        &ExtensionRegistry::native(),
     )
     .unwrap();
     assert_eq!(
@@ -586,6 +626,7 @@ fn review_gate_state_refuses_without_force() {
         Some("no verdict recorded for the merge gate"),
         false,
         false,
+        &ExtensionRegistry::native(),
     )
     .unwrap_err();
     match error {
@@ -619,6 +660,7 @@ fn review_gate_force_override_is_recorded() {
         Some("latest verdict is revise by owner"),
         true,
         false,
+        &ExtensionRegistry::native(),
     )
     .unwrap();
     assert_eq!(
@@ -643,6 +685,7 @@ fn satisfied_review_gate_leaves_no_override_marker() {
         None,
         true,
         false,
+        &ExtensionRegistry::native(),
     )
     .unwrap();
     assert_eq!(report.review_gate_overridden, None);
