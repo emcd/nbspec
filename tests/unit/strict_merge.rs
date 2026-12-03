@@ -6,7 +6,9 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use nbspec::merging::{MergeError, RefusalReason, merge_documents};
+use nbspec::merging::{
+    ExtensionRegistry, MergeError, RefusalReason, merge_documents,
+};
 use nbspec::provenance;
 use nbspec::rendering::RenderedDocument;
 
@@ -89,6 +91,7 @@ The system SHALL alpha loudly.
         None,
         false,
         false,
+        &ExtensionRegistry::native(),
     )
     .unwrap();
     assert_eq!(report.written.len(), 1, "drop applies outside strict");
@@ -137,6 +140,7 @@ The system SHALL alpha loudly.
         None,
         false,
         true,
+        &ExtensionRegistry::native(),
     )
     .unwrap_err();
     let MergeError::Refused { refusals } = error else {
@@ -188,6 +192,7 @@ The system SHALL alpha loudly.
         None,
         true,
         true,
+        &ExtensionRegistry::native(),
     )
     .unwrap_err();
     let MergeError::Refused { refusals } = error else {
@@ -206,6 +211,7 @@ The system SHALL alpha loudly.
         None,
         true,
         false,
+        &ExtensionRegistry::native(),
     )
     .unwrap();
     assert_eq!(report.written.len(), 1);
@@ -254,6 +260,7 @@ The system SHALL alpha loudly.
         None,
         false,
         true,
+        &ExtensionRegistry::native(),
     )
     .unwrap_err();
     let MergeError::Refused { refusals } = error else {
@@ -299,6 +306,7 @@ The system SHALL alpha loudly.
         None,
         false,
         true,
+        &ExtensionRegistry::native(),
     )
     .unwrap();
     assert_eq!(report.written.len(), 1, "clean strict merge applies");
@@ -334,6 +342,7 @@ The system SHALL first.
         None,
         false,
         false,
+        &ExtensionRegistry::native(),
     )
     .unwrap();
     let diagnostic = report
@@ -383,6 +392,7 @@ The system SHALL be fresh.
         None,
         false,
         true,
+        &ExtensionRegistry::native(),
     )
     .unwrap_err();
     let MergeError::Refused { refusals } = error else {

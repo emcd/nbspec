@@ -1,0 +1,368 @@
+//! Format seam: unit identification and delta addressing behind a trait.
+//!
+//! Every structural rule in nbspec used to key off Markdown headers
+//! directly (`grammar`). This module abstracts the two aspects a
+//! format provides so delta application (`delta_apply`) and merge
+//! planning (`merging`) work through the trait instead:
+//!
+//! - **Unit identification**: named, ordered, nestable addressable
+//!   units parsed from a target document.
+//! - **Delta addressing**: the standard `Add` / `Modify` /
+//!   `Delete` / `Rename` operations parsed from a delta note,
+//!   with per-format coherence rules.
+//!
+//! Unit addresses are opaque strings normalized per format
+//! (exact match after normalization). Markdown folds case and
+//! whitespace and refuses near-miss typos; a proof format would
+//! match theorem names exactly. Bodies stay opaque to every
+//! stage: formats report structure, never body semantics.
+
+use std::collections::HashMap;
+
+use serde::{Deserialize, Serialize};
+
+use crate::grammar::{
+    Rename, Requirement, TargetBlock, UnpairedSide, duplicate_section_kinds,
+    find_unpaired_renames, fold_requirement_name, parse_delta_specification,
+    parse_target_blocks,
+};
+
+/// One addressable unit of a merge target, generalized from the
+/// Markdown requirement block. `scenarios` holds nested unit names
+/// in source order; formats without sub-structure report an empty
+/// list and merge replaces the whole unit body.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TargetUnit {
+    /// Unit name from its header line.
+    pub name: String,
+    /// Full block including the header line, trailing whitespace trimmed.
+    pub raw: String,
+    /// Nested unit names in source order (empty when the format
+    /// reports no sub-structure).
+    pub scenarios: Vec<String>,
+    /// 1-indexed line number of the unit header.
+    pub start_line: usize,
+    /// 1-indexed line number of the block's last non-blank line.
+    pub end_line: usize,
+}
+
+impl From<&TargetBlock> for TargetUnit {
+    fn from(block: &TargetBlock) -> Self {
+        Self {
+            name: block.name.clone(),
+            raw: block.raw.clone(),
+            scenarios: block.scenarios.clone(),
+            start_line: block.start_line,
+            end_line: block.end_line,
+        }
+    }
+}
+
+/// Delta operations against a target's unit map, generalized from
+/// the Markdown delta specification.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DeltaPlan {
+    /// Units to append.
+    pub added: Vec<Requirement>,
+    /// Units to replace by exact name.
+    pub modified: Vec<Requirement>,
+    /// Unit names to delete.
+    pub removed: Vec<String>,
+    /// Rename pairs applied before removals.
+    pub renamed: Vec<Rename>,
+    /// True when the note carries any delta content at all.
+    pub has_delta_content: bool,
+}
+
+/// Document framing around units: the title line and the standing
+/// purpose section, if the format defines them.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DocumentFrame {
+    /// Title line (Markdown `# ` heading) when present.
+    pub title: Option<String>,
+    /// Standing purpose section (Markdown `## Purpose`) when present.
+    pub purpose: Option<String>,
+}
+
+/// Structural contract every mergeable format implements.
+/// Normalization, masking, and coherence are per-format; the
+/// planning algorithm above the trait is shared.
+pub trait Format {
+    /// Stable format name for diagnostics.
+    fn format_name(&self) -> &'static str;
+    /// Normalizes a unit name for identity comparison. Markdown
+    /// folds case and whitespace; exact-match formats return the
+    /// name unchanged.
+    fn normalize_unit_name(&self, name: &str) -> String;
+    /// Parses the addressable units of a target document.
+    fn parse_target_units(&self, content: &str) -> Vec<TargetUnit>;
+    /// Parses the delta operations of a delta note.
+    fn parse_delta(&self, content: &str) -> DeltaPlan;
+    /// Rejects incoherent deltas before any write. Returns the
+    /// human-readable diagnostic on failure.
+    fn check_delta_coherence(&self, content: &str) -> Result<(), String>;
+    /// Reports whether the note carries delta content (surgical
+    /// path) or plain content (whole-write path).
+    fn has_delta_content(&self, content: &str) -> bool;
+    /// Reports whether the format nests sub-units inside units.
+    /// Merge applies the finest operation the format reports and
+    /// never synthesizes sub-structure.
+    fn supports_nested_units(&self) -> bool;
+    /// Extracts the document frame (title and purpose, when the
+    /// format defines them).
+    fn document_frame(&self, content: &str) -> DocumentFrame;
+    /// Masks prose lines that must never parse as structure
+    /// (Markdown fenced code blocks). `true` means structural.
+    fn structural_mask(&self, lines: &[&str]) -> Vec<bool>;
+}
+
+/// The native Markdown format: the grammar nbspec has always
+/// parsed, carried over with byte-identical behavior.
+pub struct MarkdownFormat;
+
+impl Format for MarkdownFormat {
+    fn format_name(&self) -> &'static str {
+        "markdown"
+    }
+
+    fn normalize_unit_name(&self, name: &str) -> String {
+        fold_requirement_name(name)
+    }
+
+    fn parse_target_units(&self, content: &str) -> Vec<TargetUnit> {
+        parse_target_blocks(content)
+            .iter()
+            .map(TargetUnit::from)
+            .collect()
+    }
+
+    fn parse_delta(&self, content: &str) -> DeltaPlan {
+        let delta = parse_delta_specification(content);
+        DeltaPlan {
+            added: delta.added,
+            modified: delta.modified,
+            removed: delta.removed,
+            renamed: delta.renamed,
+            has_delta_content: delta.presence.added
+                || delta.presence.modified
+                || delta.presence.removed
+                || delta.presence.renamed,
+        }
+    }
+
+    fn check_delta_coherence(&self, content: &str) -> Result<(), String> {
+        check_markdown_coherence(content)
+    }
+
+    fn has_delta_content(&self, content: &str) -> bool {
+        let presence = parse_delta_specification(content).presence;
+        presence.added
+            || presence.modified
+            || presence.removed
+            || presence.renamed
+    }
+
+    fn supports_nested_units(&self) -> bool {
+        true
+    }
+
+    fn document_frame(&self, content: &str) -> DocumentFrame {
+        DocumentFrame {
+            title: content
+                .lines()
+                .find(|line| {
+                    line.starts_with("# ") && !line.starts_with("## ")
+                })
+                .map(|line| line.trim_end().to_string()),
+            purpose: crate::grammar::extract_purpose_section(content),
+        }
+    }
+
+    fn structural_mask(&self, lines: &[&str]) -> Vec<bool> {
+        crate::grammar::mask_fenced_lines(lines)
+            .into_iter()
+            .map(|masked| !masked)
+            .collect()
+    }
+}
+
+/// Rejects incoherent Markdown deltas before any write: duplicate
+/// sections, duplicates within a section, cross-section
+/// conflicts, unpaired rename sides, and rename cycles.
+/// Target-independent: runs before drift, succession, or force
+/// are consulted.
+fn check_markdown_coherence(content: &str) -> Result<(), String> {
+    let delta = parse_delta_specification(content);
+    prevalidate(&delta, content)
+}
+
+/// Rejects incoherent deltas before any write: duplicates within a
+/// section, cross-section conflicts, and unpaired rename sides.
+fn prevalidate(
+    delta: &crate::grammar::DeltaSpecification,
+    delta_content: &str,
+) -> Result<(), String> {
+    if let Some(first) =
+        find_unpaired_renames(delta_content).into_iter().next()
+    {
+        let missing = match first.side {
+            UnpairedSide::From => "TO",
+            UnpairedSide::To => "FROM",
+        };
+        return Err(format!(
+            "RENAMED entry on line {} has no matching {missing}: write each rename as a FROM: line followed immediately by its TO: line",
+            first.line
+        ));
+    }
+    if let Some(kind) =
+        duplicate_section_kinds(delta_content).into_iter().next()
+    {
+        return Err(format!(
+            "duplicate \"## {kind}\" section: repeated delta sections leave operations silently ignored"
+        ));
+    }
+    let in_section = |names: Vec<(String, String)>, section: &'static str| {
+        let mut local: HashMap<String, String> = HashMap::new();
+        for (folded, display) in names {
+            if local.insert(folded, display.clone()).is_some() {
+                return Err(format!(
+                    "duplicate requirement in {section} for header \"### Requirement: {display}\""
+                ));
+            }
+        }
+        Ok(())
+    };
+    in_section(
+        delta
+            .added
+            .iter()
+            .map(|req| (fold_requirement_name(&req.name), req.name.clone()))
+            .collect(),
+        "ADDED",
+    )?;
+    in_section(
+        delta
+            .modified
+            .iter()
+            .map(|req| (fold_requirement_name(&req.name), req.name.clone()))
+            .collect(),
+        "MODIFIED",
+    )?;
+    in_section(
+        delta
+            .removed
+            .iter()
+            .map(|name| (fold_requirement_name(name), name.clone()))
+            .collect(),
+        "REMOVED",
+    )?;
+
+    let added_names: Vec<String> =
+        delta.added.iter().map(|req| req.name.clone()).collect();
+    let modified_names: Vec<String> =
+        delta.modified.iter().map(|req| req.name.clone()).collect();
+    let added: HashMap<String, &str> = fold_map(&added_names);
+    let modified: HashMap<String, &str> = fold_map(&modified_names);
+    let removed: HashMap<String, &str> = fold_map(&delta.removed);
+    let mut renamed_from: HashMap<String, &str> = HashMap::new();
+    let mut renamed_to: HashMap<String, &str> = HashMap::new();
+    for rename in &delta.renamed {
+        renamed_from
+            .insert(fold_requirement_name(&rename.from), rename.from.as_str());
+        renamed_to
+            .insert(fold_requirement_name(&rename.to), rename.to.as_str());
+    }
+    if renamed_from.len() != delta.renamed.len() {
+        return Err(
+            "duplicate FROM in RENAMED: each rename source may appear once"
+                .to_string(),
+        );
+    }
+    if renamed_to.len() != delta.renamed.len() {
+        return Err(
+            "duplicate TO in RENAMED: each rename destination may appear once"
+                .to_string(),
+        );
+    }
+    if let Some(cycle) = find_rename_cycle(&delta.renamed) {
+        return Err(format!(
+            "rename cycle through \"### Requirement: {cycle}\": write the direct rename instead"
+        ));
+    }
+    let conflict = |name: &str, first: &str, second: &str| {
+        format!(
+            "requirement present in multiple sections ({first} and {second}) for header \"### Requirement: {name}\""
+        )
+    };
+    for (folded, display) in &added {
+        if removed.contains_key(folded.as_str()) {
+            return Err(conflict(display, "ADDED", "REMOVED"));
+        }
+        if modified.contains_key(folded.as_str()) {
+            return Err(conflict(display, "ADDED", "MODIFIED"));
+        }
+    }
+    for (folded, display) in &modified {
+        if removed.contains_key(folded.as_str()) {
+            return Err(conflict(display, "MODIFIED", "REMOVED"));
+        }
+    }
+    for rename in &delta.renamed {
+        let from_folded = fold_requirement_name(&rename.from);
+        let to_folded = fold_requirement_name(&rename.to);
+        if removed.contains_key(from_folded.as_str()) {
+            return Err(conflict(&rename.from, "RENAMED", "REMOVED"));
+        }
+        if modified.contains_key(from_folded.as_str()) {
+            return Err(format!(
+                "when a rename exists, MODIFIED must reference the NEW header \"### Requirement: {}\"",
+                rename.to
+            ));
+        }
+        if added.contains_key(to_folded.as_str()) {
+            return Err(format!(
+                "RENAMED TO header collides with ADDED for \"### Requirement: {}\"",
+                rename.to
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Builds a folded-name to display-name map over owned names.
+fn fold_map(names: &Vec<String>) -> HashMap<String, &str> {
+    let mut map = HashMap::new();
+    for name in names {
+        map.entry(fold_requirement_name(name))
+            .or_insert(name.as_str());
+    }
+    map
+}
+
+/// Finds a rename cycle by following rename destinations.
+/// The graph is built on folded names — the same discipline as
+/// coherence and typo checks — so `A→b, B→A` cycles refuse exactly
+/// like exact-string ones. Chains (`A→B→C`) stay legal; only true
+/// cycles refuse, since no application order can satisfy them.
+fn find_rename_cycle(renamed: &[crate::grammar::Rename]) -> Option<String> {
+    let mut edges: HashMap<String, String> = HashMap::new();
+    for rename in renamed {
+        edges.insert(
+            fold_requirement_name(&rename.from),
+            fold_requirement_name(&rename.to),
+        );
+    }
+    for rename in renamed {
+        let start = fold_requirement_name(&rename.from);
+        let mut visited: Vec<String> = vec![start.clone()];
+        let mut current = fold_requirement_name(&rename.to);
+        while let Some(next) = edges.get(&current) {
+            if visited.contains(next) {
+                return Some(rename.to.clone());
+            }
+            visited.push(current);
+            current = next.clone();
+        }
+    }
+    None
+}

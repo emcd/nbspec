@@ -31,6 +31,8 @@ fn default_configuration(root: &std::path::Path) -> Configuration {
         scratch_directory: None,
         archives: true,
         archive_directory: PathBuf::from("documentation/archives"),
+        validators: Vec::new(),
+        parsers: Vec::new(),
     }
 }
 
@@ -299,6 +301,8 @@ fn resolution_prefers_explicit_name_over_configuration() {
         scratch_directory: None,
         archives: true,
         archive_directory: PathBuf::from("documentation/archives"),
+        validators: Vec::new(),
+        parsers: Vec::new(),
     };
     let schema =
         resolve_schema(Some(SCHEMA_NAME_DEFAULT), &configuration).unwrap();
@@ -666,5 +670,33 @@ fn relative_empty_explicit_directory_keeps_legacy_join() {
     )
     .unwrap();
     assert_eq!(configuration.project_directory, root);
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn extension_registrations_concatenate_across_layers() {
+    let root = unique_temp_root("configuration-extensions");
+    let project_dir = root.join(PROJECT_CONFIGURATION_DIR_DEFAULT);
+    fs::create_dir_all(&project_dir).unwrap();
+    fs::write(
+        project_dir.join(SETTINGS_FILE),
+        "[[validators]]\nname = \"project-vet\"\ncommand = [\"project-vet\", \"--stdio\"]\n",
+    )
+    .unwrap();
+    let global = SettingsDocument {
+        validators: vec![nbspec::configuration::ExtensionRegistration {
+            name: "global-vet".to_string(),
+            command: vec!["global-vet".to_string()],
+        }],
+        ..SettingsDocument::default()
+    };
+    let configuration = resolve_configuration(&root, global, None).unwrap();
+    let names: Vec<&str> = configuration
+        .validators
+        .iter()
+        .map(|registration| registration.name.as_str())
+        .collect();
+    assert_eq!(names, vec!["global-vet", "project-vet"]);
+    assert!(configuration.parsers.is_empty());
     fs::remove_dir_all(&root).unwrap();
 }

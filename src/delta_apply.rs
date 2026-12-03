@@ -15,11 +15,7 @@ use std::collections::HashMap;
 
 use serde::Serialize;
 
-use crate::grammar::{
-    UnpairedSide, duplicate_section_kinds, extract_purpose_section,
-    find_unpaired_renames, fold_requirement_name, mask_fenced_lines,
-    parse_delta_specification, parse_target_blocks,
-};
+use crate::format::{DeltaPlan, Format, MarkdownFormat};
 
 pub use crate::grammar::has_requirements_section;
 
@@ -105,20 +101,44 @@ impl ApplyFailure {
 /// Plans one surgical document: pre-validates coherence, then applies
 /// against `target_body` (`None` for an absent target).
 /// `title_fallback` names the rebuilt document when the delta note
-/// carries no `# ` title line. `overwrite_collisions` resolves
+/// carries no title line. `overwrite_collisions` resolves
 /// `ADDED` collisions (existing block with differing content) by
 /// delta-wins replacement: callers set it only when merging with
 /// `--force` against an actually drifted target, where the
 /// difference may itself be the drift. Hash-valid collisions always
 /// refuse, and absences never resolve under any flag.
+///
+/// This is the Markdown shorthand: planning runs through the
+/// format trait with [`MarkdownFormat`]. Other formats use
+/// [`plan_delta_merge_with`].
 pub fn plan_delta_merge(
     delta_content: &str,
     target_body: Option<&str>,
     title_fallback: &str,
     overwrite_collisions: bool,
 ) -> Result<AppliedDoc, ApplyFailure> {
-    check_delta_coherence(delta_content)?;
-    let delta = parse_delta_specification(delta_content);
+    plan_delta_merge_with(
+        &MarkdownFormat,
+        delta_content,
+        target_body,
+        title_fallback,
+        overwrite_collisions,
+    )
+}
+
+/// Plans one surgical document through an explicit format: the
+/// same contract as [`plan_delta_merge`], with unit
+/// identification, delta addressing, coherence, and normalization
+/// supplied by `format`.
+pub fn plan_delta_merge_with(
+    format: &dyn Format,
+    delta_content: &str,
+    target_body: Option<&str>,
+    title_fallback: &str,
+    overwrite_collisions: bool,
+) -> Result<AppliedDoc, ApplyFailure> {
+    check_delta_coherence_with(format, delta_content)?;
+    let delta = format.parse_delta(delta_content);
 
     let added_names: Vec<String> =
         delta.added.iter().map(|req| req.name.clone()).collect();
@@ -171,7 +191,12 @@ pub fn plan_delta_merge(
             );
         }
         return Ok(AppliedDoc {
-            body: build_new_document(delta_content, &delta, title_fallback),
+            body: build_new_document(
+                format,
+                delta_content,
+                &delta,
+                title_fallback,
+            ),
             warnings,
             diagnostics,
             skipped: false,
@@ -179,6 +204,7 @@ pub fn plan_delta_merge(
     }
     let target = target_body.expect("existing target");
     apply_onto_existing(
+        format,
         delta_content,
         &delta,
         target,
@@ -192,203 +218,38 @@ pub fn plan_delta_merge(
 /// duplicates within a section, cross-section conflicts, unpaired
 /// rename sides, and rename cycles. Target-independent: runs before
 /// drift, succession, or force are consulted.
+///
+/// This is the Markdown shorthand; other formats use
+/// [`check_delta_coherence_with`].
 pub fn check_delta_coherence(delta_content: &str) -> Result<(), ApplyFailure> {
-    let delta = parse_delta_specification(delta_content);
-    prevalidate(&delta, delta_content)
+    check_delta_coherence_with(&MarkdownFormat, delta_content)
 }
 
-/// Rejects incoherent deltas before any write: duplicates within a
-/// section, cross-section conflicts, and unpaired rename sides.
-fn prevalidate(
-    delta: &crate::grammar::DeltaSpecification,
+/// Rejects incoherent deltas through an explicit format before any
+/// write: the same contract as [`check_delta_coherence`], with
+/// coherence rules supplied by `format`.
+pub fn check_delta_coherence_with(
+    format: &dyn Format,
     delta_content: &str,
 ) -> Result<(), ApplyFailure> {
-    if let Some(first) =
-        find_unpaired_renames(delta_content).into_iter().next()
-    {
-        let missing = match first.side {
-            UnpairedSide::From => "TO",
-            UnpairedSide::To => "FROM",
-        };
-        return Err(ApplyFailure::incoherent(format!(
-            "RENAMED entry on line {} has no matching {missing}: write each rename as a FROM: line followed immediately by its TO: line",
-            first.line
-        )));
-    }
-    if let Some(kind) =
-        duplicate_section_kinds(delta_content).into_iter().next()
-    {
-        return Err(ApplyFailure::incoherent(format!(
-            "duplicate \"## {kind}\" section: repeated delta sections leave operations silently ignored"
-        )));
-    }
-    let in_section = |names: Vec<(String, String)>, section: &'static str| {
-        let mut local: HashMap<String, String> = HashMap::new();
-        for (folded, display) in names {
-            if local.insert(folded, display.clone()).is_some() {
-                return Err(ApplyFailure::incoherent(format!(
-                    "duplicate requirement in {section} for header \"### Requirement: {display}\""
-                )));
-            }
-        }
-        Ok(())
-    };
-    in_section(
-        delta
-            .added
-            .iter()
-            .map(|req| (fold_requirement_name(&req.name), req.name.clone()))
-            .collect(),
-        "ADDED",
-    )?;
-    in_section(
-        delta
-            .modified
-            .iter()
-            .map(|req| (fold_requirement_name(&req.name), req.name.clone()))
-            .collect(),
-        "MODIFIED",
-    )?;
-    in_section(
-        delta
-            .removed
-            .iter()
-            .map(|name| (fold_requirement_name(name), name.clone()))
-            .collect(),
-        "REMOVED",
-    )?;
-
-    let added_names: Vec<String> =
-        delta.added.iter().map(|req| req.name.clone()).collect();
-    let modified_names: Vec<String> =
-        delta.modified.iter().map(|req| req.name.clone()).collect();
-    let added: HashMap<String, &str> = fold_map(&added_names);
-    let modified: HashMap<String, &str> = fold_map(&modified_names);
-    let removed: HashMap<String, &str> = fold_map(&delta.removed);
-    let mut renamed_from: HashMap<String, &str> = HashMap::new();
-    let mut renamed_to: HashMap<String, &str> = HashMap::new();
-    for rename in &delta.renamed {
-        renamed_from
-            .insert(fold_requirement_name(&rename.from), rename.from.as_str());
-        renamed_to
-            .insert(fold_requirement_name(&rename.to), rename.to.as_str());
-    }
-    // Duplicate FROM / TO sides (folded).
-    if renamed_from.len() != delta.renamed.len() {
-        return Err(ApplyFailure::incoherent(
-            "duplicate FROM in RENAMED: each rename source may appear once"
-                .to_string(),
-        ));
-    }
-    if renamed_to.len() != delta.renamed.len() {
-        return Err(ApplyFailure::incoherent(
-            "duplicate TO in RENAMED: each rename destination may appear once"
-                .to_string(),
-        ));
-    }
-    // Cycles on the folded graph (duplicate sides already rejected
-    // above, so the graph is well-formed here): no application order
-    // can satisfy one.
-    if let Some(cycle) = find_rename_cycle(&delta.renamed) {
-        return Err(ApplyFailure::incoherent(format!(
-            "rename cycle through \"### Requirement: {cycle}\": write the direct rename instead"
-        )));
-    }
-    let conflict = |name: &str, first: &str, second: &str| {
-        ApplyFailure::incoherent(format!(
-            "requirement present in multiple sections ({first} and {second}) for header \"### Requirement: {name}\""
-        ))
-    };
-    for (folded, display) in &added {
-        if removed.contains_key(folded.as_str()) {
-            return Err(conflict(display, "ADDED", "REMOVED"));
-        }
-        if modified.contains_key(folded.as_str()) {
-            return Err(conflict(display, "ADDED", "MODIFIED"));
-        }
-    }
-    for (folded, display) in &modified {
-        if removed.contains_key(folded.as_str()) {
-            return Err(conflict(display, "MODIFIED", "REMOVED"));
-        }
-    }
-    for rename in &delta.renamed {
-        let from_folded = fold_requirement_name(&rename.from);
-        let to_folded = fold_requirement_name(&rename.to);
-        if removed.contains_key(from_folded.as_str()) {
-            return Err(conflict(&rename.from, "RENAMED", "REMOVED"));
-        }
-        if modified.contains_key(from_folded.as_str()) {
-            return Err(ApplyFailure::incoherent(format!(
-                "when a rename exists, MODIFIED must reference the NEW header \"### Requirement: {}\"",
-                rename.to
-            )));
-        }
-        if added.contains_key(to_folded.as_str()) {
-            return Err(ApplyFailure::incoherent(format!(
-                "RENAMED TO header collides with ADDED for \"### Requirement: {}\"",
-                rename.to
-            )));
-        }
-    }
-    Ok(())
+    format
+        .check_delta_coherence(delta_content)
+        .map_err(ApplyFailure::incoherent)
 }
 
-/// Builds a folded-name to display-name map over owned names.
-fn fold_map(names: &Vec<String>) -> HashMap<String, &str> {
-    let mut map = HashMap::new();
-    for name in names {
-        map.entry(fold_requirement_name(name))
-            .or_insert(name.as_str());
-    }
-    map
-}
-
-/// Finds a rename cycle by following rename destinations.
-/// The graph is built on folded names — the same discipline as
-/// coherence and typo checks — so `A→b, B→A` cycles refuse exactly
-/// like exact-string ones. Chains (`A→B→C`) stay legal; only true
-/// cycles refuse, since no application order can satisfy them.
-fn find_rename_cycle(renamed: &[crate::grammar::Rename]) -> Option<String> {
-    let mut edges: HashMap<String, String> = HashMap::new();
-    for rename in renamed {
-        edges.insert(
-            fold_requirement_name(&rename.from),
-            fold_requirement_name(&rename.to),
-        );
-    }
-    for rename in renamed {
-        let start = fold_requirement_name(&rename.from);
-        let mut visited: Vec<String> = vec![start.clone()];
-        let mut current = fold_requirement_name(&rename.to);
-        while let Some(next) = edges.get(&current) {
-            if visited.contains(next) {
-                return Some(rename.to.clone());
-            }
-            visited.push(current);
-            current = next.clone();
-        }
-    }
-    None
-}
-
-/// Builds a new durable document from a delta note: the note's `# `
-/// title (or `title_fallback`), its `## Purpose` section when present,
+/// Builds a new durable document from a delta note: the note's
+/// title (or `title_fallback`), its purpose section when present,
 /// and its `ADDED` blocks under a fresh `## ADDED Requirements` section.
 fn build_new_document(
+    format: &dyn Format,
     delta_content: &str,
-    delta: &crate::grammar::DeltaSpecification,
+    delta: &DeltaPlan,
     title_fallback: &str,
 ) -> String {
-    let title = delta_content
-        .lines()
-        .find(|line| line.starts_with("# ") && !line.starts_with("## "))
-        .map_or_else(
-            || format!("# {title_fallback}"),
-            |line| line.trim_end().to_string(),
-        );
+    let frame = format.document_frame(delta_content);
+    let title = frame.title.unwrap_or_else(|| format!("# {title_fallback}"));
     let mut sections: Vec<String> = Vec::new();
-    if let Some(purpose) = extract_purpose_section(delta_content) {
+    if let Some(purpose) = frame.purpose {
         sections.push(format!("## Purpose\n\n{purpose}"));
     }
     let mut added = String::from("## ADDED Requirements\n");
@@ -415,20 +276,21 @@ fn build_new_document(
 /// `warnings` (compatibility strings) and `diagnostics` (typed).
 #[allow(clippy::too_many_lines)]
 fn apply_onto_existing(
+    format: &dyn Format,
     delta_content: &str,
-    delta: &crate::grammar::DeltaSpecification,
+    delta: &DeltaPlan,
     target: &str,
     warnings: &mut Vec<String>,
     diagnostics: &mut Vec<MergeDiagnostic>,
     overwrite_collisions: bool,
 ) -> Result<AppliedDoc, ApplyFailure> {
-    let blocks = parse_target_blocks(target);
+    let blocks = format.parse_target_units(target);
     // Structural refusal before application: duplicate target names
-    // (exact or folded) would apply partially while the twin
+    // (exact or normalized) would apply partially while the twin
     // survives, so the target itself is invalid merge state.
     let mut seen_folded: HashMap<String, &str> = HashMap::new();
     for block in &blocks {
-        let folded = fold_requirement_name(&block.name);
+        let folded = format.normalize_unit_name(&block.name);
         if let Some(first) = seen_folded.insert(folded, block.name.as_str()) {
             return Err(ApplyFailure::dangling(format!(
                 "target holds duplicate requirement \"{first}\" (also spelled \"{}\"); fix the target before merging",
@@ -508,9 +370,13 @@ fn apply_onto_existing(
             if by_name.contains_key(&rename.to) {
                 continue;
             }
-            if let Some(near) =
-                near_miss(&by_name, &order, &rename.to, Some(&rename.from))
-            {
+            if let Some(near) = near_miss(
+                format,
+                &by_name,
+                &order,
+                &rename.to,
+                Some(&rename.from),
+            ) {
                 return Err(typo_error("RENAMED", &rename.to, &near));
             }
             let slot =
@@ -543,7 +409,9 @@ fn apply_onto_existing(
                 rename.to
             )));
         }
-        if let Some(near) = near_miss(&by_name, &order, &rename.from, None) {
+        if let Some(near) =
+            near_miss(format, &by_name, &order, &rename.from, None)
+        {
             return Err(typo_error("RENAMED", &rename.from, &near));
         }
         return Err(ApplyFailure::dangling(format!(
@@ -566,7 +434,8 @@ fn apply_onto_existing(
             span_edits
                 .push((block.start_line, SpanEdit::Delete(block.end_line)));
         } else {
-            if let Some(near) = near_miss(&by_name, &order, name, None) {
+            if let Some(near) = near_miss(format, &by_name, &order, name, None)
+            {
                 return Err(typo_error("REMOVED", name, &near));
             }
             push_diagnostic(
@@ -585,7 +454,7 @@ fn apply_onto_existing(
     for modified in &delta.modified {
         let Some(&slot) = by_name.get(&modified.name) else {
             if let Some(near) =
-                near_miss(&by_name, &order, &modified.name, None)
+                near_miss(format, &by_name, &order, &modified.name, None)
             {
                 return Err(typo_error("MODIFIED", &modified.name, &near));
             }
@@ -664,14 +533,17 @@ fn apply_onto_existing(
                 added.name
             )));
         }
-        if let Some(near) = near_miss(&by_name, &order, &added.name, None) {
+        if let Some(near) =
+            near_miss(format, &by_name, &order, &added.name, None)
+        {
             return Err(typo_error("ADDED", &added.name, &near));
         }
         appended.push(added.raw.lines().map(str::to_string).collect());
     }
 
-    if let Some(delta_purpose) = extract_purpose_section(delta_content) {
-        match extract_purpose_section(target) {
+    let delta_frame = format.document_frame(delta_content);
+    if let Some(delta_purpose) = delta_frame.purpose {
+        match format.document_frame(target).purpose {
             Some(target_purpose) if target_purpose == delta_purpose => {}
             Some(_) => push_diagnostic(
                 warnings,
@@ -695,7 +567,7 @@ fn apply_onto_existing(
     }
 
     Ok(AppliedDoc {
-        body: recompose(target, span_edits, appended),
+        body: recompose(target, span_edits, appended, format),
         warnings: std::mem::take(warnings),
         diagnostics: std::mem::take(diagnostics),
         skipped: false,
@@ -717,25 +589,26 @@ enum SpanEdit {
 }
 
 /// Finds a still-present target requirement that matches `wanted`
-/// only after case/whitespace folding (and is not `exempt`): a
+/// only after per-format normalization (and is not `exempt`): a
 /// mistyped header, not a missing requirement. Returns the target's
 /// own spelling. Exact hits never reach here (callers check those
 /// first); folded collisions across delta sections are caught
 /// earlier by pre-validation, so a hit here is always a genuine typo.
 fn near_miss(
+    format: &dyn Format,
     by_name: &HashMap<String, usize>,
     order: &[String],
     wanted: &str,
     exempt: Option<&str>,
 ) -> Option<String> {
-    let folded = fold_requirement_name(wanted);
+    let folded = format.normalize_unit_name(wanted);
     order
         .iter()
         .find(|key| {
             key.as_str() != wanted
                 && Some(key.as_str()) != exempt
                 && by_name.contains_key(key.as_str())
-                && fold_requirement_name(key) == folded
+                && format.normalize_unit_name(key) == folded
         })
         .cloned()
 }
@@ -789,6 +662,7 @@ fn recompose(
     target: &str,
     span_edits: Vec<(usize, SpanEdit)>,
     appended: Vec<Vec<String>>,
+    format: &dyn Format,
 ) -> String {
     let eol = if target.contains("\r\n") {
         "\r\n"
@@ -828,7 +702,7 @@ fn recompose(
     }
     if !appended.is_empty() {
         let refs: Vec<&str> = lines.iter().map(String::as_str).collect();
-        let mask = mask_fenced_lines(&refs);
+        let mask = format.structural_mask(&refs);
         append_blocks(&mut lines, eol_lines_many(appended, eol), eol, &mask);
     }
     lines.join("\n")
@@ -874,8 +748,9 @@ fn eol_terminated(line: String, eol: &str) -> String {
 /// `## ADDED Requirements` section body (trailing blanks trimmed so
 /// exactly one blank line separates the last existing block), or
 /// creates the section at the end of the document when absent.
-/// Section scans skip fenced lines through `mask`, so an example
-/// `## ADDED Requirements` never captures insertion.
+/// Section scans skip fenced lines through `mask` (true means
+/// structural), so an example `## ADDED Requirements` never
+/// captures insertion.
 /// Separators adopt the target EOL style.
 fn append_blocks(
     lines: &mut Vec<String>,
@@ -884,7 +759,7 @@ fn append_blocks(
     mask: &[bool],
 ) {
     let section_at = lines.iter().enumerate().position(|(index, line)| {
-        !mask[index]
+        mask[index]
             && line
                 .strip_prefix("##")
                 .filter(|rest| !rest.starts_with('#'))
@@ -902,7 +777,7 @@ fn append_blocks(
         Some(header) => {
             let mut end = header + 1;
             while end < lines.len()
-                && !(is_section_header(&lines[end]) && !mask[end])
+                && !(is_section_header(&lines[end]) && mask[end])
             {
                 end += 1;
             }

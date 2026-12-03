@@ -7,7 +7,10 @@ use crate::archives::{ArchiveEntry, build_archive, gitattributes_covers_lfs};
 use crate::changes::{
     ChangeStatus, META_NOTE, WORK_NOTE, change_folder, validate_change_id,
 };
-use crate::configuration::load_configuration;
+use crate::configuration::{ExtensionRegistration, load_configuration};
+use crate::extension::{
+    ExtensionRegistry, ParserExtension, ValidatorExtension,
+};
 use crate::interchange::archive::{
     commit_archive_staging, stage_archive_file,
 };
@@ -74,6 +77,7 @@ pub async fn merge(
     let notebook_name = resolve_notebook_name(notebook)?;
     let root = project_root();
     let configuration = load_configuration(&root)?;
+    let extensions = extension_registry(&configuration);
     let folder = change_folder(change_id);
     let notebook_path = client
         .show_notebook_path(Some(notebook_name.as_str()))
@@ -83,8 +87,14 @@ pub async fn merge(
     if !configuration.archives {
         let context = load_change_context(client, notebook, change_id).await?;
         refuse_dead_status(read_metadata(&context.change_directory)?.status)?;
-        let (mut output, mut structured) =
-            materialize(&context, change_id, force, strict, None)?;
+        let (mut output, mut structured) = materialize(
+            &context,
+            change_id,
+            force,
+            strict,
+            &extensions,
+            None,
+        )?;
         let retention_warning = "warning: archives disabled; the namespace is left in place as \
             the only record; retirement skipped\n";
         output.push_str(retention_warning);
@@ -197,8 +207,14 @@ pub async fn merge(
         });
     }
 
-    let (mut output, mut structured) =
-        materialize(&context, change_id, force, strict, Some(&snapshot))?;
+    let (mut output, mut structured) = materialize(
+        &context,
+        change_id,
+        force,
+        strict,
+        &extensions,
+        Some(&snapshot),
+    )?;
 
     // Private test seam for the deterministic post-materialization
     // drift regression. Compiled ONLY with the non-default
@@ -322,11 +338,42 @@ pub async fn merge(
 /// materialization report. Used by every merge path that reaches the
 /// repository. The snapshot binds the gate inputs: verdicts are read
 /// only after the live namespace still matches it.
+/// Builds the third-party extension registry from user-controlled
+/// configuration. Authored proposal content never selects
+/// executables: only registered commands run.
+fn extension_registry(
+    configuration: &crate::configuration::Configuration,
+) -> ExtensionRegistry {
+    fn convert(
+        registrations: &[ExtensionRegistration],
+    ) -> Vec<(String, Vec<String>)> {
+        registrations
+            .iter()
+            .map(|registration| {
+                (registration.name.clone(), registration.command.clone())
+            })
+            .collect()
+    }
+    ExtensionRegistry {
+        parsers: convert(&configuration.parsers)
+            .into_iter()
+            .map(|(name, command)| {
+                (name.clone(), ParserExtension { name, command })
+            })
+            .collect(),
+        validators: convert(&configuration.validators)
+            .into_iter()
+            .map(|(name, command)| ValidatorExtension { name, command })
+            .collect(),
+    }
+}
+
 fn materialize(
     context: &ChangeContext,
     change_id: &str,
     force: bool,
     strict: bool,
+    extensions: &ExtensionRegistry,
     snapshot: Option<&NamespaceSnapshot>,
 ) -> Result<(String, Value), OperationError> {
     if let Some(snapshot) = snapshot {
@@ -363,6 +410,7 @@ fn materialize(
         review_gate_state.as_deref(),
         force,
         strict,
+        extensions,
     )?;
 
     let mut output = String::new();

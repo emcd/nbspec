@@ -101,6 +101,20 @@ pub(crate) fn confinement_violation(path: &str) -> Option<&'static str> {
     None
 }
 
+/// One user-registered third-party extension: a name plus the
+/// program and arguments nbspec spawns over stdio. Registration
+/// lives in user-controlled configuration only; authored proposal
+/// content never selects executables.
+#[derive(Clone, Debug, Default, Deserialize)]
+pub struct ExtensionRegistration {
+    /// Extension name for diagnostics and registration lookup.
+    #[serde(default)]
+    pub name: String,
+    /// Program plus arguments; documents travel over stdin.
+    #[serde(default)]
+    pub command: Vec<String>,
+}
+
 /// Raw contents of one `general.toml` settings file.
 #[derive(Clone, Debug, Default, Deserialize)]
 pub struct SettingsDocument {
@@ -129,6 +143,15 @@ pub struct SettingsDocument {
     /// paths are repository-relative.
     #[serde(default)]
     pub archive_directory: Option<PathBuf>,
+
+    /// User-registered validator extensions, run against every
+    /// planned document before writes.
+    #[serde(default)]
+    pub validators: Vec<ExtensionRegistration>,
+
+    /// User-registered parser extensions for non-native formats.
+    #[serde(default)]
+    pub parsers: Vec<ExtensionRegistration>,
 }
 
 /// Resolved configuration after layering.
@@ -152,6 +175,12 @@ pub struct Configuration {
     /// Directory receiving merge-time change archives. Relative
     /// paths are repository-relative.
     pub archive_directory: PathBuf,
+
+    /// User-registered validator extensions.
+    pub validators: Vec<ExtensionRegistration>,
+
+    /// User-registered parser extensions.
+    pub parsers: Vec<ExtensionRegistration>,
 }
 
 /// Legacy `directories::ProjectDirs::from("", "", "nbspec")` layout
@@ -295,6 +324,12 @@ pub fn resolve_configuration(
         scratch_directory,
         archives: project.archives.or(global.archives).unwrap_or(true),
         archive_directory,
+        validators: global
+            .validators
+            .into_iter()
+            .chain(project.validators)
+            .collect(),
+        parsers: global.parsers.into_iter().chain(project.parsers).collect(),
     })
 }
 
