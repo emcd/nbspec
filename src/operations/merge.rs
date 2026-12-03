@@ -77,7 +77,7 @@ pub async fn merge(
     let notebook_name = resolve_notebook_name(notebook)?;
     let root = project_root();
     let configuration = load_configuration(&root)?;
-    let (extensions, untrusted) = extension_registry(&configuration);
+    let (extensions, untrusted) = extension_registry(&configuration, &root);
     if !untrusted.is_empty() {
         return Err(OperationError::Merge(
             crate::merging::MergeError::Refused {
@@ -352,13 +352,16 @@ pub async fn merge(
 /// only after the live namespace still matches it.
 /// Builds the third-party extension registry from user-controlled
 /// configuration. Authored proposal content never selects
-/// executables: only registered commands run. Repository-local
-/// registrations stay inert unless the user-global
-/// `trust_project_extensions` grant exists; the untrusted names
-/// are returned alongside so the caller refuses before any
-/// planning rather than silently ignoring them.
+/// executables: only registered commands run. A project is
+/// explicitly trusted when its canonicalized root matches a
+/// user-global `trusted_projects` entry; only then do its
+/// repository-local registrations — and its default-format
+/// selection — take effect. Untrusted project registrations are
+/// returned alongside so the caller refuses before any planning
+/// rather than silently ignoring them.
 fn extension_registry(
     configuration: &crate::configuration::Configuration,
+    project_root: &std::path::Path,
 ) -> (ExtensionRegistry, Vec<String>) {
     fn convert(
         registrations: &[ExtensionRegistration],
@@ -370,6 +373,16 @@ fn extension_registry(
             })
             .collect()
     }
+    fn canonical(path: &std::path::Path) -> std::path::PathBuf {
+        path.canonicalize().unwrap_or_else(|_| path.to_path_buf())
+    }
+    let trusted = {
+        let root = canonical(project_root);
+        configuration
+            .trusted_projects
+            .iter()
+            .any(|allowed| canonical(allowed) == root)
+    };
     let mut untrusted: Vec<String> = configuration
         .project_validators
         .iter()
@@ -381,27 +394,34 @@ fn extension_registry(
                 .map(|registration| format!("parser {}", registration.name)),
         )
         .collect();
+    if configuration.project_default_format.is_some() {
+        untrusted.push("default_format selection".to_string());
+    }
     untrusted.sort();
     let mut parsers: Vec<(String, Vec<String>)> =
         convert(&configuration.parsers);
     let mut validators = convert(&configuration.validators);
-    if configuration.trust_project_extensions {
+    let mut default_format = configuration.default_format.clone();
+    if trusted {
         parsers.extend(convert(&configuration.project_parsers));
         validators.extend(convert(&configuration.project_validators));
+        if default_format.is_none() {
+            default_format = configuration.project_default_format.clone();
+        }
         untrusted.clear();
     }
     let registry = ExtensionRegistry {
         parsers: parsers
             .into_iter()
             .map(|(name, command)| {
-                (name.clone(), ParserExtension { name, command })
+                (name.clone(), ParserExtension::new(name, command))
             })
             .collect(),
         validators: validators
             .into_iter()
-            .map(|(name, command)| ValidatorExtension { name, command })
+            .map(|(name, command)| ValidatorExtension::new(name, command))
             .collect(),
-        default_format: configuration.default_format.clone(),
+        default_format,
     };
     (registry, untrusted)
 }

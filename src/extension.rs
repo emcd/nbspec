@@ -45,6 +45,21 @@ pub struct ParserExtension {
     pub name: String,
     /// Program plus arguments; the document travels over stdin.
     pub command: Vec<String>,
+    /// Bound for request transfer, response, and process exit.
+    /// Defaults to [`EXTENSION_TIMEOUT`]; tests inject shorter
+    /// values.
+    pub timeout: Duration,
+}
+
+impl ParserExtension {
+    /// Registers a parser with the default timeout.
+    pub fn new(name: String, command: Vec<String>) -> Self {
+        Self {
+            name,
+            command,
+            timeout: EXTENSION_TIMEOUT,
+        }
+    }
 }
 
 /// A user-registered validator executable: program plus arguments.
@@ -54,6 +69,21 @@ pub struct ValidatorExtension {
     pub name: String,
     /// Program plus arguments; the document travels over stdin.
     pub command: Vec<String>,
+    /// Bound for request transfer, response, and process exit.
+    /// Defaults to [`EXTENSION_TIMEOUT`]; tests inject shorter
+    /// values.
+    pub timeout: Duration,
+}
+
+impl ValidatorExtension {
+    /// Registers a validator with the default timeout.
+    pub fn new(name: String, command: Vec<String>) -> Self {
+        Self {
+            name,
+            command,
+            timeout: EXTENSION_TIMEOUT,
+        }
+    }
 }
 
 /// One validator finding: the same shape as a merge diagnostic
@@ -169,21 +199,26 @@ struct WireDelta {
     renamed: Vec<Rename>,
 }
 
-/// Runs `command` with a request on stdin and parses one JSON
-/// response line from stdout, then waits for process exit — all
-/// under a single [`EXTENSION_TIMEOUT`] deadline covering request
-/// transfer, response, and exit. Cleans up (kill plus reap) on
-/// timeout so a hung extension can never wedge a merge.
+/// Runs `command` with a request on stdin, reads exactly one JSON
+/// response line, requires end-of-stream (no trailing frames),
+/// then waits for process exit — all under one `timeout`
+/// deadline covering transfer, response, and exit. Cleans up
+/// (kill plus reap) on timeout so a hung extension can never
+/// wedge a merge; late pipe workers find closed ends and exit
+/// on their own.
 ///
-/// A non-zero exit refuses even with well-formed output: findings
-/// ride a successful response and exit, and the protocol defines
-/// no status-code contract. The operation's payload must be
-/// present (an empty list is fine); a version-only or
-/// wrong-operation response is malformed.
+/// Transfer errors refuse: a child that closes stdin without
+/// reading never saw the request. A non-zero exit refuses even
+/// with well-formed output: findings ride a successful response
+/// and exit, and the protocol defines no status-code contract.
+/// The operation's payload must be present (an empty list is
+/// fine); a version-only or wrong-operation response is
+/// malformed.
 fn invoke(
     command: &[String],
     op: &'static str,
     request: &WireRequest<'_>,
+    timeout: Duration,
 ) -> Result<WireResponse, ExtensionFailure> {
     use std::time::Instant;
     let (program, arguments) = command
@@ -198,7 +233,7 @@ fn invoke(
         .map_err(|source| {
             ExtensionFailure::Start(format!("{program}: {source}"))
         })?;
-    let deadline = Instant::now() + EXTENSION_TIMEOUT;
+    let deadline = Instant::now() + timeout;
     let remaining = || deadline.saturating_duration_since(Instant::now());
     let fail_timeout = |child: &mut std::process::Child| {
         let _ = child.kill();
@@ -207,13 +242,16 @@ fn invoke(
     };
     let payload = serde_json::to_string(request).expect("request serializes");
     let mut stdin = child.stdin.take().expect("piped stdin");
-    let (writer_done, writer_wait) = mpsc::channel::<()>();
+    let (writer_done, writer_wait) = mpsc::channel();
     std::thread::spawn(move || {
-        let _ = writeln!(stdin, "{payload}");
-        let _ = writer_done.send(());
+        let transferred = writeln!(stdin, "{payload}")
+            .map(|_| ())
+            .map_err(|source| format!("request transfer failed: {source}"));
+        let _ = writer_done.send(transferred);
+        // stdin drops here: the child sees EOF after the request.
     });
     let stdout = child.stdout.take().expect("piped stdout");
-    let (line_done, line_wait) = mpsc::channel();
+    let (frame_done, frame_wait) = mpsc::channel();
     std::thread::spawn(move || {
         let mut lines = BufReader::new(stdout).lines();
         let mut line = String::new();
@@ -222,14 +260,32 @@ fn invoke(
                 line.push_str(&first);
             })
         });
-        let _ = line_done.send((outcome, line));
+        // Exactly one frame: anything after the first line —
+        // including a second line that never arrives before EOF —
+        // resolves here. EOF (None) is clean; a second line is
+        // trailing output and malformed.
+        let trailing = match outcome {
+            Err(source) => Err(format!("unreadable stdout: {source}")),
+            Ok(()) => match lines.next() {
+                None => Ok(()),
+                Some(Ok(_)) => {
+                    Err("trailing output after response".to_string())
+                },
+                Some(Err(source)) => {
+                    Err(format!("unreadable stdout: {source}"))
+                },
+            },
+        };
+        let _ = frame_done.send((trailing, line));
     });
     writer_wait
         .recv_timeout(remaining())
-        .map_err(|_| fail_timeout(&mut child))?;
-    let (outcome, line) = line_wait
+        .map_err(|_| fail_timeout(&mut child))?
+        .map_err(ExtensionFailure::Malformed)?;
+    let (trailing, line) = frame_wait
         .recv_timeout(remaining())
         .map_err(|_| fail_timeout(&mut child))?;
+    trailing.map_err(ExtensionFailure::Malformed)?;
     loop {
         match child.try_wait().map_err(|source| {
             ExtensionFailure::Start(format!("wait failed: {source}"))
@@ -248,9 +304,6 @@ fn invoke(
             },
         }
     }
-    outcome.map_err(|source| {
-        ExtensionFailure::Malformed(format!("unreadable stdout: {source}"))
-    })?;
     if line.trim().is_empty() {
         return Err(ExtensionFailure::Malformed("empty stdout".to_string()));
     }
@@ -296,7 +349,7 @@ impl ParserExtension {
             op: "parse_target_units",
             document,
         };
-        invoke(&self.command, "parse_target_units", &request)
+        invoke(&self.command, "parse_target_units", &request, self.timeout)
             .map(|response| response.units.expect("payload checked"))
     }
 
@@ -310,20 +363,22 @@ impl ParserExtension {
             op: "parse_delta",
             document,
         };
-        invoke(&self.command, "parse_delta", &request).map(|response| {
-            let delta = response.delta.expect("payload checked");
-            let has_delta_content = !delta.added.is_empty()
-                || !delta.modified.is_empty()
-                || !delta.removed.is_empty()
-                || !delta.renamed.is_empty();
-            DeltaPlan {
-                added: delta.added,
-                modified: delta.modified,
-                removed: delta.removed,
-                renamed: delta.renamed,
-                has_delta_content,
-            }
-        })
+        invoke(&self.command, "parse_delta", &request, self.timeout).map(
+            |response| {
+                let delta = response.delta.expect("payload checked");
+                let has_delta_content = !delta.added.is_empty()
+                    || !delta.modified.is_empty()
+                    || !delta.removed.is_empty()
+                    || !delta.renamed.is_empty();
+                DeltaPlan {
+                    added: delta.added,
+                    modified: delta.modified,
+                    removed: delta.removed,
+                    renamed: delta.renamed,
+                    has_delta_content,
+                }
+            },
+        )
     }
 }
 
@@ -340,7 +395,7 @@ impl ValidatorExtension {
             op: "check",
             document,
         };
-        invoke(&self.command, "check", &request)
+        invoke(&self.command, "check", &request, self.timeout)
             .map(|response| response.findings.expect("payload checked"))
     }
 }
@@ -382,16 +437,18 @@ impl<'a> ExtensionFormat<'a> {
     }
 
     /// Validates subprocess-parsed units before planning uses
-    /// them: names are non-empty, spans are sane and inside the
-    /// document, and exact duplicates refuse here rather than
-    /// indexing out of bounds downstream.
+    /// them: names are non-empty, spans are sane, ordered, and
+    /// non-overlapping inside the actual line model, and exact
+    /// duplicates refuse here rather than indexing out of bounds
+    /// downstream.
     fn validate_units(
         &self,
         document: &str,
         units: Vec<TargetUnit>,
     ) -> Result<Vec<TargetUnit>, NamedFailure> {
-        let lines = document.lines().count().max(1);
+        let lines = document.split('\n').count();
         let mut seen = std::collections::HashSet::new();
+        let mut previous_end = 0;
         for unit in &units {
             if unit.name.is_empty() {
                 return Err(self.named(ExtensionFailure::Malformed(
@@ -400,13 +457,20 @@ impl<'a> ExtensionFormat<'a> {
             }
             if unit.start_line < 1
                 || unit.end_line < unit.start_line
-                || unit.end_line > lines + 1
+                || unit.end_line > lines
             {
                 return Err(self.named(ExtensionFailure::Malformed(format!(
                     "unit {:?} has span {}..{} outside a {lines}-line document",
                     unit.name, unit.start_line, unit.end_line
                 ))));
             }
+            if unit.start_line <= previous_end {
+                return Err(self.named(ExtensionFailure::Malformed(format!(
+                    "unit {:?} overlaps or precedes the previous unit",
+                    unit.name
+                ))));
+            }
+            previous_end = unit.end_line;
             if !seen.insert(unit.name.clone()) {
                 return Err(self.named(ExtensionFailure::Malformed(format!(
                     "duplicate unit {:?}",
@@ -418,7 +482,9 @@ impl<'a> ExtensionFormat<'a> {
     }
 
     /// Validates a subprocess-parsed delta: every operation names
-    /// a non-empty unit.
+    /// a non-empty unit, and the plan itself is coherent
+    /// (duplicates, cross-section conflicts, rename cycles) under
+    /// the format's equivalence relation.
     fn validate_delta(
         &self,
         delta: DeltaPlan,
@@ -449,6 +515,10 @@ impl<'a> ExtensionFormat<'a> {
             non_empty("rename destination", &rename.to)
                 .map_err(|e| self.named(e))?;
         }
+        crate::format::check_plan_coherence(&delta, &|name| {
+            MarkdownFormat.normalize_unit_name(name)
+        })
+        .map_err(|detail| self.named(ExtensionFailure::Malformed(detail)))?;
         Ok(delta)
     }
 }

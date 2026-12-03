@@ -112,16 +112,23 @@ pub enum RefusalReason {
         source_note: String,
         new_target: String,
     },
-    /// Project settings register extensions without a user trust
-    /// grant. Never force-overridable: either the user-global
-    /// `trust_project_extensions` grant exists or the
-    /// registrations go.
+    /// Project settings register extensions (or select a parser)
+    /// without an explicit user trust grant. The project must be
+    /// named in the user-global `trusted_projects` allowlist, or
+    /// the registrations go. Never force-overridable.
     UntrustedExtensions(Vec<String>),
+    /// A parser extension failed to execute (start, timeout,
+    /// malformed output, protocol mismatch, or unsuccessful exit).
+    /// Fail-closed: planning never applies unchecked structure.
+    ParserFailed {
+        extension: String,
+        failure: ExtensionFailure,
+    },
     /// A validator extension failed to execute (start, timeout,
-    /// malformed output, protocol mismatch). Fail-closed: a failed
-    /// check never counts as passing, under `--strict`, `--force`,
-    /// or neither.
-    ExtensionFailed {
+    /// malformed output, protocol mismatch, or unsuccessful exit).
+    /// Fail-closed: a failed check never counts as passing, under
+    /// `--strict`, `--force`, or neither.
+    ValidatorFailed {
         extension: String,
         failure: ExtensionFailure,
     },
@@ -196,10 +203,14 @@ impl std::fmt::Display for RefusalReason {
             },
             RefusalReason::UntrustedExtensions(names) => write!(
                 formatter,
-                "project settings register extension(s) {} without a user trust grant; set trust_project_extensions in user-global settings to run them, or remove the registrations (--force does not override)",
+                "project settings register extension(s) {} without an explicit user trust grant; name this project in user-global trusted_projects to run them, or remove the registrations (--force does not override)",
                 names.join(", ")
             ),
-            RefusalReason::ExtensionFailed { extension, failure } => write!(
+            RefusalReason::ParserFailed { extension, failure } => write!(
+                formatter,
+                "parser extension {extension} failed ({failure}); planning never applies unchecked structure (--force does not override)"
+            ),
+            RefusalReason::ValidatorFailed { extension, failure } => write!(
                 formatter,
                 "validator extension {extension} failed ({failure}); a failed check never passes (--force and non-strict mode do not override)"
             ),
@@ -341,7 +352,10 @@ pub(crate) fn plan_document_body(
             ApplyFailure::Dangling(message) => {
                 RefusalReason::DanglingDelta(message)
             },
-            ApplyFailure::Extension(named) => RefusalReason::ExtensionFailed {
+            // Extension failures surface only from the selected
+            // parser (native parsing is infallible), so the plan
+            // path always attributes to a parser.
+            ApplyFailure::Extension(named) => RefusalReason::ParserFailed {
                 extension: named.extension,
                 failure: named.failure,
             },
@@ -423,7 +437,7 @@ pub fn merge_documents(
                     return Err(MergeError::Refused {
                         refusals: vec![Refusal {
                             target: change_id.to_string(),
-                            reason: RefusalReason::ExtensionFailed {
+                            reason: RefusalReason::ParserFailed {
                                 extension: name.clone(),
                                 failure: ExtensionFailure::Start(
                                     "not registered".to_string(),
@@ -496,7 +510,7 @@ pub fn merge_documents(
                         Err(named) => {
                             refusals.push(Refusal {
                                 target: target_path.clone(),
-                                reason: RefusalReason::ExtensionFailed {
+                                reason: RefusalReason::ParserFailed {
                                     extension: named.extension,
                                     failure: named.failure,
                                 },
@@ -595,7 +609,7 @@ pub fn merge_documents(
                     Err(failure) => {
                         refusals.push(Refusal {
                             target: target_path.clone(),
-                            reason: RefusalReason::ExtensionFailed {
+                            reason: RefusalReason::ValidatorFailed {
                                 extension: validator.name.clone(),
                                 failure,
                             },

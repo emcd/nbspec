@@ -91,9 +91,15 @@ pub struct DocumentFrame {
 pub trait Format {
     /// Stable format name for diagnostics.
     fn format_name(&self) -> &'static str;
-    /// Normalizes a unit name for identity comparison. Markdown
-    /// folds case and whitespace; exact-match formats return the
-    /// name unchanged.
+    /// Normalizes a unit name for equivalence checks: duplicate
+    /// detection, cross-section conflict checks, and near-miss
+    /// typo diagnosis. Identity itself stays exact-match per
+    /// format policy (Markdown: exact match wins, a normalized
+    /// collision with different spelling refuses as a typo);
+    /// normalization defines the equivalence classes, never a
+    /// fuzzy lookup. Exact-identity formats return the name
+    /// unchanged, which reduces every equivalence class to one
+    /// member and disables typo diagnosis entirely.
     fn normalize_unit_name(&self, name: &str) -> String;
     /// Parses the addressable units of a target document.
     /// Subprocess failures and structurally invalid results
@@ -152,17 +158,7 @@ impl Format for MarkdownFormat {
     }
 
     fn parse_delta(&self, content: &str) -> Result<DeltaPlan, NamedFailure> {
-        let delta = parse_delta_specification(content);
-        Ok(DeltaPlan {
-            added: delta.added,
-            modified: delta.modified,
-            removed: delta.removed,
-            renamed: delta.renamed,
-            has_delta_content: delta.presence.added
-                || delta.presence.modified
-                || delta.presence.removed
-                || delta.presence.renamed,
-        })
+        Ok(plan_of(&parse_delta_specification(content)))
     }
 
     fn check_delta_coherence(&self, content: &str) -> Result<(), String> {
@@ -205,6 +201,21 @@ impl Format for MarkdownFormat {
     }
 }
 
+/// Converts a parsed Markdown delta specification into the
+/// format-neutral plan shape.
+fn plan_of(delta: &crate::grammar::DeltaSpecification) -> DeltaPlan {
+    DeltaPlan {
+        added: delta.added.clone(),
+        modified: delta.modified.clone(),
+        removed: delta.removed.clone(),
+        renamed: delta.renamed.clone(),
+        has_delta_content: delta.presence.added
+            || delta.presence.modified
+            || delta.presence.removed
+            || delta.presence.renamed,
+    }
+}
+
 /// Rejects incoherent Markdown deltas before any write: duplicate
 /// sections, duplicates within a section, cross-section
 /// conflicts, unpaired rename sides, and rename cycles.
@@ -240,6 +251,20 @@ fn prevalidate(
             "duplicate \"## {kind}\" section: repeated delta sections leave operations silently ignored"
         ));
     }
+    let plan = plan_of(delta);
+    check_plan_coherence(&plan, &|name| fold_requirement_name(name))
+}
+
+/// Validates a parsed delta plan's own coherence: duplicate names
+/// within a section, cross-section conflicts, duplicate scenarios
+/// within a requirement, and rename cycles. Operates on the plan
+/// itself rather than source text, so externally produced plans
+/// face the same bar as natively parsed ones. `normalize`
+/// supplies the format's equivalence relation.
+pub(crate) fn check_plan_coherence(
+    delta: &DeltaPlan,
+    normalize: &dyn Fn(&str) -> String,
+) -> Result<(), String> {
     let in_section = |names: Vec<(String, String)>, section: &'static str| {
         let mut local: HashMap<String, String> = HashMap::new();
         for (folded, display) in names {
@@ -255,7 +280,7 @@ fn prevalidate(
         delta
             .added
             .iter()
-            .map(|req| (fold_requirement_name(&req.name), req.name.clone()))
+            .map(|req| (normalize(&req.name), req.name.clone()))
             .collect(),
         "ADDED",
     )?;
@@ -263,7 +288,7 @@ fn prevalidate(
         delta
             .modified
             .iter()
-            .map(|req| (fold_requirement_name(&req.name), req.name.clone()))
+            .map(|req| (normalize(&req.name), req.name.clone()))
             .collect(),
         "MODIFIED",
     )?;
@@ -271,7 +296,7 @@ fn prevalidate(
         delta
             .removed
             .iter()
-            .map(|name| (fold_requirement_name(name), name.clone()))
+            .map(|name| (normalize(name), name.clone()))
             .collect(),
         "REMOVED",
     )?;
@@ -282,7 +307,7 @@ fn prevalidate(
         let mut seen: std::collections::HashSet<String> =
             std::collections::HashSet::new();
         for scenario in &requirement.scenarios {
-            if !seen.insert(fold_requirement_name(&scenario.name)) {
+            if !seen.insert(normalize(&scenario.name)) {
                 return Err(format!(
                     "duplicate scenario \"{}\" in \"### Requirement: {}\": scenario names must be unique within their requirement",
                     scenario.name, requirement.name
@@ -295,16 +320,16 @@ fn prevalidate(
         delta.added.iter().map(|req| req.name.clone()).collect();
     let modified_names: Vec<String> =
         delta.modified.iter().map(|req| req.name.clone()).collect();
-    let added: HashMap<String, &str> = fold_map(&added_names);
-    let modified: HashMap<String, &str> = fold_map(&modified_names);
-    let removed: HashMap<String, &str> = fold_map(&delta.removed);
+    let added: HashMap<String, &str> = plan_fold_map(&added_names, normalize);
+    let modified: HashMap<String, &str> =
+        plan_fold_map(&modified_names, normalize);
+    let removed: HashMap<String, &str> =
+        plan_fold_map(&delta.removed, normalize);
     let mut renamed_from: HashMap<String, &str> = HashMap::new();
     let mut renamed_to: HashMap<String, &str> = HashMap::new();
     for rename in &delta.renamed {
-        renamed_from
-            .insert(fold_requirement_name(&rename.from), rename.from.as_str());
-        renamed_to
-            .insert(fold_requirement_name(&rename.to), rename.to.as_str());
+        renamed_from.insert(normalize(&rename.from), rename.from.as_str());
+        renamed_to.insert(normalize(&rename.to), rename.to.as_str());
     }
     if renamed_from.len() != delta.renamed.len() {
         return Err(
@@ -342,8 +367,8 @@ fn prevalidate(
         }
     }
     for rename in &delta.renamed {
-        let from_folded = fold_requirement_name(&rename.from);
-        let to_folded = fold_requirement_name(&rename.to);
+        let from_folded = normalize(&rename.from);
+        let to_folded = normalize(&rename.to);
         if removed.contains_key(from_folded.as_str()) {
             return Err(conflict(&rename.from, "RENAMED", "REMOVED"));
         }
@@ -363,12 +388,14 @@ fn prevalidate(
     Ok(())
 }
 
-/// Builds a folded-name to display-name map over owned names.
-fn fold_map(names: &Vec<String>) -> HashMap<String, &str> {
+/// Builds a normalized-name to display-name map over owned names.
+fn plan_fold_map<'a>(
+    names: &'a Vec<String>,
+    normalize: &dyn Fn(&str) -> String,
+) -> HashMap<String, &'a str> {
     let mut map = HashMap::new();
     for name in names {
-        map.entry(fold_requirement_name(name))
-            .or_insert(name.as_str());
+        map.entry(normalize(name)).or_insert(name.as_str());
     }
     map
 }

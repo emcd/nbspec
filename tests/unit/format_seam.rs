@@ -120,10 +120,10 @@ fn seed_target(root: &Path, name: &str, body: &str) {
 fn validator_registry(command: &str) -> ExtensionRegistry {
     ExtensionRegistry {
         parsers: HashMap::new(),
-        validators: vec![ValidatorExtension {
-            name: "vet".to_string(),
-            command: vec![command.to_string()],
-        }],
+        validators: vec![ValidatorExtension::new(
+            "vet".to_string(),
+            vec![command.to_string()],
+        )],
         default_format: None,
     }
 }
@@ -135,10 +135,7 @@ fn parser_extension_round_trips_units_over_stdio() {
     fs::create_dir_all(&root).unwrap();
     let response = serde_json::json!({"protocol": "nbspec-ext/1", "units": [{"name": "Alpha", "raw": "### Requirement: Alpha\nBody.\n", "scenarios": [], "start_line": 5, "end_line": 7}]}).to_string();
     let script = write_fixture(&root, "parser.sh", &response);
-    let extension = ParserExtension {
-        name: "fixture".to_string(),
-        command: vec![script],
-    };
+    let extension = ParserExtension::new("fixture".to_string(), vec![script]);
     let units = extension
         .parse_target_units("# alpha\n\nBody.\n")
         .expect("fixture parses units");
@@ -155,10 +152,7 @@ fn parser_extension_round_trips_delta_over_stdio() {
     fs::create_dir_all(&root).unwrap();
     let response = serde_json::json!({"protocol": "nbspec-ext/1", "delta": {"added": [{"name": "Gamma", "text": null, "scenarios": [], "raw": "### Requirement: Gamma\nNew.\n", "line": 5}], "modified": [], "removed": [], "renamed": []}}).to_string();
     let script = write_fixture(&root, "parser.sh", &response);
-    let extension = ParserExtension {
-        name: "fixture".to_string(),
-        command: vec![script],
-    };
+    let extension = ParserExtension::new("fixture".to_string(), vec![script]);
     let delta = extension
         .parse_delta("# alpha\n")
         .expect("fixture parses delta");
@@ -234,16 +228,12 @@ fn planning_uses_fixture_parsed_units_through_the_trait() {
     fs::create_dir_all(&root).unwrap();
     let units_response = serde_json::json!({"protocol": "nbspec-ext/1", "units": [{"name": "Alpha", "raw": "### Requirement: Alpha\nOld.\n", "scenarios": [], "start_line": 5, "end_line": 7}]}).to_string();
     let units_script = write_fixture(&root, "units.sh", &units_response);
-    let units_parser = ParserExtension {
-        name: "fixture-units".to_string(),
-        command: vec![units_script],
-    };
+    let units_parser =
+        ParserExtension::new("fixture-units".to_string(), vec![units_script]);
     let delta_response = serde_json::json!({"protocol": "nbspec-ext/1", "delta": {"added": [{"name": "Gamma", "text": null, "scenarios": [], "raw": "### Requirement: Gamma\nNew.\n", "line": 5}], "modified": [], "removed": [], "renamed": []}}).to_string();
     let delta_script = write_fixture(&root, "delta.sh", &delta_response);
-    let delta_parser = ParserExtension {
-        name: "fixture-delta".to_string(),
-        command: vec![delta_script],
-    };
+    let delta_parser =
+        ParserExtension::new("fixture-delta".to_string(), vec![delta_script]);
     let format = FixtureFormat {
         units: units_parser
             .parse_target_units("ignored")
@@ -361,7 +351,7 @@ fn validator_execution_failure_refuses_fail_closed() {
         panic!("expected fail-closed refusal");
     };
     assert!(
-        matches!(refusals[0].reason, RefusalReason::ExtensionFailed { .. }),
+        matches!(refusals[0].reason, RefusalReason::ValidatorFailed { .. }),
         "execution failure refuses: {:?}",
         refusals[0].reason
     );
@@ -382,10 +372,7 @@ fn extension_protocol_mismatch_refuses() {
         serde_json::json!({"protocol": "nbspec-ext/0", "units": []})
             .to_string();
     let script = write_fixture(&root, "parser.sh", &response);
-    let extension = ParserExtension {
-        name: "stale".to_string(),
-        command: vec![script],
-    };
+    let extension = ParserExtension::new("stale".to_string(), vec![script]);
     let error = extension.parse_target_units("# alpha\n").unwrap_err();
     assert!(
         matches!(error, nbspec::extension::ExtensionFailure::Protocol(_)),
@@ -518,10 +505,10 @@ fn extension_nonzero_exit_refuses_despite_valid_json() {
     let mut permissions = std::fs::metadata(&script).unwrap().permissions();
     permissions.set_mode(0o755);
     std::fs::set_permissions(&script, permissions).unwrap();
-    let extension = ValidatorExtension {
-        name: "vet".to_string(),
-        command: vec![script.to_string_lossy().into_owned()],
-    };
+    let extension = ValidatorExtension::new(
+        "vet".to_string(),
+        vec![script.to_string_lossy().into_owned()],
+    );
     let error = extension.check("# alpha\n").unwrap_err();
     assert!(
         matches!(error, nbspec::extension::ExtensionFailure::Exit(_)),
@@ -538,14 +525,136 @@ fn extension_missing_payload_refuses_as_malformed() {
     // Version-only response answers no operation.
     let script =
         write_fixture(&root, "vet.sh", r##"{"protocol":"nbspec-ext/1"}"##);
-    let extension = ValidatorExtension {
-        name: "vet".to_string(),
-        command: vec![script],
-    };
+    let extension = ValidatorExtension::new("vet".to_string(), vec![script]);
     let error = extension.check("# alpha\n").unwrap_err();
     assert!(
         matches!(error, nbspec::extension::ExtensionFailure::Malformed(_)),
         "missing findings refuse: {error:?}"
+    );
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+#[cfg(unix)]
+fn extension_timeout_is_enforced() {
+    use std::time::Duration;
+    let root = unique_temp_root("format-timeout");
+    fs::create_dir_all(&root).unwrap();
+    let script = write_fixture(
+        &root,
+        "hang.sh",
+        r##"{"protocol": "nbspec-ext/1", "units": []}"##,
+    );
+    // Fixture that sleeps instead of responding: rewrite to hang.
+    std::fs::write(&script, "#!/bin/sh\nread -r request\nsleep 30\n").unwrap();
+    let mut extension = ParserExtension::new("hang".to_string(), vec![script]);
+    extension.timeout = Duration::from_millis(200);
+    let error = extension.parse_target_units("# alpha\n").unwrap_err();
+    assert!(
+        matches!(error, nbspec::extension::ExtensionFailure::Timeout),
+        "stalled subprocess times out: {error:?}"
+    );
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+#[cfg(unix)]
+fn extension_trailing_output_refuses() {
+    let root = unique_temp_root("format-trailing");
+    fs::create_dir_all(&root).unwrap();
+    // Well-formed frame followed by a second line: the protocol is
+    // one frame per invocation.
+    let script = root.join("trail.sh");
+    std::fs::write(
+        &script,
+        "#!/bin/sh\nread -r request\nprintf '%s\\n' '{\"protocol\":\"nbspec-ext/1\",\"findings\":[]}'\nprintf '%s\\n' '{\"protocol\":\"nbspec-ext/1\",\"findings\":[]}'\n",
+    )
+    .unwrap();
+    use std::os::unix::fs::PermissionsExt as _;
+    let mut permissions = std::fs::metadata(&script).unwrap().permissions();
+    permissions.set_mode(0o755);
+    std::fs::set_permissions(&script, permissions).unwrap();
+    let extension = ValidatorExtension::new(
+        "trail".to_string(),
+        vec![script.to_string_lossy().into_owned()],
+    );
+    let error = extension.check("# alpha\n").unwrap_err();
+    assert!(
+        matches!(error, nbspec::extension::ExtensionFailure::Malformed(_)),
+        "trailing frames refuse: {error:?}"
+    );
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+#[cfg(unix)]
+fn external_plan_incoherence_refuses_before_application() {
+    let root = unique_temp_root("format-plan-coherence");
+    fs::create_dir_all(&root).unwrap();
+    seed_target(&root, "alpha", "# alpha\n\n## ADDED Requirements\n");
+    // Fixture returns the same requirement under ADDED and
+    // MODIFIED: cross-section conflict the native gate would
+    // refuse, and the external plan must face the same bar.
+    let response = serde_json::json!({"protocol": "nbspec-ext/1", "delta": {"added": [{"name": "X", "raw": "### Requirement: X\nA.\n", "scenarios": [], "line": 5}], "modified": [{"name": "X", "raw": "### Requirement: X\nM.\n", "scenarios": [], "line": 6}], "removed": [], "renamed": []}}).to_string();
+    let script = write_fixture(&root, "delta.sh", &response);
+    let parser = ParserExtension::new("fixture".to_string(), vec![script]);
+    let error = merge_documents(
+        &[document(
+            "alpha",
+            "# alpha\n\n## ADDED Requirements\n\n### Requirement: X\nA.\n",
+        )],
+        &root,
+        "add-demo",
+        "home",
+        None,
+        false,
+        false,
+        &ExtensionRegistry {
+            parsers: [("fixture".to_string(), parser)].into_iter().collect(),
+            validators: vec![],
+            default_format: Some("fixture".to_string()),
+        },
+    )
+    .unwrap_err();
+    assert!(
+        matches!(error, nbspec::merging::MergeError::Refused { .. }),
+        "incoherent external plan refuses: {error:?}"
+    );
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+#[cfg(unix)]
+fn overlapping_spans_refuse_before_application() {
+    let root = unique_temp_root("format-overlap");
+    fs::create_dir_all(&root).unwrap();
+    let response = serde_json::json!({"protocol": "nbspec-ext/1", "units": [{"name": "A", "raw": "### Requirement: A\nOne.\n", "scenarios": [], "start_line": 5, "end_line": 8}, {"name": "B", "raw": "### Requirement: B\nTwo.\n", "scenarios": [], "start_line": 7, "end_line": 9}]}).to_string();
+    let script = write_fixture(&root, "units.sh", &response);
+    let parser = ParserExtension::new("fixture".to_string(), vec![script]);
+    seed_target(&root, "alpha", "# alpha\n\n## ADDED Requirements\n");
+    let error = merge_documents(
+        &[document(
+            "alpha",
+            "# alpha\n\n## ADDED Requirements\n\n### Requirement: Gamma\nNew.\n",
+        )],
+        &root,
+        "add-demo",
+        "home",
+        None,
+        false,
+        false,
+        &ExtensionRegistry {
+            parsers: [("fixture".to_string(), parser)]
+                .into_iter()
+                .collect(),
+            validators: vec![],
+            default_format: Some("fixture".to_string()),
+        },
+    )
+    .unwrap_err();
+    assert!(
+        matches!(error, nbspec::merging::MergeError::Refused { .. }),
+        "overlapping spans refuse: {error:?}"
     );
     fs::remove_dir_all(&root).unwrap();
 }

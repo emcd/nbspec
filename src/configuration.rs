@@ -153,12 +153,12 @@ pub struct SettingsDocument {
     #[serde(default)]
     pub parsers: Vec<ExtensionRegistration>,
 
-    /// Whether repository-local (`general.toml`) extension
-    /// registrations may run. Honored ONLY from user-global
-    /// settings: a repository must never self-authorize its own
-    /// executables. Defaults to false.
+    /// Explicitly authorized projects whose repository-local
+    /// (`general.toml`) extension registrations may run. Honored
+    /// ONLY from user-global settings: a repository must never
+    /// self-authorize its own executables. Empty by default.
     #[serde(default)]
-    pub trust_project_extensions: bool,
+    pub trusted_projects: Vec<PathBuf>,
 
     /// Default parser format for merge planning, naming a
     /// registered parser. Unset selects native Markdown. A name is
@@ -195,25 +195,36 @@ pub struct Configuration {
     /// in `project_validators` until explicitly trusted.
     pub validators: Vec<ExtensionRegistration>,
 
-    /// Repository-local validator registrations: inert unless
-    /// `trust_project_extensions` grants them.
+    /// Repository-local validator registrations: inert unless the
+    /// project is explicitly authorized in user-global
+    /// `trusted_projects`.
     pub project_validators: Vec<ExtensionRegistration>,
 
     /// User-registered parser extensions from the trusted
     /// (user-global) layer.
     pub parsers: Vec<ExtensionRegistration>,
 
-    /// Repository-local parser registrations: inert unless
-    /// `trust_project_extensions` grants them.
+    /// Repository-local parser registrations: inert unless the
+    /// project is explicitly authorized in user-global
+    /// `trusted_projects`.
     pub project_parsers: Vec<ExtensionRegistration>,
 
-    /// Whether repository-local extension registrations may run.
-    /// Sourced ONLY from user-global settings.
-    pub trust_project_extensions: bool,
+    /// Explicitly authorized projects whose repository-local
+    /// extension registrations and default-format selection may
+    /// run. Sourced ONLY from user-global settings: a repository
+    /// must never self-authorize. Compared by canonicalized
+    /// absolute path; empty by default.
+    pub trusted_projects: Vec<PathBuf>,
 
     /// Default parser format naming a registered parser. `None`
-    /// selects native Markdown.
+    /// selects native Markdown. The user-global selection always
+    /// applies; the project-layer selection applies only for
+    /// explicitly trusted projects.
     pub default_format: Option<String>,
+
+    /// Project-layer default-format selection. Honored only when
+    /// the project is explicitly trusted.
+    pub project_default_format: Option<String>,
 }
 
 /// Legacy `directories::ProjectDirs::from("", "", "nbspec")` layout
@@ -366,10 +377,13 @@ pub fn resolve_configuration(
         // Sourced ONLY from the user-global file: a repository
         // must never self-authorize its own executables. The
         // project-layer value is ignored entirely.
-        trust_project_extensions: global.trust_project_extensions,
-        // A name is not a command, so either layer may select a
-        // registered parser.
-        default_format: project.default_format.or(global.default_format),
+        trusted_projects: global.trusted_projects,
+        // A name is not a command: the user-global selection
+        // always applies, while a project-layer selection takes
+        // effect only for explicitly trusted projects (enforced
+        // where the registry is built).
+        default_format: global.default_format,
+        project_default_format: project.default_format,
     })
 }
 

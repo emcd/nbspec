@@ -35,7 +35,8 @@ fn default_configuration(root: &std::path::Path) -> Configuration {
         project_validators: Vec::new(),
         parsers: Vec::new(),
         project_parsers: Vec::new(),
-        trust_project_extensions: false,
+        trusted_projects: Vec::new(),
+        project_default_format: None,
         default_format: None,
     }
 }
@@ -309,7 +310,8 @@ fn resolution_prefers_explicit_name_over_configuration() {
         project_validators: Vec::new(),
         parsers: Vec::new(),
         project_parsers: Vec::new(),
-        trust_project_extensions: false,
+        trusted_projects: Vec::new(),
+        project_default_format: None,
         default_format: None,
     };
     let schema =
@@ -714,7 +716,7 @@ fn extension_registrations_stay_layered_until_trusted() {
     assert_eq!(project_names, vec!["project-vet"]);
     // The trust grant comes only from the user-global layer and
     // defaults off; a repository can never self-authorize.
-    assert!(!configuration.trust_project_extensions);
+    assert!(configuration.trusted_projects.is_empty());
     assert!(configuration.parsers.is_empty());
     assert!(configuration.project_parsers.is_empty());
     fs::remove_dir_all(&root).unwrap();
