@@ -377,10 +377,12 @@ fn windows_descendant_holding_pipe_dies_with_request() {
              if (-not $pwsh) {{ $pwsh = (Get-Command powershell).Source }}\n\
              Add-Content -Path '{log}' -Value \"script-pwsh=$pwsh\"\n\
              try {{\n\
-             $proc = Start-Process -FilePath \"$pwsh\" -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File','{grandchild}' -PassThru\n\
-             Add-Content -Path '{log}' -Value \"script-spawned pid=$($proc.Id)\"\n\
+             $cmdline = 'start /b \"\" \"' + $pwsh + '\" -NoProfile -ExecutionPolicy Bypass -File \"' + '{grandchild}' + '\"'\n\
+             Add-Content -Path '{log}' -Value \"script-cmdline=$cmdline\"\n\
+             cmd /c $cmdline\n\
+             Add-Content -Path '{log}' -Value \"script-start-returned rc=$LASTEXITCODE\"\n\
              }} catch {{\n\
-             Add-Content -Path '{log}' -Value \"script-spawn-failed $_\"\n\
+             Add-Content -Path '{log}' -Value \"script-start-failed $_\"\n\
              exit 7\n\
              }}\n\
              Write-Output '{{\"protocol\":\"nbspec-ext/1\",\"findings\":[]}}'\n\
