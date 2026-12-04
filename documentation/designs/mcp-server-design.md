@@ -89,6 +89,51 @@ the operations library authoritative across both surfaces and
 means future CLI/MCP shared logic (history formatting, drift
 reporting, etc.) only has to land in one place.
 
+## Serialized Dispatch
+
+Tool calls execute one at a time per server instance. The
+shared `McpContext` carries a dispatch mutex, and every tool
+handler holds it across its whole call. rmcp serves concurrent
+requests on worker tasks; without this, two operations could
+overlap a Windows extension-spawn inherit window with an
+unlocked third-party spawn from inside the same process
+(notably nb-api's `nb`/`git` children, which broad-inherit by
+default). Serialization removes that overlap class for every
+current and future in-process spawner, at a throughput cost
+the server's shape does not feel. Lock ordering is
+dispatch-then-spawn-lock, never the reverse. One-shot CLI
+invocations are single operations and unaffected.
+
+## Windows Host Precondition
+
+Windows handle inheritance is process-wide: a handle marked
+inheritable for the intended extension child is visible to
+any same-process `CreateProcess` using legacy
+inherit-everything semantics during the mark window, and the
+crate-internal spawn lock cannot bind code outside the
+crate. The handle list still constrains what the intended
+child receives; it cannot constrain what an unrelated
+same-process spawn picks up. Accordingly, supported
+deployments uphold this contract (mirroring mcp-revolver's
+documented precondition):
+
+- No thread in the server process performs a legacy
+  broad-inheritance child spawn concurrently with a tool
+  call. In-crate spawns are serialized (dispatch mutex,
+  spawn lock); nb-api documents the same posture for its
+  spawn sites, including its null-stdio hardening.
+- The private Job object is lifecycle management (kill on
+  close), not a same-user security boundary.
+- Arbitrary embedding of the operations library (in-process
+  use outside `nbspec` CLI and `nbspec serve mcp`) is not a
+  supported deployment for Windows extension execution.
+
+Deployment model: one-shot CLI and `serve mcp` are
+supported, with full extension support on both, under the
+contract above. Extension executables themselves run only
+for explicitly trusted projects and receive the staged
+request by design.
+
 ## Structured Diagnostic Return
 
 The `validate` tool's structured return carries each diagnostic
