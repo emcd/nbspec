@@ -399,14 +399,14 @@ pub(crate) fn invoke_windows(
     // unbounded in front of it.
     let deadline = Instant::now() + timeout;
     let payload = serde_json::to_string(request).expect("request serializes");
-    // Staged to an effectively anonymous temp file before spawn:
-    // exclusive create, restrictive sharing, delete-on-close, and
-    // the same rewound handle goes straight to the child — no
-    // writer thread exists, so a non-reading child can never
-    // strand one on pipe backpressure (the mirror of the reader
-    // hazard). Staging is synchronous fail-fast setup before the
-    // deadline-bounded phase begins.
-    let stdin = stage_request_stdin(payload.as_bytes())?;
+    // Staged to an effectively anonymous temp file before
+    // spawn: exclusive create, restrictive sharing,
+    // delete-on-close, and the same rewound handle goes straight
+    // to the child — no writer thread exists, so a non-reading
+    // child can never strand one on pipe backpressure (the mirror
+    // of the reader hazard). Staging is synchronous fail-fast
+    // setup before the deadline-bounded phase begins.
+    let (stdin, _staged_path) = stage_request_stdin(payload.as_bytes())?;
     let spawned =
         spawn_windows_extension(&executable, arguments, stdin, deadline)?;
     let mut child = spawned.child;

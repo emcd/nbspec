@@ -332,19 +332,29 @@ fn create_anon_pipe() -> Result<(OwnedHandle, OwnedHandle), ExtensionFailure> {
     }))
 }
 
-/// Stages the request into an effectively anonymous temp
-/// file and returns its open handle, rewound and ready to hand
-/// to the child as stdin: exclusive create (never truncating),
-/// full sharing, and delete-on-close, so the name can never
-/// leak, be swapped, or linger — closing the last handle
-/// deletes the file automatically, whatever happens next.
-/// Stdin travels by file, never by pipe, so no writer thread
-/// exists to wedge on backpressure. Every failure refuses
-/// before any spawn with nothing to clean up.
+/// Stages the request into an effectively anonymous temp file
+/// and returns its open handle, rewound and ready to hand to
+/// the child as stdin. Exclusive create-only open of a fresh
+/// unique name (never truncates, never follows an existing
+/// file) with NO sharing: while we hold the handle, no pathname
+/// open — by us, the child, or anyone else — can succeed, so
+/// the bytes are unreachable except through handles we
+/// explicitly hand out. Delete-on-close removes the file with
+/// the last close, so no failure path can leave a named payload
+/// behind (there is no cleanup step to skip or fail). The
+/// returned path is already delete-pending and MUST NOT be used
+/// for I/O; it exists so tests can assert unopenability
+/// directly. An out-of-lock inheritor would get only the handle
+/// itself — subject to the same inheritable-handle window,
+/// subject to the same inheritable-handle window, covered
+/// in-crate by the spawn lock — and could neither reopen the
+/// path nor prevent deletion. Stdin travels by file, never by
+/// pipe, so no writer thread exists to wedge on backpressure.
+/// Every failure refuses before any spawn.
 #[cfg(windows)]
-pub(crate) fn stage_request_stdin(
+pub fn stage_request_stdin(
     payload: &[u8],
-) -> Result<OwnedHandle, ExtensionFailure> {
+) -> Result<(OwnedHandle, std::path::PathBuf), ExtensionFailure> {
     use crate::extension::next_request_name;
     let mut content = Vec::with_capacity(payload.len() + 1);
     content.extend_from_slice(payload);
@@ -355,13 +365,14 @@ pub(crate) fn stage_request_stdin(
         .encode_wide()
         .chain(std::iter::once(0))
         .collect();
-    // SAFETY: Exclusive create-only open of a fresh unique name;
-    // never truncates, never follows an existing file.
+    // SAFETY: Exclusive create-only open of a fresh unique
+    // name; never truncates, never follows an existing file.
+    // Zero sharing: the name cannot be reopened while held.
     let raw = unsafe {
         CreateFileW(
             wide.as_ptr(),
             GENERIC_READ | GENERIC_WRITE,
-            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            0,
             null(),
             CREATE_NEW,
             FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_DELETE_ON_CLOSE,
@@ -413,7 +424,7 @@ pub(crate) fn stage_request_stdin(
             io::Error::last_os_error()
         )));
     }
-    Ok(handle)
+    Ok((handle, path))
 }
 
 /// Opens `NUL` for writing (child `stderr` sink).

@@ -235,19 +235,23 @@ pub(crate) struct WireDelta {
 pub(crate) const MAX_FRAME_BYTES: u64 = 8 * 1024 * 1024;
 
 /// Stages the serialized request into a uniquely-named temp
-/// file and returns its open description, rewound and ready to
-/// hand to the child as stdin. The file is created exclusive
-/// (`create_new`, never truncating) with owner-only permissions
-/// (`0o600`), then unlinked at once: content stays available
-/// through the open description while the name can never leak,
-/// be swapped, or collide. Stdin travels by file, never by
-/// pipe, so no writer thread exists to wedge on backpressure.
-/// Every failure path refuses before any spawn; an unlink
-/// failure refuses too, rather than leaving a named file behind.
+/// file and returns its open description plus its (already
+/// unlinked) path, the handle rewound and ready to hand to the
+/// child as stdin. The file is created exclusive (`create_new`,
+/// never truncating) with owner-only permissions (`0o600`),
+/// then unlinked BEFORE any byte is written: content stays
+/// available through the open description while the name can
+/// never leak, be swapped, or collide — and a cleanup failure
+/// refuses before any payload reaches disk, so it can never
+/// leave named payload behind. The returned path is already
+/// gone and MUST NOT be used for I/O; it exists so tests can
+/// assert unopenability directly. Stdin travels by file, never
+/// by pipe, so no writer thread exists to wedge on
+/// backpressure. Every failure path refuses before any spawn.
 #[cfg(not(windows))]
-fn stage_request_stdin(
+pub fn stage_request_stdin(
     payload: &str,
-) -> Result<std::fs::File, ExtensionFailure> {
+) -> Result<(std::fs::File, std::path::PathBuf), ExtensionFailure> {
     use std::os::unix::fs::OpenOptionsExt as _;
     let unique = next_request_name();
     let path = std::env::temp_dir().join(unique);
@@ -262,27 +266,29 @@ fn stage_request_stdin(
                 "request transfer failed: {source}"
             ))
         })?;
+    // Unlink FIRST: from here on the file has no name, so even a
+    // crash between here and spawn cannot leave named payload.
+    if let Err(source) = std::fs::remove_file(&path) {
+        return Err(ExtensionFailure::Start(format!(
+            "request transfer cleanup failed: {source}"
+        )));
+    }
     use std::io::{Seek as _, Write as _};
-    let failed = |detail: String| {
-        let _ = std::fs::remove_file(&path);
-        ExtensionFailure::Start(detail)
-    };
     if file
         .write_all(payload.as_bytes())
         .and_then(|()| file.write_all(b"\n"))
         .is_err()
     {
-        return Err(failed("request transfer failed: write error".into()));
+        return Err(ExtensionFailure::Start(
+            "request transfer failed: write error".into(),
+        ));
     }
     if file.rewind().is_err() {
-        return Err(failed("request transfer failed: cannot rewind".into()));
+        return Err(ExtensionFailure::Start(
+            "request transfer failed: cannot rewind".into(),
+        ));
     }
-    if let Err(source) = std::fs::remove_file(&path) {
-        return Err(failed(format!(
-            "request transfer cleanup failed: {source}"
-        )));
-    }
-    Ok(file)
+    Ok((file, path))
 }
 
 /// Builds the unique temp-file name for one staged request.
@@ -415,7 +421,7 @@ fn invoke(
     // before spawn (exclusive create, owner-only, unlinked at
     // once); the child reads it as ordinary stdin. No writer
     // thread exists, so a non-reading child can never strand one.
-    let stdin = stage_request_stdin(&payload)?;
+    let (stdin, _staged_path) = stage_request_stdin(&payload)?;
     let mut spawn = Command::new(program);
     spawn
         .args(arguments)

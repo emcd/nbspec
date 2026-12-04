@@ -839,3 +839,35 @@ fn extension_big_request_never_read_times_out() {
     );
     fs::remove_dir_all(&root).unwrap();
 }
+
+/// Targeted privacy check: a staged request file must be
+/// nameless from the start — exclusive `O_CREAT|O_EXCL` with
+/// owner-only bits, unlinked before any byte is written, so no
+/// failure path can leave named payload on disk. The open
+/// description still reads back exactly what was staged.
+#[test]
+#[cfg(target_os = "linux")]
+fn staged_request_leaves_no_named_file() {
+    use std::os::unix::io::AsRawFd as _;
+    let (mut staged, path) =
+        nbspec::extension::stage_request_stdin("# probe\n")
+            .expect("stage request");
+    let mut content = String::new();
+    use std::io::Read as _;
+    staged
+        .read_to_string(&mut content)
+        .expect("read back through the open description");
+    assert_eq!(content, "# probe\n\n");
+    assert!(
+        std::fs::File::open(&path).is_err(),
+        "staged request must not be reopenable by path"
+    );
+    let link =
+        std::fs::read_link(format!("/proc/self/fd/{}", staged.as_raw_fd()))
+            .expect("fd link readable");
+    assert!(
+        link.to_string_lossy().ends_with(" (deleted)"),
+        "staged file is nameless: {}",
+        link.display()
+    );
+}

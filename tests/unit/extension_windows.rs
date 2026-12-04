@@ -633,3 +633,23 @@ fn windows_big_request_never_read_times_out() {
     );
     std::fs::remove_dir_all(&root).unwrap();
 }
+
+/// Targeted privacy check: a staged request file must not be
+/// reopenable by path — exclusive create, no sharing, and
+/// delete-on-close mean the name is unusable from the moment it
+/// exists, so document bytes are unreachable except through the
+/// handed-out handle.
+#[test]
+#[cfg(windows)]
+fn staged_request_is_unopenable_by_path() {
+    let (staged, path) =
+        nbspec::extension_windows_spawn::stage_request_stdin(b"# probe\n")
+            .expect("stage request");
+    // Hold the handle open exactly as production does while
+    // asserting: no pathname open may succeed.
+    let _keep_open = &staged;
+    assert!(
+        std::fs::File::open(&path).is_err(),
+        "staged request must not be reopenable by path"
+    );
+}
