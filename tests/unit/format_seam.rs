@@ -8,18 +8,30 @@
 //! area, so they are Unix-gated like the other process-spawning
 //! tests in this tree.
 
-use std::collections::HashMap;
-use std::fs;
-use std::os::unix::fs::PermissionsExt as _;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
+#[cfg(unix)]
+use std::collections::HashMap;
+#[cfg(unix)]
+use std::fs;
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt as _;
+#[cfg(unix)]
+use std::path::Path;
+
+#[cfg(unix)]
 use nbspec::delta_apply::plan_delta_merge_with;
-use nbspec::extension::{
-    ExtensionRegistry, ParserExtension, ValidatorExtension,
-};
-use nbspec::format::{DeltaPlan, Format, MarkdownFormat, TargetUnit};
+use nbspec::extension::ExtensionRegistry;
+#[cfg(unix)]
+use nbspec::extension::{ParserExtension, ValidatorExtension};
+#[cfg(unix)]
+use nbspec::format::{DeltaPlan, TargetUnit};
+use nbspec::format::{Format, MarkdownFormat};
+#[cfg(unix)]
 use nbspec::merging::{MergeError, RefusalReason, merge_documents};
+#[cfg(unix)]
 use nbspec::provenance;
+#[cfg(unix)]
 use nbspec::rendering::RenderedDocument;
 
 fn unique_temp_root(label: &str) -> PathBuf {
@@ -692,6 +704,7 @@ fn overlapping_spans_refuse_before_application() {
 }
 
 #[test]
+#[cfg(unix)]
 fn adjacent_units_with_blank_seam_and_unterminated_tail_merge_cleanly() {
     // The reviewer's exact adjacency case: the first unit ends on
     // a blank line and the second runs to EOF without a trailing

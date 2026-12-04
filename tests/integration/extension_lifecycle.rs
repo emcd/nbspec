@@ -53,7 +53,7 @@ fn write_project_config(fixture: &Fixture, body: &str) {
 }
 
 fn prepare_change(fixture: &Fixture) {
-    let created = nbspec(&fixture, &["create", CHANGE_ID, "--title", "Demo"]);
+    let created = nbspec(fixture, &["create", CHANGE_ID, "--title", "Demo"]);
     assert!(created.status.success(), "{}", stderr_of(&created));
     let dir = fixture.notebook_path().join("proposals").join(CHANGE_ID);
     let mut proposal =
@@ -66,7 +66,7 @@ fn prepare_change(fixture: &Fixture) {
     )
     .unwrap();
     let approved = nbspec(
-        &fixture,
+        fixture,
         &[
             "review",
             CHANGE_ID,
@@ -103,7 +103,7 @@ fn global_settings_path(fixture: &Fixture) -> Option<PathBuf> {
         .filter(|path| path.is_absolute())
         .unwrap_or_else(|| home.join(".config"));
     let path = base.join("nbspec").join("general.toml");
-    path.starts_with(home).then(|| path)
+    path.starts_with(home).then_some(path)
 }
 
 #[cfg(target_os = "macos")]

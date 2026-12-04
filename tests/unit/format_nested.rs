@@ -11,10 +11,8 @@ use nbspec::format::{DeltaPlan, Format, MarkdownFormat, TargetUnit};
 /// path (`Group/Item`). Deltas reuse Markdown delta sections with
 /// path names, so no new syntax is involved; the nesting lives
 /// entirely in unit identity and spans.
-#[cfg(unix)]
 struct NestedFixtureFormat;
 
-#[cfg(unix)]
 impl NestedFixtureFormat {
     fn parse(content: &str) -> Vec<TargetUnit> {
         let lines: Vec<&str> = content.lines().collect();
@@ -93,7 +91,6 @@ impl NestedFixtureFormat {
     }
 }
 
-#[cfg(unix)]
 impl Format for NestedFixtureFormat {
     fn format_name(&self) -> &'static str {
         "nested-fixture"
@@ -144,7 +141,6 @@ impl Format for NestedFixtureFormat {
     }
 }
 
-#[cfg(unix)]
 const NESTED_TARGET: &str = "\
 # doc
 
@@ -160,7 +156,6 @@ body three.
 ";
 
 #[test]
-#[cfg(unix)]
 fn nested_rename_preserves_slot_body_and_sibling_scope() {
     // Rename the first of two siblings in one scope while another
     // scope holds a same-named unit: the renamed unit keeps its
@@ -200,7 +195,6 @@ fn nested_rename_preserves_slot_body_and_sibling_scope() {
 }
 
 #[test]
-#[cfg(unix)]
 fn nested_scenario_drop_warns_with_parent_identity() {
     let format = NestedFixtureFormat;
     let applied = plan_delta_merge_with(
@@ -262,7 +256,6 @@ fn nested_coedit_refuses_instead_of_silently_dropping() {
 }
 
 #[test]
-#[cfg(unix)]
 fn same_start_coedit_on_distinct_units_refuses() {
     // Distinct parent and child units sharing one start line:
     // differently addressed replacements would both splice at
