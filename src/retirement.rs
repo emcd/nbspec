@@ -547,10 +547,10 @@ pub fn capture_notebook_head(
         .args(["rev-parse", "HEAD"])
         .current_dir(notebook_path);
     // Spawn-only guard via run_locked on Windows (see
-    // extension_windows): a lock wait past the bound refuses
+    // extension_windows_spawn): a lock wait past the bound refuses
     // fail-closed like any other unreadable-head failure.
     #[cfg(windows)]
-    let output = crate::extension_windows::run_locked(command).map_err(
+    let output = crate::extension_windows_spawn::run_locked(command).map_err(
         |_source| OperationError::RetirementRefused {
             reason: "cannot read the notebook revision for the retirement snapshot"
                 .to_string(),

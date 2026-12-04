@@ -208,9 +208,12 @@ pub(crate) struct WireDelta {
 /// JSON response value from stdout, then waits for process exit —
 /// all under one `timeout` deadline covering transfer, response,
 /// and exit. The request travels as a staged temp file (see
-/// [`write_request_file`]), so no writer thread can wedge on
+/// [`stage_request_stdin`]), so no writer thread can wedge on
 /// backpressure; stdout stays piped with a bounded reader.
-/// Cleans up (kill plus reap) on timeout via guard drop, so no
+/// Staging is synchronous fail-fast setup performed before the
+/// deadline-bounded phase begins, so no separate staging budget
+/// is needed: the deadline governs spawn, transfer, response,
+/// and exit. Cleans up (kill plus reap) on timeout via guard drop, so no
 /// failure path leaves a process behind: worker threads own no
 /// handles the guard does not close, and a descendant-held pipe
 /// resolves by the same deadline rather than wedging the merge.
@@ -231,21 +234,64 @@ pub(crate) struct WireDelta {
 /// Windows invocation path so neither platform drifts the cap.
 pub(crate) const MAX_FRAME_BYTES: u64 = 8 * 1024 * 1024;
 
-/// Stages the serialized request into a uniquely-named temp file
-/// and returns its path. Stdin travels by file, never by pipe: a
-/// file write cannot wedge on backpressure the way a pipe write
-/// to a non-reading child can, so there is no writer thread to
-/// cancel, join, or strand — on either platform. The caller
-/// opens the file for the child and unlinks the path
-/// immediately; content stays available through the open
-/// description while the name can never leak or collide.
-/// Fail-closed: staging errors refuse before any spawn.
-pub(crate) fn write_request_file(
+/// Stages the serialized request into a uniquely-named temp
+/// file and returns its open description, rewound and ready to
+/// hand to the child as stdin. The file is created exclusive
+/// (`create_new`, never truncating) with owner-only permissions
+/// (`0o600`), then unlinked at once: content stays available
+/// through the open description while the name can never leak,
+/// be swapped, or collide. Stdin travels by file, never by
+/// pipe, so no writer thread exists to wedge on backpressure.
+/// Every failure path refuses before any spawn; an unlink
+/// failure refuses too, rather than leaving a named file behind.
+#[cfg(not(windows))]
+fn stage_request_stdin(
     payload: &str,
-) -> Result<std::path::PathBuf, ExtensionFailure> {
+) -> Result<std::fs::File, ExtensionFailure> {
+    use std::os::unix::fs::OpenOptionsExt as _;
+    let unique = next_request_name();
+    let path = std::env::temp_dir().join(unique);
+    let mut file = std::fs::OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .read(true)
+        .mode(0o600)
+        .open(&path)
+        .map_err(|source| {
+            ExtensionFailure::Start(format!(
+                "request transfer failed: {source}"
+            ))
+        })?;
+    use std::io::{Seek as _, Write as _};
+    let failed = |detail: String| {
+        let _ = std::fs::remove_file(&path);
+        ExtensionFailure::Start(detail)
+    };
+    if file
+        .write_all(payload.as_bytes())
+        .and_then(|()| file.write_all(b"\n"))
+        .is_err()
+    {
+        return Err(failed("request transfer failed: write error".into()));
+    }
+    if file.rewind().is_err() {
+        return Err(failed("request transfer failed: cannot rewind".into()));
+    }
+    if let Err(source) = std::fs::remove_file(&path) {
+        return Err(failed(format!(
+            "request transfer cleanup failed: {source}"
+        )));
+    }
+    Ok(file)
+}
+
+/// Builds the unique temp-file name for one staged request.
+/// Shared by both platforms' staging paths so names never
+/// collide across concurrent invocations.
+pub(crate) fn next_request_name() -> String {
     use std::sync::atomic::{AtomicU64, Ordering};
     static NEXT_ID: AtomicU64 = AtomicU64::new(0);
-    let unique = format!(
+    format!(
         "nbspec-ext-{}-{}-{}.request",
         std::process::id(),
         NEXT_ID.fetch_add(1, Ordering::SeqCst),
@@ -253,12 +299,7 @@ pub(crate) fn write_request_file(
             .duration_since(std::time::UNIX_EPOCH)
             .map(|elapsed| elapsed.as_nanos())
             .unwrap_or(0)
-    );
-    let path = std::env::temp_dir().join(unique);
-    std::fs::write(&path, format!("{payload}\n")).map_err(|source| {
-        ExtensionFailure::Start(format!("request transfer failed: {source}"))
-    })?;
-    Ok(path)
+    )
 }
 
 /// Owns a spawned extension process and guarantees process-scope
@@ -370,21 +411,15 @@ fn invoke(
     // tree, including pipe-holding descendants. (Windows takes
     // the `invoke` branch above: Job-Object scope at spawn.)
     let payload = serde_json::to_string(request).expect("request serializes");
-    // The request is staged to a temp file before spawn; the
-    // child reads it as ordinary stdin. No writer thread exists,
-    // so a non-reading child can never strand one.
-    let request_path = write_request_file(&payload)?;
-    // Opened for the child, then unlinked at once: content stays
-    // available through the open description while the name can
-    // never leak or collide.
-    let stdin_file = std::fs::File::open(&request_path).map_err(|source| {
-        ExtensionFailure::Start(format!("request transfer failed: {source}"))
-    })?;
-    let _ = std::fs::remove_file(&request_path);
+    // The request is staged to an anonymous-feeling temp file
+    // before spawn (exclusive create, owner-only, unlinked at
+    // once); the child reads it as ordinary stdin. No writer
+    // thread exists, so a non-reading child can never strand one.
+    let stdin = stage_request_stdin(&payload)?;
     let mut spawn = Command::new(program);
     spawn
         .args(arguments)
-        .stdin(Stdio::from(stdin_file))
+        .stdin(Stdio::from(stdin))
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
     #[cfg(unix)]
