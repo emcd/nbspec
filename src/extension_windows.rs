@@ -23,7 +23,7 @@
 #[cfg(windows)]
 use std::ffi::OsStr;
 #[cfg(windows)]
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 #[cfg(windows)]
 use std::ffi::c_void;

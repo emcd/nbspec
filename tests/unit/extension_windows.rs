@@ -342,30 +342,51 @@ fn windows_descendant_holding_pipe_dies_with_request() {
     std::fs::create_dir_all(&root).unwrap();
     let port = pick_free_port();
     let started = root.join("holder-started");
+    let log = root.join("fixture.log");
     let grandchild = write_ps1(
         &root,
         "grandchild.ps1",
         &format!(
             // Bind first, marker after: the marker proves
             // readiness (a live grandchild holding the port), not
-            // mere birth.
-            "$listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, {port})\n\
+            // mere birth. Every step appends to the fixture log
+            // so one run always yields the full causal chain.
+            "Add-Content -Path '{log}' -Value 'grandchild-born'\n\
+             try {{\n\
+             $listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, {port})\n\
              $listener.Start()\n\
+             Add-Content -Path '{log}' -Value 'grandchild-bound'\n\
+             }} catch {{\n\
+             Add-Content -Path '{log}' -Value \"grandchild-bind-failed $_\"\n\
+             exit 8\n\
+             }}\n\
              New-Item -ItemType File -Path '{started}' | Out-Null\n\
              Start-Sleep -Seconds 60\n",
             started = started.display(),
+            log = log.display(),
         ),
     );
     let script = write_ps1(
         &root,
         "vet.ps1",
         &format!(
-            "$line = [Console]::In.ReadLine()\n\
+            "Add-Content -Path '{log}' -Value 'script-started'\n\
+             $line = [Console]::In.ReadLine()\n\
+             Add-Content -Path '{log}' -Value 'script-read-request'\n\
              $pwsh = (Get-Command pwsh -ErrorAction SilentlyContinue).Source\n\
              if (-not $pwsh) {{ $pwsh = (Get-Command powershell).Source }}\n\
-             Start-Process -FilePath \"$pwsh\" -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File','{grandchild}'\n\
+             Add-Content -Path '{log}' -Value \"script-pwsh=$pwsh\"\n\
+             try {{\n\
+             $proc = Start-Process -FilePath \"$pwsh\" -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File','{grandchild}' -PassThru\n\
+             Add-Content -Path '{log}' -Value \"script-spawned pid=$($proc.Id)\"\n\
+             }} catch {{\n\
+             Add-Content -Path '{log}' -Value \"script-spawn-failed $_\"\n\
+             exit 7\n\
+             }}\n\
              Write-Output '{{\"protocol\":\"nbspec-ext/1\",\"findings\":[]}}'\n\
+             Add-Content -Path '{log}' -Value 'script-frame-written'\n\
              exit 0\n",
+            log = log.display(),
         ),
     );
     let mut extension = ValidatorExtension::new(
@@ -404,10 +425,11 @@ fn windows_descendant_holding_pipe_dies_with_request() {
         std::thread::sleep(std::time::Duration::from_millis(200));
     }
     let result = check_handle.join().expect("check thread panicked");
+    let fixture_log =
+        std::fs::read_to_string(&log).unwrap_or_else(|_| "<no log>".into());
     assert!(
         ready,
-        "fixture never became ready: no grandchild bound the port \
-         within 30s, so the Timeout shape is untestable here"
+        "fixture never became ready within 30s; fixture log:\n{fixture_log}"
     );
     match result {
         Err(nbspec::extension::ExtensionFailure::Timeout) => {
@@ -423,15 +445,18 @@ fn windows_descendant_holding_pipe_dies_with_request() {
                 }
                 assert!(
                     std::time::Instant::now() < deadline,
-                    "descendant survived the Job kill"
+                    "descendant survived the Job kill; fixture log:\n{fixture_log}"
                 );
                 std::thread::sleep(std::time::Duration::from_millis(200));
             }
         },
-        Err(other) => panic!("expected Timeout, got {other:?}"),
+        Err(other) => panic!(
+            "expected Timeout, got {other:?}; fixture log:\n{fixture_log}"
+        ),
         Ok(findings) => panic!(
             "expected Timeout (pipe held by the ready grandchild), got \
-             Ok({findings:?}): its stdout was not inherited from the script"
+             Ok({findings:?}): its stdout was not inherited from the script; \
+             fixture log:\n{fixture_log}"
         ),
     }
     std::fs::remove_dir_all(&root).unwrap();
