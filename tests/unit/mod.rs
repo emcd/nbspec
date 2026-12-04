@@ -6,6 +6,7 @@ mod delta_merge;
 mod extension_windows;
 mod format_nested;
 mod format_seam;
+mod format_stdio;
 mod grammar;
 mod interchange;
 mod interchange_archive;

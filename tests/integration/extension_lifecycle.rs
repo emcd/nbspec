@@ -201,7 +201,9 @@ fn trusted_repository_validator_runs_at_merge() {
     let script = write_vet_script(&fixture, &marker);
     write_project_config(
         &fixture,
-        &format!("[[validators]]\nname = \"vet\"\ncommand = [\"{script}\"]\n"),
+        &format!(
+            "[[validators]]\nname = \"vet\"\ncommand = [\"/bin/sh\", \"{script}\"]\n"
+        ),
     );
     if write_global_config(
         &fixture,
@@ -283,7 +285,7 @@ fn trusted_project_format_selection_runs_parser() {
     if write_global_config(
         &fixture,
         &format!(
-            "trusted_projects = [\"{}\"]\n[[parsers]]\nname = \"mdx\"\ncommand = [\"{script}\"]\n",
+            "trusted_projects = [\"{}\"]\n[[parsers]]\nname = \"mdx\"\ncommand = [\"/bin/sh\", \"{script}\"]\n",
             fixture.project_root().display()
         ),
     )
