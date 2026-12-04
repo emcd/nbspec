@@ -533,3 +533,60 @@ fn windows_trailing_output_refuses() {
     );
     std::fs::remove_dir_all(&root).unwrap();
 }
+
+/// Out-of-Job-holder regression test for the cancellable frame
+/// reader: a pipe held open past the deadline by a writer this
+/// Job will never kill must still time out promptly with the read
+/// confirmed finished — never wedge a worker thread. The write
+/// end stays open (simulating the inheriting outsider) while
+/// only a fragment arrives, so a blocking reader would hang here
+/// forever.
+#[test]
+#[cfg(windows)]
+fn windows_held_pipe_cannot_wedge_frame_read() {
+    use std::os::windows::io::FromRawHandle as _;
+    let mut read_handle: *mut std::ffi::c_void = std::ptr::null_mut();
+    let mut write_handle: *mut std::ffi::c_void = std::ptr::null_mut();
+    let sa = windows_sys::Win32::Security::SECURITY_ATTRIBUTES {
+        nLength: std::mem::size_of::<
+            windows_sys::Win32::Security::SECURITY_ATTRIBUTES,
+        >() as u32,
+        lpSecurityDescriptor: std::ptr::null_mut(),
+        bInheritHandle: 0,
+    };
+    // SAFETY: out-params receive valid owned pipe handles.
+    let ok = unsafe {
+        windows_sys::Win32::System::Pipes::CreatePipe(
+            &mut read_handle,
+            &mut write_handle,
+            &sa,
+            0,
+        )
+    };
+    assert_ne!(ok, 0, "CreatePipe succeeds");
+    assert!(!read_handle.is_null() && !write_handle.is_null());
+    // SAFETY: CreatePipe succeeded with valid owned handles.
+    let reader = unsafe { std::fs::File::from_raw_handle(read_handle) };
+    // SAFETY: same for the write end, held open for the test.
+    let mut writer = unsafe { std::fs::File::from_raw_handle(write_handle) };
+    use std::io::Write as _;
+    // A fragment, never a complete value, then silence with the
+    // write end held open: the only correct verdict is Timeout.
+    writeln!(writer, "{{\"incomplete\": ").expect("write fragment");
+    let started = std::time::Instant::now();
+    let outcome = nbspec::extension_windows::read_response_frame(
+        reader,
+        started + std::time::Duration::from_millis(500),
+    );
+    assert!(
+        matches!(outcome, Err(nbspec::extension::ExtensionFailure::Timeout)),
+        "held-open pipe times out instead of wedging: {outcome:?}"
+    );
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(10),
+        "the verdict arrives at the deadline, not at pipe close"
+    );
+    // The write end staying open here is the point: dropping it
+    // would close the scenario this test pins down.
+    std::mem::forget(writer);
+}
