@@ -11,6 +11,7 @@ pub mod configuration;
 pub mod delta_apply;
 pub mod extension;
 pub mod extension_windows;
+pub mod extension_windows_resolve;
 pub mod format;
 pub mod git_env;
 pub mod grammar;

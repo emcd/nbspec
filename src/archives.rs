@@ -191,6 +191,11 @@ pub fn extract_archive(
 pub fn gitattributes_covers_lfs(project_root: &Path, path: &Path) -> bool {
     let mut command = Command::new("git");
     scrub_git_env(&mut command);
+    // Serialize native spawns process-wide on Windows (see
+    // extension_windows): no sibling spawn may interleave an
+    // extension spawn's inheritable-handle window.
+    #[cfg(windows)]
+    let _spawn_guard = crate::extension_windows::acquire_spawn_lock();
     let Ok(output) = command
         .args(["check-attr", "filter", "--"])
         .arg(path)

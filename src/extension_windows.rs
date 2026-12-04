@@ -20,7 +20,9 @@
 //! a thread still blocked past the deadline is detached rather
 //! than stalling the verdict).
 
+#[cfg(windows)]
 use std::ffi::OsStr;
+#[cfg(windows)]
 use std::path::{Path, PathBuf};
 
 #[cfg(windows)]
@@ -44,6 +46,10 @@ use std::sync::{Mutex, PoisonError, mpsc};
 #[cfg(windows)]
 use std::time::{Duration, Instant};
 
+#[cfg(windows)]
+use crate::extension_windows_resolve::{
+    build_windows_command_line, resolve_windows_executable,
+};
 #[cfg(windows)]
 use windows_sys::Win32::Foundation::{
     ERROR_INSUFFICIENT_BUFFER, GENERIC_WRITE, HANDLE, HANDLE_FLAG_INHERIT,
@@ -77,247 +83,29 @@ use windows_sys::Win32::System::Threading::{
     UpdateProcThreadAttribute, WaitForSingleObject,
 };
 
-#[cfg(not(windows))]
-use crate::extension::ExtensionFailure;
 #[cfg(windows)]
 use crate::extension::{
     ExtensionFailure, MAX_FRAME_BYTES, WireRequest, WireResponse,
 };
 
-/// Process-wide lock held continuously from marking the first
-/// child stdio handle inheritable through `CreateProcessW` and
-/// closing every parent copy of those handles on both success
-/// and every error path. Without it a concurrent spawn could
-/// inherit a sibling's pipe write end, and the Job kill would no
-/// longer unblock the reader thread.
+/// Process-wide spawn serialisation for Windows: every in-crate
+/// child spawn (extension workers and git helpers alike) holds
+/// this across its native `CreateProcessW` so no sibling spawn
+/// can interleave another spawn's inheritable-handle window.
+/// `HANDLE_LIST` alone only constrains what OUR child inherits;
+/// the lock contains what OTHER concurrent spawns inherit from
+/// us while our child ends are briefly inheritable.
 #[cfg(windows)]
 static INHERIT_SPAWN_LOCK: Mutex<()> = Mutex::new(());
 
-/// Reports whether `raw` starts with a Windows drive prefix
-/// (`C:`). Pure byte logic; unit-tested on every platform.
-pub fn has_windows_drive_prefix(raw: &str) -> bool {
-    let bytes = raw.as_bytes();
-    bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':'
-}
-
-/// Reports whether `raw` is an ambiguous drive-relative
-/// (`C:app.exe`) or root-relative (`\dir\app.exe`) path that
-/// depends on ambient per-drive state. Refused at spawn.
-pub fn is_ambiguous_windows_relative_path(raw: &str) -> bool {
-    let bytes = raw.as_bytes();
-    if has_windows_drive_prefix(raw) {
-        return !matches!(bytes.get(2), Some(b'\\' | b'/'));
-    }
-    if matches!(bytes.first(), Some(b'\\' | b'/')) {
-        // UNC / verbatim / device paths begin with two separators.
-        return !matches!(bytes.get(1), Some(b'\\' | b'/'));
-    }
-    false
-}
-
-/// Reports whether `raw` is strictly absolute (drive-anchored
-/// `C:\...` or UNC `\\server\share...`).
-pub fn is_strictly_absolute_windows_path(raw: &str) -> bool {
-    let bytes = raw.as_bytes();
-    if has_windows_drive_prefix(raw) {
-        return matches!(bytes.get(2), Some(b'\\' | b'/'));
-    }
-    bytes.len() > 2
-        && matches!(bytes[0], b'\\' | b'/')
-        && matches!(bytes[1], b'\\' | b'/')
-}
-
-/// Script and shortcut extensions that never resolve as primary
-/// executables: invoke through an interpreter `.exe` instead.
-/// `PATHEXT` is never consulted.
-pub const DISALLOWED_WINDOWS_EXTENSIONS: &[&str] =
-    &["bat", "cmd", "pif", "ps1", "vbs", "js"];
-
-/// Normalizes a bare Windows command name to the single `.exe`
-/// filename probed in `PATH`. Refuses script/shortcut extensions
-/// and any other explicit non-`.exe` extension.
-pub fn resolve_windows_bare_candidate_name(
-    command: &str,
-) -> Result<String, ExtensionFailure> {
-    let refused = |reason: String| ExtensionFailure::Start(reason);
-    if let Some(ext) = Path::new(command).extension().and_then(OsStr::to_str) {
-        if ext.eq_ignore_ascii_case("exe") {
-            return Ok(command.to_string());
-        }
-        return Err(refused(format!(
-            "{command}: Windows extensions must be native PE '.exe' \
-             binaries; '.{ext}' files are not supported (invoke via an \
-             interpreter .exe instead)"
-        )));
-    }
-    Ok(format!("{command}.exe"))
-}
-
-/// Scans `path_var` startup `PATH` entries for `probe`, skipping
-/// ambiguous entries. Empty entries resolve against `cwd`.
-/// Returns the first regular-file candidate; PE verification
-/// happens at the spawn step, not here.
-pub fn search_startup_path(
-    probe: &str,
-    path_var: &OsStr,
-    cwd: &Path,
-) -> Option<PathBuf> {
-    use std::env::split_paths;
-    for dir in split_paths(path_var) {
-        if !dir.as_os_str().is_empty()
-            && is_ambiguous_windows_relative_path(&dir.to_string_lossy())
-        {
-            continue;
-        }
-        let base = if dir.as_os_str().is_empty() {
-            cwd.to_path_buf()
-        } else if dir.is_absolute() {
-            dir
-        } else {
-            cwd.join(dir)
-        };
-        let candidate = base.join(probe);
-        if candidate.is_absolute() && candidate.is_file() {
-            return Some(candidate);
-        }
-    }
-    None
-}
-
-/// Verifies `path` is a regular file with a valid PE header
-/// (`MZ` plus `PE\0\0` at `e_lfanew`). Fail-closed: every
-/// unreadable, truncated, or non-PE file refuses before spawn.
-pub fn verify_windows_pe_file(
-    display: &str,
-    path: &Path,
-) -> Result<(), ExtensionFailure> {
-    let refused = |detail: String| {
-        ExtensionFailure::Start(format!("{display}: {detail}"))
-    };
-    let metadata = std::fs::metadata(path).map_err(|source| {
-        refused(format!("cannot stat executable: {source}"))
-    })?;
-    if !metadata.is_file() {
-        return Err(refused("not a regular file".to_string()));
-    }
-    if metadata.len() < 64 {
-        return Err(refused("too small to be a PE binary".to_string()));
-    }
-    let bytes = std::fs::read(path).map_err(|source| {
-        refused(format!("cannot read executable: {source}"))
-    })?;
-    if bytes.len() < 64 || &bytes[0..2] != b"MZ" {
-        return Err(refused("missing MZ header".to_string()));
-    }
-    let e_lfanew = u32::from_le_bytes(
-        bytes[0x3c..0x40].try_into().expect("sliced above"),
-    ) as usize;
-    if e_lfanew > bytes.len().saturating_sub(4) || e_lfanew > 16 * 1024 * 1024
-    {
-        return Err(refused("bad e_lfanew".to_string()));
-    }
-    if &bytes[e_lfanew..e_lfanew + 4] != b"PE\0\0" {
-        return Err(refused("missing PE signature".to_string()));
-    }
-    Ok(())
-}
-
-/// Resolves a registered program to a verified absolute PE path:
-/// absolute paths verify directly, ambiguous relative paths
-/// refuse, separator-bearing paths resolve against the current
-/// directory, and bare names scan startup `PATH`.
-pub fn resolve_windows_executable(
-    program: &str,
-) -> Result<PathBuf, ExtensionFailure> {
-    if is_strictly_absolute_windows_path(program) {
-        let path = PathBuf::from(program);
-        verify_windows_pe_file(program, &path)?;
-        return Ok(path);
-    }
-    if is_ambiguous_windows_relative_path(program) {
-        return Err(ExtensionFailure::Start(format!(
-            "{program}: drive-relative and root-relative paths are \
-             refused; use an absolute path or a bare name"
-        )));
-    }
-    if program.contains(['/', '\\']) {
-        let cwd = std::env::current_dir().map_err(|source| {
-            ExtensionFailure::Start(format!("cannot read cwd: {source}"))
-        })?;
-        let path = cwd.join(program);
-        verify_windows_pe_file(program, &path)?;
-        return Ok(path);
-    }
-    let probe = resolve_windows_bare_candidate_name(program)?;
-    let path_var = std::env::var_os("PATH").ok_or_else(|| {
-        ExtensionFailure::Start(format!(
-            "{program}: bare command cannot be resolved without PATH"
-        ))
-    })?;
-    let cwd = std::env::current_dir().map_err(|source| {
-        ExtensionFailure::Start(format!("cannot read cwd: {source}"))
-    })?;
-    let path =
-        search_startup_path(&probe, &path_var, &cwd).ok_or_else(|| {
-            ExtensionFailure::Start(format!(
-                "{program}: executable not found in PATH"
-            ))
-        })?;
-    verify_windows_pe_file(program, &path)?;
-    Ok(path)
-}
-
-/// Quotes one argument with MSVC / `CommandLineToArgvW` rules.
-/// Pure logic; unit-tested on every platform.
-pub fn quote_windows_arg(arg: &str) -> String {
-    if arg.is_empty() {
-        return "\"\"".to_string();
-    }
-    let needs_quotes = arg.chars().any(|ch| {
-        matches!(ch, ' ' | '\t' | '\n' | '\r' | '\x0B' | '\x0C' | '"')
-    });
-    if !needs_quotes {
-        return arg.to_string();
-    }
-    let mut out = String::with_capacity(arg.len() + 2);
-    out.push('"');
-    let mut backslashes = 0usize;
-    for ch in arg.chars() {
-        if ch == '\\' {
-            backslashes += 1;
-        } else if ch == '"' {
-            for _ in 0..(backslashes * 2 + 1) {
-                out.push('\\');
-            }
-            out.push('"');
-            backslashes = 0;
-        } else {
-            for _ in 0..backslashes {
-                out.push('\\');
-            }
-            out.push(ch);
-            backslashes = 0;
-        }
-    }
-    for _ in 0..(backslashes * 2) {
-        out.push('\\');
-    }
-    out.push('"');
-    out
-}
-
-/// Builds the full `lpCommandLine` (`argv[0]` plus arguments)
-/// with MSVC quoting.
-pub fn build_windows_command_line(
-    executable: &str,
-    args: &[String],
-) -> String {
-    let mut cmd = quote_windows_arg(executable);
-    for arg in args {
-        cmd.push(' ');
-        cmd.push_str(&quote_windows_arg(arg));
-    }
-    cmd
+/// Holds [`INHERIT_SPAWN_LOCK`] for one native spawn. Callers
+/// keep the guard alive across `CreateProcessW` (or
+/// `Command::spawn`) and drop it immediately after.
+#[cfg(windows)]
+pub(crate) fn acquire_spawn_lock() -> std::sync::MutexGuard<'static, ()> {
+    INHERIT_SPAWN_LOCK
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
 }
 
 /// 16-byte-aligned backing storage satisfying Win32
@@ -532,13 +320,15 @@ fn open_nul_write() -> Result<OwnedHandle, ExtensionFailure> {
 /// process handle plus the private Job handle, both held open
 /// for the whole invocation so numeric IDs can never be
 /// recycled underneath us. `terminated` records the single
-/// `TerminateJobObject`; the exit code is observed, never
+/// `TerminateJobObject` and `terminate_ok` its outcome (or that
+/// no kill was needed); the exit code is observed, never
 /// signalled by.
 #[cfg(windows)]
 struct WindowsChild {
     process: Option<OwnedHandle>,
     job: Option<OwnedHandle>,
     terminated: bool,
+    terminate_ok: bool,
     exit_code: Option<u32>,
 }
 
@@ -586,23 +376,37 @@ impl WindowsChild {
 
     /// Single Job-scope kill covering the direct child and every
     /// descendant (even grandchildren of an already-exited
-    /// leader). Idempotent; skipped only when already issued.
-    fn terminate_once(&mut self) {
+    /// leader). Idempotent; returns whether the kill was issued
+    /// successfully — or was unnecessary because the Job already
+    /// reads empty. A failed kill is never silent: callers treat
+    /// it as unconfirmable cleanup.
+    fn terminate_job(&mut self) -> bool {
         if self.terminated {
-            return;
+            return self.terminate_ok;
         }
         self.terminated = true;
-        if let Some(job) = self.job.as_ref() {
-            // SAFETY: `job` is our private owned Job handle.
-            let _ = unsafe { TerminateJobObject(job.as_raw_handle(), 1) };
+        let Some(job) = self.job.as_ref() else {
+            self.terminate_ok = true;
+            return true;
+        };
+        if self.job_is_empty() {
+            self.terminate_ok = true;
+            return true;
         }
+        // SAFETY: `job` is our private owned Job handle.
+        let ok = unsafe { TerminateJobObject(job.as_raw_handle(), 1) } != 0;
+        self.terminate_ok = ok;
+        ok
     }
 
     /// Bounded teardown under `deadline`: graceful exit poll
     /// (80% of remaining budget), one Job-scope kill, leader
-    /// reap, then best-effort Job-empty confirmation from the
-    /// same budget. Stragglers past the budget die via
-    /// `KILL_ON_JOB_CLOSE` when our Job handle closes.
+    /// reap, then Job-empty confirmation from the same budget.
+    /// Every uncertain outcome is a Timeout, never a clean
+    /// verdict: a failed kill, an unreaped leader, or an
+    /// unconfirmed tree at the deadline all refuse fail-closed.
+    /// Stragglers past the budget die via `KILL_ON_JOB_CLOSE`
+    /// when our Job handle closes.
     fn teardown_bounded(
         &mut self,
         deadline: Instant,
@@ -620,8 +424,8 @@ impl WindowsChild {
             }
             std::thread::sleep(Duration::from_millis(5));
         }
-        if !self.job_is_empty() {
-            self.terminate_once();
+        if !self.terminate_job() {
+            return Err(ExtensionFailure::Timeout);
         }
         loop {
             if let Some(code) = self.poll_exit() {
@@ -635,7 +439,7 @@ impl WindowsChild {
         }
         while !self.job_is_empty() {
             if Instant::now() >= deadline {
-                break;
+                return Err(ExtensionFailure::Timeout);
             }
             std::thread::sleep(Duration::from_millis(5));
         }
@@ -649,7 +453,7 @@ impl Drop for WindowsChild {
         // Abrupt-drop backstop only: one scope kill, no waiting
         // (no synchronous exit proof is claimed here). Handle
         // closes reap; the Job close kills stragglers.
-        self.terminate_once();
+        self.terminate_job();
     }
 }
 
@@ -676,6 +480,104 @@ fn mark_inheritable(handle: HANDLE) -> Result<(), ExtensionFailure> {
         )));
     }
     Ok(())
+}
+
+/// Creates the child process under the spawn lock: the client
+/// pipe ends travel by value, so every parent copy closes
+/// before the lock releases on both success and every error
+/// path — a `?` here can never drop the lock while an
+/// inheritable handle is still open.
+#[cfg(windows)]
+struct CreatedWindowsProcess {
+    process: OwnedHandle,
+    thread: OwnedHandle,
+}
+
+#[cfg(windows)]
+#[allow(clippy::too_many_arguments)]
+fn create_process_under_inherit_lock(
+    app_name_wide: &[u16],
+    cmd_line_wide: &mut [u16],
+    job_handle: &OwnedHandle,
+    client_stdin: OwnedHandle,
+    client_stdout: OwnedHandle,
+    client_stderr: OwnedHandle,
+) -> Result<CreatedWindowsProcess, ExtensionFailure> {
+    // All inheritable child ends are owned by this frame: every
+    // `?` below drops them while the caller still holds the
+    // spawn lock.
+    let h_stdin = client_stdin.as_raw_handle();
+    let h_stdout = client_stdout.as_raw_handle();
+    let h_stderr = client_stderr.as_raw_handle();
+
+    mark_inheritable(h_stdin)?;
+    mark_inheritable(h_stdout)?;
+    mark_inheritable(h_stderr)?;
+
+    let mut inherit_list: Vec<HANDLE> = vec![h_stdin, h_stdout, h_stderr];
+    let mut job_list: [HANDLE; 1] = [job_handle.as_raw_handle()];
+
+    // Two attributes: stdio-only handle whitelist plus the
+    // atomic Job assignment (zero pre-assignment window). A
+    // Job-incompatible parent (or OS refusal) fails closed here
+    // with no fallback spawn.
+    let mut attrs = ProcThreadAttrList::new(2)?;
+    attrs.update_attribute(
+        PROC_THREAD_ATTRIBUTE_HANDLE_LIST as usize,
+        &mut inherit_list,
+    )?;
+    attrs.update_attribute(
+        PROC_THREAD_ATTRIBUTE_JOB_LIST as usize,
+        &mut job_list,
+    )?;
+
+    // SAFETY: Plain-old-data startup block.
+    let mut startup: STARTUPINFOEXW = unsafe { zeroed() };
+    startup.StartupInfo.cb = size_of::<STARTUPINFOEXW>() as u32;
+    startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+    startup.StartupInfo.hStdInput = h_stdin;
+    startup.StartupInfo.hStdOutput = h_stdout;
+    startup.StartupInfo.hStdError = h_stderr;
+    startup.lpAttributeList = attrs.as_mut_ptr();
+
+    // SAFETY: Plain-old-data process block.
+    let mut proc_info: PROCESS_INFORMATION = unsafe { zeroed() };
+    // Ambient environment and cwd inherit (`NULL`); the child
+    // is born suspended so ownership binds before it runs.
+    // SAFETY: All wide buffers, handle lists, and `startup`
+    // stay valid across the call; the client ends drop below
+    // while the lock is still held.
+    let ok = unsafe {
+        CreateProcessW(
+            app_name_wide.as_ptr(),
+            cmd_line_wide.as_mut_ptr(),
+            null(),
+            null(),
+            1,
+            CREATE_SUSPENDED
+                | CREATE_NEW_PROCESS_GROUP
+                | EXTENDED_STARTUPINFO_PRESENT
+                | CREATE_UNICODE_ENVIRONMENT,
+            null(),
+            null(),
+            &startup.StartupInfo,
+            &mut proc_info,
+        )
+    };
+    if ok == 0 {
+        return Err(ExtensionFailure::Start(format!(
+            "CreateProcessW failed (atomic Job launch refused): {}",
+            io::Error::last_os_error()
+        )));
+    }
+    // SAFETY: Success returned valid owned handles.
+    let process = unsafe { OwnedHandle::from_raw_handle(proc_info.hProcess) };
+    // SAFETY: Same for the primary thread handle.
+    let thread = unsafe { OwnedHandle::from_raw_handle(proc_info.hThread) };
+    drop(client_stderr);
+    drop(client_stdout);
+    drop(client_stdin);
+    Ok(CreatedWindowsProcess { process, thread })
 }
 
 /// Spawns `executable` (absolute, PE-verified) with `args` under
@@ -716,98 +618,33 @@ fn spawn_windows_extension(
 
     // Hold the spawn lock from the first inherit flip through
     // CreateProcessW and closing every parent copy of the child
-    // ends on both success and every error path.
+    // ends on both success and every error path. The client ends
+    // move into the inner call by value, so no error path can
+    // drop the lock while an inheritable handle stays open.
     let created = {
-        let _spawn_guard = INHERIT_SPAWN_LOCK
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        mark_inheritable(stdin_read.as_raw_handle())?;
-        mark_inheritable(stdout_write.as_raw_handle())?;
-        mark_inheritable(stderr_sink.as_raw_handle())?;
-
-        let mut inherit_list: Vec<HANDLE> = vec![
-            stdin_read.as_raw_handle(),
-            stdout_write.as_raw_handle(),
-            stderr_sink.as_raw_handle(),
-        ];
-        let mut job_list: [HANDLE; 1] = [job.as_raw_handle()];
-
-        // Two attributes: stdio-only handle whitelist plus the
-        // atomic Job assignment (zero pre-assignment window).
-        // A Job-incompatible parent (or OS refusal) fails
-        // closed here with no fallback spawn.
-        let mut attrs = ProcThreadAttrList::new(2)?;
-        attrs.update_attribute(
-            PROC_THREAD_ATTRIBUTE_HANDLE_LIST as usize,
-            &mut inherit_list,
-        )?;
-        attrs.update_attribute(
-            PROC_THREAD_ATTRIBUTE_JOB_LIST as usize,
-            &mut job_list,
-        )?;
-
-        // SAFETY: Plain-old-data startup block.
-        let mut startup: STARTUPINFOEXW = unsafe { zeroed() };
-        startup.StartupInfo.cb = size_of::<STARTUPINFOEXW>() as u32;
-        startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
-        startup.StartupInfo.hStdInput = stdin_read.as_raw_handle();
-        startup.StartupInfo.hStdOutput = stdout_write.as_raw_handle();
-        startup.StartupInfo.hStdError = stderr_sink.as_raw_handle();
-        startup.lpAttributeList = attrs.as_mut_ptr();
-
-        // SAFETY: Plain-old-data process block.
-        let mut proc_info: PROCESS_INFORMATION = unsafe { zeroed() };
-        // Ambient environment and cwd inherit (`NULL`); the child
-        // is born suspended so ownership binds before it runs.
-        // SAFETY: All wide buffers, handle lists, and `startup`
-        // stay valid across the call; client ends drop below
-        // while the lock is still held.
-        let ok = unsafe {
-            CreateProcessW(
-                app_wide.as_ptr(),
-                cmd_wide.as_mut_ptr(),
-                null(),
-                null(),
-                1,
-                CREATE_SUSPENDED
-                    | CREATE_NEW_PROCESS_GROUP
-                    | EXTENDED_STARTUPINFO_PRESENT
-                    | CREATE_UNICODE_ENVIRONMENT,
-                null(),
-                null(),
-                &startup.StartupInfo,
-                &mut proc_info,
-            )
-        };
-        if ok == 0 {
-            return Err(failed(format!(
-                "CreateProcessW failed (atomic Job launch refused): {}",
-                io::Error::last_os_error()
-            )));
-        }
-        // SAFETY: Success returned valid owned handles.
-        let process =
-            unsafe { OwnedHandle::from_raw_handle(proc_info.hProcess) };
-        // SAFETY: Same for the primary thread handle.
-        let thread =
-            unsafe { OwnedHandle::from_raw_handle(proc_info.hThread) };
-        drop(stderr_sink);
-        drop(stdout_write);
-        drop(stdin_read);
-        (process, thread)
-    };
+        let _spawn_guard = acquire_spawn_lock();
+        create_process_under_inherit_lock(
+            &app_wide,
+            &mut cmd_wide,
+            &job,
+            stdin_read,
+            stdout_write,
+            stderr_sink,
+        )
+    }?;
 
     let mut child = WindowsChild {
-        process: Some(created.0),
+        process: Some(created.process),
         job: Some(job),
         terminated: false,
+        terminate_ok: false,
         exit_code: None,
     };
     // SAFETY: `thread` is the valid owned primary thread handle
     // of our suspended child.
-    let resumed = unsafe { ResumeThread(created.1.as_raw_handle()) };
+    let resumed = unsafe { ResumeThread(created.thread.as_raw_handle()) };
     if resumed == u32::MAX {
-        child.terminate_once();
+        child.terminate_job();
         return Err(failed(format!(
             "ResumeThread failed: {}",
             io::Error::last_os_error()
@@ -828,18 +665,26 @@ fn spawn_windows_extension(
     })
 }
 
-/// Joins `handle` within `deadline`; on expiry the thread is
-/// detached (it always unblocks once the Job kill breaks the
-/// pipes) rather than stalling the verdict.
+/// Bounded thread join. Returns `Ok` only when the thread
+/// finished cleanly; an unfinished thread at the deadline is an
+/// explicit Timeout (the caller folds it into its verdict), and
+/// a panicked thread is a hard Start error — never silently
+/// detached and never silently swallowed.
 #[cfg(windows)]
-fn join_bounded(handle: std::thread::JoinHandle<()>, deadline: Instant) {
+fn join_bounded(
+    handle: std::thread::JoinHandle<()>,
+    deadline: Instant,
+) -> Result<(), ExtensionFailure> {
     while !handle.is_finished() {
         if Instant::now() >= deadline {
-            return;
+            return Err(ExtensionFailure::Timeout);
         }
         std::thread::sleep(Duration::from_millis(5));
     }
-    let _ = handle.join();
+    handle.join().map_err(|_| {
+        ExtensionFailure::Start("extension worker thread panicked".to_string())
+    })?;
+    Ok(())
 }
 
 /// Parses exactly one JSON response value from `buf`, then
@@ -964,10 +809,16 @@ pub(crate) fn invoke_windows(
         parse_response_frame(&buf, op)
     })();
     let exit = child.teardown_bounded(deadline);
-    join_bounded(writer_join, deadline);
-    join_bounded(reader_join, deadline);
+    // Joins run on every path (bounded by the same deadline), and
+    // their outcomes are preserved: a panicked or unfinished
+    // worker on an otherwise clean run is a hard error, never a
+    // silent detach. On the Timeout paths the verdict below is
+    // already Timeout.
+    let joined = join_bounded(writer_join, deadline)
+        .and(join_bounded(reader_join, deadline));
     let response = framed?;
     let code = exit?;
+    joined?;
     if code != 0 {
         return Err(ExtensionFailure::Exit(format!(
             "process exited with status {code}; findings require a \

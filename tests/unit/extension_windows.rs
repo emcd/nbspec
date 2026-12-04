@@ -5,7 +5,7 @@
 
 use std::path::PathBuf;
 
-use nbspec::extension_windows::{
+use nbspec::extension_windows_resolve::{
     build_windows_command_line, has_windows_drive_prefix,
     is_ambiguous_windows_relative_path, is_strictly_absolute_windows_path,
     quote_windows_arg, resolve_windows_bare_candidate_name,
@@ -193,7 +193,7 @@ fn windows_pe_verification_accepts_and_refuses() {
 /// production spawn uses. Skips honestly when absent.
 #[cfg(windows)]
 fn find_pwsh() -> Option<String> {
-    use nbspec::extension_windows::resolve_windows_executable;
+    use nbspec::extension_windows_resolve::resolve_windows_executable;
     ["pwsh", "powershell"]
         .into_iter()
         .filter_map(|name| resolve_windows_executable(name).ok())
@@ -346,11 +346,12 @@ fn windows_descendant_holding_pipe_dies_with_request() {
         &root,
         "grandchild.ps1",
         &format!(
-            // Marker first (birth proof), then the port (death
-            // proof), then the sleep that holds the pipe open.
-            "New-Item -ItemType File -Path '{started}' | Out-Null\n\
-             $listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, {port})\n\
+            // Bind first, marker after: the marker proves
+            // readiness (a live grandchild holding the port), not
+            // mere birth.
+            "$listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, {port})\n\
              $listener.Start()\n\
+             New-Item -ItemType File -Path '{started}' | Out-Null\n\
              Start-Sleep -Seconds 60\n",
             started = started.display(),
         ),
@@ -378,34 +379,41 @@ fn windows_descendant_holding_pipe_dies_with_request() {
             script,
         ],
     );
-    extension.timeout = std::time::Duration::from_secs(15);
+    extension.timeout = std::time::Duration::from_secs(20);
     let started_at = std::time::Instant::now();
-    let result = extension.check("# alpha\n");
-    // Birth proof first: the grandchild must have existed while
-    // the verdict was pending, or a Timeout proves nothing about
-    // descendant reclamation. Nested PowerShell startup under a
-    // loaded CI runner can be very slow: when no grandchild is
-    // born within a generous window the shape is untestable here,
-    // so skip loudly (like the flock/pwsh skips) instead of
-    // failing — the hang test plus the Unix holder test carry the
-    // reclamation property meanwhile.
-    let deadline =
+    // The verdict must not depend on fixture timing: run the
+    // check on a worker while this thread gates on fixture
+    // readiness (marker plus a refused bind proves a live
+    // grandchild holding the pipe BEFORE the verdict lands).
+    // Missing tooling skips honestly; missing readiness FAILS —
+    // a Timeout without a ready fixture would prove nothing
+    // about descendant reclamation, and an early Ok would pass
+    // vacuously.
+    let check_handle =
+        std::thread::spawn(move || extension.check("# alpha\n"));
+    let ready_deadline =
         std::time::Instant::now() + std::time::Duration::from_secs(30);
-    while !started.exists() {
-        if std::time::Instant::now() >= deadline {
-            eprintln!(
-                "SKIP: nested pwsh grandchild never started within 30s; \
-                 tree-kill proof stays with the hang test and Unix holder test"
-            );
-            return;
+    let mut ready = false;
+    while std::time::Instant::now() < ready_deadline {
+        let bound_elsewhere =
+            std::net::TcpListener::bind(("127.0.0.1", port)).is_err();
+        if started.exists() && bound_elsewhere {
+            ready = true;
+            break;
         }
         std::thread::sleep(std::time::Duration::from_millis(200));
     }
+    let result = check_handle.join().expect("check thread panicked");
+    assert!(
+        ready,
+        "fixture never became ready: no grandchild bound the port \
+         within 30s, so the Timeout shape is untestable here"
+    );
     match result {
         Err(nbspec::extension::ExtensionFailure::Timeout) => {
             assert!(
-                started_at.elapsed() < std::time::Duration::from_secs(60),
-                "the verdict never waits for the descendant"
+                started_at.elapsed() < std::time::Duration::from_secs(90),
+                "the verdict never waits out the sleeper"
             );
             let deadline =
                 std::time::Instant::now() + std::time::Duration::from_secs(30);
@@ -422,9 +430,8 @@ fn windows_descendant_holding_pipe_dies_with_request() {
         },
         Err(other) => panic!("expected Timeout, got {other:?}"),
         Ok(findings) => panic!(
-            "expected Timeout (pipe held by the grandchild), got \
-             Ok({findings:?}); the marker proves the grandchild lived, \
-             so its stdout was not inherited from the script"
+            "expected Timeout (pipe held by the ready grandchild), got \
+             Ok({findings:?}): its stdout was not inherited from the script"
         ),
     }
     std::fs::remove_dir_all(&root).unwrap();

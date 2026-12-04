@@ -543,6 +543,11 @@ pub fn capture_notebook_head(
 ) -> Result<String, OperationError> {
     let mut command = std::process::Command::new("git");
     crate::git_env::scrub_git_env(&mut command);
+    // Serialize native spawns process-wide on Windows (see
+    // extension_windows): no sibling spawn may interleave an
+    // extension spawn's inheritable-handle window.
+    #[cfg(windows)]
+    let _spawn_guard = crate::extension_windows::acquire_spawn_lock();
     let output = command
         .args(["rev-parse", "HEAD"])
         .current_dir(notebook_path)
