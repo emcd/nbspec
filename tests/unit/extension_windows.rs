@@ -150,9 +150,12 @@ fn windows_path_scan_skips_ambiguous_entries() {
     let path_var =
         join_paths(["C:relative", "\\rooted", tools.to_str().unwrap()])
             .unwrap();
-    let found = search_startup_path("vet.exe", path_var.as_os_str(), &root)
+    // The scan joins relative entries against the absolute
+    // production-style cwd, exactly as resolve does at spawn.
+    let cwd = std::env::current_dir().expect("absolute cwd");
+    let found = search_startup_path("vet.exe", path_var.as_os_str(), &cwd)
         .expect("finds the tool past ambiguous entries");
-    assert_eq!(found, exe);
+    assert_eq!(found, cwd.join(&exe));
     std::fs::remove_dir_all(&root).unwrap();
 }
 
@@ -343,9 +346,11 @@ fn windows_descendant_holding_pipe_dies_with_request() {
         &root,
         "grandchild.ps1",
         &format!(
-            "$listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, {port})\n\
+            // Marker first (birth proof), then the port (death
+            // proof), then the sleep that holds the pipe open.
+            "New-Item -ItemType File -Path '{started}' | Out-Null\n\
+             $listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, {port})\n\
              $listener.Start()\n\
-             New-Item -ItemType File -Path '{started}' | Out-Null\n\
              Start-Sleep -Seconds 60\n",
             started = started.display(),
         ),
@@ -362,7 +367,6 @@ fn windows_descendant_holding_pipe_dies_with_request() {
              exit 0\n",
         ),
     );
-    let pwsh = find_pwsh().expect("pwsh present");
     let mut extension = ValidatorExtension::new(
         "vet".to_string(),
         vec![
@@ -376,15 +380,10 @@ fn windows_descendant_holding_pipe_dies_with_request() {
     );
     extension.timeout = std::time::Duration::from_secs(10);
     let started_at = std::time::Instant::now();
-    let error = extension.check("# alpha\n").unwrap_err();
-    assert!(
-        matches!(error, nbspec::extension::ExtensionFailure::Timeout),
-        "open pipe after the frame times out: {error:?}"
-    );
-    assert!(
-        started_at.elapsed() < std::time::Duration::from_secs(30),
-        "the verdict never waits for the descendant"
-    );
+    let result = extension.check("# alpha\n");
+    // Birth proof first: the grandchild must have existed while
+    // the verdict was pending, or a Timeout proves nothing about
+    // descendant reclamation (and an Ok proves nothing either).
     let deadline =
         std::time::Instant::now() + std::time::Duration::from_secs(10);
     while !started.exists() {
@@ -394,17 +393,31 @@ fn windows_descendant_holding_pipe_dies_with_request() {
         );
         std::thread::sleep(std::time::Duration::from_millis(100));
     }
-    let deadline =
-        std::time::Instant::now() + std::time::Duration::from_secs(30);
-    loop {
-        if std::net::TcpListener::bind(("127.0.0.1", port)).is_ok() {
-            break;
-        }
-        assert!(
-            std::time::Instant::now() < deadline,
-            "descendant survived the Job kill"
-        );
-        std::thread::sleep(std::time::Duration::from_millis(200));
+    match result {
+        Err(nbspec::extension::ExtensionFailure::Timeout) => {
+            assert!(
+                started_at.elapsed() < std::time::Duration::from_secs(30),
+                "the verdict never waits for the descendant"
+            );
+            let deadline =
+                std::time::Instant::now() + std::time::Duration::from_secs(30);
+            loop {
+                if std::net::TcpListener::bind(("127.0.0.1", port)).is_ok() {
+                    break;
+                }
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "descendant survived the Job kill"
+                );
+                std::thread::sleep(std::time::Duration::from_millis(200));
+            }
+        },
+        Err(other) => panic!("expected Timeout, got {other:?}"),
+        Ok(findings) => panic!(
+            "expected Timeout (pipe held by the grandchild), got \
+             Ok({findings:?}); the marker proves the grandchild lived, \
+             so its stdout was not inherited from the script"
+        ),
     }
     std::fs::remove_dir_all(&root).unwrap();
 }

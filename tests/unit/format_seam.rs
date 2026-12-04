@@ -8,6 +8,7 @@
 //! area, so they are Unix-gated like the other process-spawning
 //! tests in this tree.
 
+#[cfg(unix)]
 use std::path::PathBuf;
 
 #[cfg(unix)]
@@ -34,6 +35,7 @@ use nbspec::provenance;
 #[cfg(unix)]
 use nbspec::rendering::RenderedDocument;
 
+#[cfg(unix)]
 fn unique_temp_root(label: &str) -> PathBuf {
     use std::sync::atomic::{AtomicU64, Ordering};
     static NEXT_ID: AtomicU64 = AtomicU64::new(0);
