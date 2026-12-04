@@ -50,9 +50,8 @@ use windows_sys::Win32::Security::SECURITY_ATTRIBUTES;
 #[cfg(windows)]
 use windows_sys::Win32::Storage::FileSystem::{
     CREATE_NEW, CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_ATTRIBUTE_TEMPORARY,
-    FILE_BEGIN, FILE_FLAG_DELETE_ON_CLOSE, FILE_SHARE_DELETE, FILE_SHARE_READ,
-    FILE_SHARE_WRITE, INVALID_SET_FILE_POINTER, OPEN_EXISTING, SetFilePointer,
-    WriteFile,
+    FILE_BEGIN, FILE_FLAG_DELETE_ON_CLOSE, FILE_SHARE_READ, FILE_SHARE_WRITE,
+    INVALID_SET_FILE_POINTER, OPEN_EXISTING, SetFilePointer, WriteFile,
 };
 #[cfg(windows)]
 use windows_sys::Win32::System::JobObjects::{
