@@ -653,3 +653,111 @@ fn staged_request_is_unopenable_by_path() {
         "staged request must not be reopenable by path"
     );
 }
+
+/// Concurrent unrelated spawns must not wedge extension calls
+/// or corrupt their verdicts: while several extensions run
+/// sequentially, background threads spawn unrelated children as
+/// fast as possible — some exiting immediately, some sleeping
+/// with whatever they inherit held open. Whatever interleaving
+/// lands inside the inheritable-handle window, every call must
+/// terminate within its own budget with a fail-closed verdict:
+/// `Ok` on a clean run, `Timeout` when a holder delays EOF. Any
+/// other outcome (notably `Malformed` from garbled bytes, a
+/// panic, or a hang) fails loudly, as does exceeding the budget.
+///
+/// What this proves and what it does not: it proves bounded,
+/// fail-closed behavior under adversarial concurrent spawning —
+/// an unrelated inheritor can delay (never wedge) a verdict and
+/// can never silently corrupt one. It does not prove the
+/// absence of inheritance itself, which no test can observe
+/// from outside the inheriting process; absence is carried by
+/// the spawn lock (in-crate spawns) plus fail-closed verdicts
+/// (everything else). Unix needs no analog: Rust's std closes
+/// non-stdio fds at spawn (CLOEXEC), so foreign spawns cannot
+/// inherit extension pipes there at all.
+#[test]
+#[cfg(windows)]
+fn windows_unrelated_spawns_never_wedge_extension_calls() {
+    use nbspec::extension::ValidatorExtension;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let Some(pwsh) = find_pwsh() else {
+        eprintln!("SKIP: no pwsh/powershell on PATH");
+        return;
+    };
+    let _guard = extension_spawn_lock();
+    let root = unique_temp_root("windows-chaos-spawn");
+    std::fs::create_dir_all(&root).unwrap();
+    let script = write_ps1(
+        &root,
+        "vet.ps1",
+        "$line = [Console]::In.ReadLine()\nWrite-Output '{\"protocol\":\"nbspec-ext/1\",\"findings\":[]}'\nexit 0\n",
+    );
+    let extension = ValidatorExtension::new(
+        "vet".to_string(),
+        vec![
+            pwsh,
+            "-NoProfile".to_string(),
+            "-ExecutionPolicy".to_string(),
+            "Bypass".to_string(),
+            "-File".to_string(),
+            script,
+        ],
+    );
+    let stop = std::sync::Arc::new(AtomicBool::new(false));
+    let spawn_fast = {
+        let stop = stop.clone();
+        std::thread::spawn(move || {
+            while !stop.load(Ordering::Relaxed) {
+                let _ = std::process::Command::new("cmd")
+                    .args(["/c", "exit", "0"])
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null())
+                    .spawn();
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+        })
+    };
+    let spawn_sleepers = {
+        let stop = stop.clone();
+        std::thread::spawn(move || {
+            while !stop.load(Ordering::Relaxed) {
+                // Holds whatever it inherits open for ~2s, then
+                // exits on its own: no cleanup tracking needed.
+                let _ = std::process::Command::new("cmd")
+                    .args(["/c", "timeout", "/t", "2", "/nobreak"])
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null())
+                    .spawn();
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+        })
+    };
+    let mut clean = 0;
+    let mut interrupted = 0;
+    for _ in 0..6 {
+        let mut probed = extension.clone();
+        probed.timeout = std::time::Duration::from_secs(5);
+        match probed.check("# alpha\n") {
+            Ok(findings) => {
+                assert!(
+                    findings.is_empty(),
+                    "clean run returns clean findings"
+                );
+                clean += 1;
+            },
+            Err(nbspec::extension::ExtensionFailure::Timeout) => {
+                interrupted += 1;
+            },
+            Err(other) => {
+                panic!("unexpected verdict under concurrent spawn: {other:?}")
+            },
+        }
+    }
+    stop.store(true, Ordering::Relaxed);
+    spawn_fast.join().expect("fast spawner joins");
+    spawn_sleepers.join().expect("sleeper spawner joins");
+    eprintln!(
+        "chaos: {clean} clean, {interrupted} interrupted by concurrent spawns"
+    );
+    std::fs::remove_dir_all(&root).unwrap();
+}
