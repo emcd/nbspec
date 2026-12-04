@@ -50,13 +50,11 @@ fn native_registry_carries_no_extensions() {
 /// units and deltas, delegating Markdown-stable concerns
 /// (normalization, coherence, framing, masking) to the native
 /// implementation. Proves planning uses fixture-parsed units.
-#[cfg(unix)]
 struct FixtureFormat {
     units: Vec<TargetUnit>,
     delta: DeltaPlan,
 }
 
-#[cfg(unix)]
 impl Format for FixtureFormat {
     fn format_name(&self) -> &'static str {
         "fixture"
@@ -106,7 +104,6 @@ impl Format for FixtureFormat {
 }
 
 #[test]
-#[cfg(unix)]
 fn planning_uses_fixture_parsed_units_through_the_trait() {
     // Trait/planning behavior with fixture-parsed units: the
     // units and delta are constructed directly (no subprocess),
@@ -156,7 +153,6 @@ fn planning_uses_fixture_parsed_units_through_the_trait() {
 }
 
 #[test]
-#[cfg(unix)]
 fn coarse_format_replaces_whole_unit_without_scenario_accounting() {
     // A format reporting no sub-units applies whole-block
     // replacement: dropping scenario text the format never

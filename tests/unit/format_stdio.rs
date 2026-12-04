@@ -11,6 +11,10 @@
 //! the scratch area, so they are Unix-gated like the other
 //! process-spawning tests in this tree.
 
+//! Every item in this module is Unix-only; the whole module is
+//! gated so Windows builds never see the shell fixtures.
+#![cfg(unix)]
+
 use std::collections::HashMap;
 use std::fs;
 use std::os::unix::fs::PermissionsExt as _;
