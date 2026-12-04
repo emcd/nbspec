@@ -22,7 +22,7 @@
 
 use std::collections::HashMap;
 #[cfg(not(windows))]
-use std::io::{Read, Write};
+use std::io::Read;
 #[cfg(not(windows))]
 use std::process::{Command, Stdio};
 #[cfg(not(windows))]
@@ -207,11 +207,13 @@ pub(crate) struct WireDelta {
 /// Runs `command` with a request on stdin and frames exactly one
 /// JSON response value from stdout, then waits for process exit —
 /// all under one `timeout` deadline covering transfer, response,
-/// and exit. Cleans up (kill plus reap) on timeout via guard
-/// drop, so no failure path leaves a process behind: worker
-/// threads own no handles the guard does not close, and a
-/// descendant-held pipe resolves by the same deadline rather
-/// than wedging the merge.
+/// and exit. The request travels as a staged temp file (see
+/// [`write_request_file`]), so no writer thread can wedge on
+/// backpressure; stdout stays piped with a bounded reader.
+/// Cleans up (kill plus reap) on timeout via guard drop, so no
+/// failure path leaves a process behind: worker threads own no
+/// handles the guard does not close, and a descendant-held pipe
+/// resolves by the same deadline rather than wedging the merge.
 ///
 /// The frame is size-bounded well below memory pressure: anything
 /// past the cap refuses without treating the cap as stream EOF.
@@ -228,6 +230,36 @@ pub(crate) struct WireDelta {
 /// bodies, so real output stays far below this. Shared with the
 /// Windows invocation path so neither platform drifts the cap.
 pub(crate) const MAX_FRAME_BYTES: u64 = 8 * 1024 * 1024;
+
+/// Stages the serialized request into a uniquely-named temp file
+/// and returns its path. Stdin travels by file, never by pipe: a
+/// file write cannot wedge on backpressure the way a pipe write
+/// to a non-reading child can, so there is no writer thread to
+/// cancel, join, or strand — on either platform. The caller
+/// opens the file for the child and unlinks the path
+/// immediately; content stays available through the open
+/// description while the name can never leak or collide.
+/// Fail-closed: staging errors refuse before any spawn.
+pub(crate) fn write_request_file(
+    payload: &str,
+) -> Result<std::path::PathBuf, ExtensionFailure> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT_ID: AtomicU64 = AtomicU64::new(0);
+    let unique = format!(
+        "nbspec-ext-{}-{}-{}.request",
+        std::process::id(),
+        NEXT_ID.fetch_add(1, Ordering::SeqCst),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|elapsed| elapsed.as_nanos())
+            .unwrap_or(0)
+    );
+    let path = std::env::temp_dir().join(unique);
+    std::fs::write(&path, format!("{payload}\n")).map_err(|source| {
+        ExtensionFailure::Start(format!("request transfer failed: {source}"))
+    })?;
+    Ok(path)
+}
 
 /// Owns a spawned extension process and guarantees process-scope
 /// cleanup: dropping the guard kills the whole process scope and
@@ -337,10 +369,22 @@ fn invoke(
     // Own process group so the scope kill reaches the whole
     // tree, including pipe-holding descendants. (Windows takes
     // the `invoke` branch above: Job-Object scope at spawn.)
+    let payload = serde_json::to_string(request).expect("request serializes");
+    // The request is staged to a temp file before spawn; the
+    // child reads it as ordinary stdin. No writer thread exists,
+    // so a non-reading child can never strand one.
+    let request_path = write_request_file(&payload)?;
+    // Opened for the child, then unlinked at once: content stays
+    // available through the open description while the name can
+    // never leak or collide.
+    let stdin_file = std::fs::File::open(&request_path).map_err(|source| {
+        ExtensionFailure::Start(format!("request transfer failed: {source}"))
+    })?;
+    let _ = std::fs::remove_file(&request_path);
     let mut spawn = Command::new(program);
     spawn
         .args(arguments)
-        .stdin(Stdio::piped())
+        .stdin(Stdio::from(stdin_file))
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
     #[cfg(unix)]
@@ -351,16 +395,6 @@ fn invoke(
     let mut child = ChildGuard::new(spawned);
     let deadline = Instant::now() + timeout;
     let remaining = || deadline.saturating_duration_since(Instant::now());
-    let payload = serde_json::to_string(request).expect("request serializes");
-    let mut stdin = child.inner().stdin.take().expect("piped stdin");
-    let (writer_done, writer_wait) = mpsc::channel();
-    std::thread::spawn(move || {
-        let transferred = writeln!(stdin, "{payload}")
-            .map(|_| ())
-            .map_err(|source| format!("request transfer failed: {source}"));
-        let _ = writer_done.send(transferred);
-        // stdin drops here: the child sees EOF after the request.
-    });
     let stdout = child.inner().stdout.take().expect("piped stdout");
     let (frame_done, frame_wait) = mpsc::channel();
     std::thread::spawn(move || {
@@ -373,10 +407,6 @@ fn invoke(
         let outcome = capped.read_to_end(&mut buf).map(|_| buf);
         let _ = frame_done.send(outcome);
     });
-    let transferred = writer_wait
-        .recv_timeout(remaining())
-        .map_err(|_| ExtensionFailure::Timeout)?;
-    transferred.map_err(ExtensionFailure::Malformed)?;
     let received = frame_wait
         .recv_timeout(remaining())
         .map_err(|_| ExtensionFailure::Timeout)?;

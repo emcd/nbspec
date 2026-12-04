@@ -590,3 +590,46 @@ fn windows_held_pipe_cannot_wedge_frame_read() {
     // would close the scenario this test pins down.
     std::mem::forget(writer);
 }
+
+/// Stdin mirror of the held-pipe reader test: a megabyte request
+/// against a child that never reads must time out promptly.
+/// Stdin travels by staged file, never by pipe, so no writer
+/// thread exists to wedge on backpressure — this test locks in
+/// that structural property rather than any particular timing.
+#[test]
+#[cfg(windows)]
+fn windows_big_request_never_read_times_out() {
+    use nbspec::extension::ValidatorExtension;
+    let Some(pwsh) = find_pwsh() else {
+        eprintln!("SKIP: no pwsh/powershell on PATH");
+        return;
+    };
+    let _guard = extension_spawn_lock();
+    let root = unique_temp_root("windows-big-request");
+    std::fs::create_dir_all(&root).unwrap();
+    let script = write_ps1(&root, "hang.ps1", "Start-Sleep -Seconds 60\n");
+    let mut extension = ValidatorExtension::new(
+        "vet".to_string(),
+        vec![
+            pwsh,
+            "-NoProfile".to_string(),
+            "-ExecutionPolicy".to_string(),
+            "Bypass".to_string(),
+            "-File".to_string(),
+            script,
+        ],
+    );
+    extension.timeout = std::time::Duration::from_secs(10);
+    let big_document = format!("# alpha\n\n{}\n", "x".repeat(1024 * 1024));
+    let started = std::time::Instant::now();
+    let error = extension.check(&big_document).unwrap_err();
+    assert!(
+        matches!(error, nbspec::extension::ExtensionFailure::Timeout),
+        "unread megabyte request times out instead of wedging: {error:?}"
+    );
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(30),
+        "the verdict never waits out the sleeper"
+    );
+    std::fs::remove_dir_all(&root).unwrap();
+}

@@ -809,3 +809,33 @@ fn registered_parser_adjacent_spans_merge_cleanly() {
     );
     fs::remove_dir_all(&root).unwrap();
 }
+/// Stdin mirror of the held-pipe regression tests: a megabyte
+/// request against a child that never reads must time out
+/// promptly. Stdin travels by staged file, never by pipe, so no
+/// writer thread exists to wedge on backpressure.
+#[test]
+#[cfg(unix)]
+fn extension_big_request_never_read_times_out() {
+    use std::time::Duration;
+    let _spawn_guard = extension_spawn_lock();
+    let root = unique_temp_root("format-big-request");
+    fs::create_dir_all(&root).unwrap();
+    let script = write_fixture(&root, "hang.sh", "noop");
+    // Never reads stdin, just sleeps past the deadline.
+    std::fs::write(&script, "#!/bin/sh\nsleep 30\n").unwrap();
+    let mut extension =
+        ParserExtension::new("hang".to_string(), shell_command(&script));
+    extension.timeout = Duration::from_secs(5);
+    let big_document = format!("# alpha\n\n{}\n", "x".repeat(1024 * 1024));
+    let started = std::time::Instant::now();
+    let error = extension.parse_target_units(&big_document).unwrap_err();
+    assert!(
+        matches!(error, nbspec::extension::ExtensionFailure::Timeout),
+        "unread megabyte request times out instead of wedging: {error:?}"
+    );
+    assert!(
+        started.elapsed() < Duration::from_secs(15),
+        "the verdict never waits out the sleeper"
+    );
+    fs::remove_dir_all(&root).unwrap();
+}

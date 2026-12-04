@@ -54,16 +54,16 @@ use crate::extension_windows_resolve::{
 };
 #[cfg(windows)]
 use windows_sys::Win32::Foundation::{
-    ERROR_BROKEN_PIPE, ERROR_INSUFFICIENT_BUFFER, GENERIC_WRITE, GetLastError,
-    HANDLE, HANDLE_FLAG_INHERIT, INVALID_HANDLE_VALUE, SetHandleInformation,
-    WAIT_OBJECT_0,
+    ERROR_BROKEN_PIPE, ERROR_INSUFFICIENT_BUFFER, GENERIC_READ, GENERIC_WRITE,
+    GetLastError, HANDLE, HANDLE_FLAG_INHERIT, INVALID_HANDLE_VALUE,
+    SetHandleInformation, WAIT_OBJECT_0,
 };
 #[cfg(windows)]
 use windows_sys::Win32::Security::SECURITY_ATTRIBUTES;
 #[cfg(windows)]
 use windows_sys::Win32::Storage::FileSystem::{
-    CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_SHARE_READ, FILE_SHARE_WRITE,
-    OPEN_EXISTING,
+    CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_SHARE_DELETE, FILE_SHARE_READ,
+    FILE_SHARE_WRITE, OPEN_EXISTING,
 };
 #[cfg(windows)]
 use windows_sys::Win32::System::JobObjects::{
@@ -138,15 +138,18 @@ pub(crate) const SPAWN_LOCK_WAIT_BOUND: Duration = Duration::from_secs(30);
 /// Runs a fully-configured `Command` to completion while holding
 /// the spawn lock only across the spawn instant: the guard drops
 /// before `wait_with_output`, so a slow child never blocks other
-/// spawns. Stdout/stderr are piped and captured exactly like
-/// `Command::output` (whose stdin semantics are preserved:
-/// inherited unless the caller piped it). A lock wait past the
-/// bound fails as a timeout error instead of queueing forever.
+/// spawns. Stdout/stderr are piped and captured like
+/// `Command::output`, and stdin is explicitly nulled (git
+/// plumbing never reads stdin). A lock wait past the bound fails as a timeout error instead of queueing forever.
 #[cfg(windows)]
 pub(crate) fn run_locked(
     mut command: std::process::Command,
 ) -> std::io::Result<std::process::Output> {
     use std::process::Stdio;
+    // Explicit null stdin: matches `Command::output` semantics
+    // for git plumbing (which never reads stdin) and keeps an
+    // unrelated inheritable stdin out of every spawned child.
+    command.stdin(Stdio::null());
     let child = {
         let _spawn_guard =
             acquire_spawn_lock_until(Instant::now() + SPAWN_LOCK_WAIT_BOUND)
@@ -323,6 +326,8 @@ fn create_private_job_object() -> Result<OwnedHandle, ExtensionFailure> {
 
 /// Creates one anonymous pipe with both ends non-inheritable;
 /// the caller flips exactly the child end inside the spawn lock.
+/// Stdout only: stdin travels by file (see `open_request_read`),
+/// so no writer thread can wedge on pipe backpressure.
 #[cfg(windows)]
 fn create_anon_pipe() -> Result<(OwnedHandle, OwnedHandle), ExtensionFailure> {
     let sa = SECURITY_ATTRIBUTES {
@@ -344,6 +349,39 @@ fn create_anon_pipe() -> Result<(OwnedHandle, OwnedHandle), ExtensionFailure> {
     Ok((unsafe { OwnedHandle::from_raw_handle(read) }, unsafe {
         OwnedHandle::from_raw_handle(write)
     }))
+}
+
+/// Opens a staged request file for inheritable child-stdin
+/// reads with full sharing (including delete, so our own
+/// cleanup unlink succeeds even while the child — or an
+/// accidental inheritor — still holds the handle).
+#[cfg(windows)]
+fn open_request_read(path: &Path) -> Result<OwnedHandle, ExtensionFailure> {
+    let wide: Vec<u16> = path
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    // SAFETY: Opening a staged request file we just wrote.
+    let raw = unsafe {
+        CreateFileW(
+            wide.as_ptr(),
+            GENERIC_READ,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            null(),
+            OPEN_EXISTING,
+            FILE_ATTRIBUTE_NORMAL,
+            null_mut(),
+        )
+    };
+    if raw == INVALID_HANDLE_VALUE || raw.is_null() {
+        return Err(ExtensionFailure::Start(format!(
+            "request transfer failed: cannot stage stdin: {}",
+            io::Error::last_os_error()
+        )));
+    }
+    // SAFETY: `CreateFileW` returned a valid owned handle.
+    Ok(unsafe { OwnedHandle::from_raw_handle(raw) })
 }
 
 /// Opens `NUL` for writing (child `stderr` sink).
@@ -519,7 +557,6 @@ impl Drop for WindowsChild {
 #[cfg(windows)]
 struct SpawnedWindows {
     child: WindowsChild,
-    stdin_write: File,
     stdout_read: File,
 }
 
@@ -647,6 +684,7 @@ fn create_process_under_inherit_lock(
 fn spawn_windows_extension(
     executable: &Path,
     args: &[String],
+    request_path: &Path,
     deadline: Instant,
 ) -> Result<SpawnedWindows, ExtensionFailure> {
     let failed = |detail: String| ExtensionFailure::Start(detail);
@@ -669,7 +707,13 @@ fn spawn_windows_extension(
     }
 
     let job = create_private_job_object()?;
-    let (stdin_read, stdin_write) = create_anon_pipe()?;
+    // Stdin travels by file: opened for the child, then
+    // unlinked at once — content stays available through the
+    // open description while the name can never leak or
+    // collide. No writer thread exists, so a non-reading child
+    // can never strand one on pipe backpressure.
+    let stdin_read = open_request_read(request_path)?;
+    let _ = std::fs::remove_file(request_path);
     let (stdout_read, stdout_write) = create_anon_pipe()?;
     let stderr_sink = open_nul_write()?;
 
@@ -709,17 +753,10 @@ fn spawn_windows_extension(
     }
     // Parent ends travel into the I/O threads; the NUL sink is
     // fully owned by the child now.
-    // SAFETY: Pipe ends created by `CreatePipe` above.
-    let stdin_write =
-        unsafe { File::from_raw_handle(stdin_write.into_raw_handle()) };
-    // SAFETY: Same.
+    // SAFETY: Pipe end created by `CreatePipe` above.
     let stdout_read =
         unsafe { File::from_raw_handle(stdout_read.into_raw_handle()) };
-    Ok(SpawnedWindows {
-        child,
-        stdin_write,
-        stdout_read,
-    })
+    Ok(SpawnedWindows { child, stdout_read })
 }
 
 /// Bounded thread join. Returns `Ok` only when the thread
@@ -898,20 +935,19 @@ pub(crate) fn invoke_windows(
     // the spawn-lock wait counts against it instead of running
     // unbounded in front of it.
     let deadline = Instant::now() + timeout;
-    let spawned = spawn_windows_extension(&executable, arguments, deadline)?;
+    let payload = serde_json::to_string(request).expect("request serializes");
+    // Staged to a temp file before spawn: no writer thread
+    // exists, so a non-reading child can never strand one on
+    // pipe backpressure (the mirror of the reader hazard).
+    let request_path = crate::extension::write_request_file(&payload)?;
+    let spawned = spawn_windows_extension(
+        &executable,
+        arguments,
+        &request_path,
+        deadline,
+    )?;
     let mut child = spawned.child;
     let remaining = || deadline.saturating_duration_since(Instant::now());
-    let payload = serde_json::to_string(request).expect("request serializes");
-    let mut stdin = spawned.stdin_write;
-    let (writer_done, writer_wait) = mpsc::channel();
-    let writer_join = std::thread::spawn(move || {
-        use std::io::Write as _;
-        let transferred = writeln!(stdin, "{payload}")
-            .map(|_| ())
-            .map_err(|source| format!("request transfer failed: {source}"));
-        let _ = writer_done.send(transferred);
-        // stdin drops here: the child sees EOF after the request.
-    });
     let stdout = spawned.stdout_read;
     let (frame_done, frame_wait) = mpsc::channel();
     let reader_join = std::thread::spawn(move || {
@@ -925,23 +961,18 @@ pub(crate) fn invoke_windows(
     // Job kill precedes every thread join (terminate-before-join
     // ordering: a pipe held by a descendant breaks on kill).
     let framed = (|| {
-        let transferred = writer_wait
-            .recv_timeout(remaining())
-            .map_err(|_| ExtensionFailure::Timeout)?;
-        transferred.map_err(ExtensionFailure::Malformed)?;
         let buf = frame_wait
             .recv_timeout(remaining())
             .map_err(|_| ExtensionFailure::Timeout)??;
         parse_response_frame(&buf, op)
     })();
     let exit = child.teardown_bounded(deadline);
-    // Joins run on every path (bounded by the same deadline), and
-    // their outcomes are preserved: a panicked or unfinished
-    // worker on an otherwise clean run is a hard error, never a
-    // silent detach. On the Timeout paths the verdict below is
-    // already Timeout.
-    let joined = join_bounded(writer_join, deadline)
-        .and(join_bounded(reader_join, deadline));
+    // The join runs on every path (bounded by the same
+    // deadline), and its outcome is preserved: a panicked or
+    // unfinished reader on an otherwise clean run is a hard
+    // error, never a silent detach. On the Timeout paths the
+    // verdict below is already Timeout.
+    let joined = join_bounded(reader_join, deadline);
     let response = framed?;
     let code = exit?;
     joined?;
