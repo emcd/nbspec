@@ -4,21 +4,23 @@
 //! layer (private Job Object established atomically at spawn via
 //! `STARTUPINFOEXW`, handle-anchored bounded teardown, strict
 //! executable pinning). Deliberate local deltas: nbspec keeps its
-//! synchronous threaded stdio (the Job-scope kill guarantees every
-//! pipe writer dies, so the bounded reader/writer threads always
-//! unblock within the unified deadline) and resolves bare program
-//! names through an explicit `PATH` scan with PE verification
-//! instead of requiring absolute paths at registration.
+//! synchronous threaded stdio with an independently cancellable
+//! pipe reader (deadline-polled, never blocked indefinitely, so
+//! even an out-of-Job pipe holder cannot wedge the verdict), and
+//! resolves bare program names through an explicit `PATH` scan
+//! with PE verification instead of requiring absolute paths at
+//! registration.
 //!
 //! Every rejection ground of the earlier `taskkill` fallback is
 //! closed by construction: no killer binary (handle-only
 //! teardown), no unbounded waits (single unified deadline over
-//! transfer, response, and exit), no discarded failures (typed
-//! errors), no numeric-PID identity (kernel `OwnedHandle`s held
+//! transfer, response, and exit, with bounded lock acquisition
+//! counted inside it), no discarded failures (typed errors;
+//! teardown and thread-join outcomes are verdicts, never
+//! dropped), no numeric-PID identity (kernel `OwnedHandle`s held
 //! open for the whole invocation), and no detached I/O left
-//! standing (the Job kill breaks every pipe before threads join;
-//! a thread still blocked past the deadline is detached rather
-//! than stalling the verdict).
+//! standing (the reader is deadline-polled; threads join with a
+//! bound and their outcomes are preserved).
 
 #[cfg(windows)]
 use std::ffi::OsStr;
@@ -42,7 +44,7 @@ use std::os::windows::io::{
 #[cfg(windows)]
 use std::ptr::{null, null_mut};
 #[cfg(windows)]
-use std::sync::{Mutex, PoisonError, mpsc};
+use std::sync::{Mutex, mpsc};
 #[cfg(windows)]
 use std::time::{Duration, Instant};
 
@@ -52,8 +54,9 @@ use crate::extension_windows_resolve::{
 };
 #[cfg(windows)]
 use windows_sys::Win32::Foundation::{
-    ERROR_INSUFFICIENT_BUFFER, GENERIC_WRITE, HANDLE, HANDLE_FLAG_INHERIT,
-    INVALID_HANDLE_VALUE, SetHandleInformation, WAIT_OBJECT_0,
+    ERROR_BROKEN_PIPE, ERROR_INSUFFICIENT_BUFFER, GENERIC_WRITE, GetLastError,
+    HANDLE, HANDLE_FLAG_INHERIT, INVALID_HANDLE_VALUE, SetHandleInformation,
+    WAIT_OBJECT_0,
 };
 #[cfg(windows)]
 use windows_sys::Win32::Security::SECURITY_ATTRIBUTES;
@@ -71,7 +74,7 @@ use windows_sys::Win32::System::JobObjects::{
     SetInformationJobObject, TerminateJobObject,
 };
 #[cfg(windows)]
-use windows_sys::Win32::System::Pipes::CreatePipe;
+use windows_sys::Win32::System::Pipes::{CreatePipe, PeekNamedPipe};
 #[cfg(windows)]
 use windows_sys::Win32::System::Threading::{
     CREATE_NEW_PROCESS_GROUP, CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT,
@@ -98,14 +101,67 @@ use crate::extension::{
 #[cfg(windows)]
 static INHERIT_SPAWN_LOCK: Mutex<()> = Mutex::new(());
 
-/// Holds [`INHERIT_SPAWN_LOCK`] for one native spawn. Callers
-/// keep the guard alive across `CreateProcessW` (or
-/// `Command::spawn`) and drop it immediately after.
+/// Holds [`INHERIT_SPAWN_LOCK`] until `deadline` for one native
+/// spawn. Callers keep the guard across `CreateProcessW` (or
+/// `Command::spawn`) and drop it immediately after: guards are
+/// spawn-only, never held across waits. A wedged holder fails
+/// the acquisition with `Timeout` instead of queueing behind it
+/// forever.
 #[cfg(windows)]
-pub(crate) fn acquire_spawn_lock() -> std::sync::MutexGuard<'static, ()> {
-    INHERIT_SPAWN_LOCK
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
+pub(crate) fn acquire_spawn_lock_until(
+    deadline: Instant,
+) -> Result<std::sync::MutexGuard<'static, ()>, ExtensionFailure> {
+    loop {
+        match INHERIT_SPAWN_LOCK.try_lock() {
+            Ok(guard) => return Ok(guard),
+            Err(std::sync::TryLockError::Poisoned(poisoned)) => {
+                return Ok(poisoned.into_inner());
+            },
+            Err(std::sync::TryLockError::WouldBlock) => {
+                if Instant::now() >= deadline {
+                    return Err(ExtensionFailure::Timeout);
+                }
+                std::thread::sleep(Duration::from_millis(1));
+            },
+        }
+    }
+}
+
+/// Bound for acquiring the spawn lock outside the extension
+/// invocation path (which carries its own deadline): spawns are
+/// microsecond-scale under the lock, so anything slower means a
+/// wedged holder and the operation fails closed instead of
+/// queueing behind it forever.
+#[cfg(windows)]
+pub(crate) const SPAWN_LOCK_WAIT_BOUND: Duration = Duration::from_secs(30);
+
+/// Runs a fully-configured `Command` to completion while holding
+/// the spawn lock only across the spawn instant: the guard drops
+/// before `wait_with_output`, so a slow child never blocks other
+/// spawns. Stdout/stderr are piped and captured exactly like
+/// `Command::output` (whose stdin semantics are preserved:
+/// inherited unless the caller piped it). A lock wait past the
+/// bound fails as a timeout error instead of queueing forever.
+#[cfg(windows)]
+pub(crate) fn run_locked(
+    mut command: std::process::Command,
+) -> std::io::Result<std::process::Output> {
+    use std::process::Stdio;
+    let child = {
+        let _spawn_guard =
+            acquire_spawn_lock_until(Instant::now() + SPAWN_LOCK_WAIT_BOUND)
+                .map_err(|_| {
+                std::io::Error::new(
+                    std::io::ErrorKind::TimedOut,
+                    "spawn lock wait timed out",
+                )
+            })?;
+        command
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()?
+    };
+    child.wait_with_output()
 }
 
 /// 16-byte-aligned backing storage satisfying Win32
@@ -591,6 +647,7 @@ fn create_process_under_inherit_lock(
 fn spawn_windows_extension(
     executable: &Path,
     args: &[String],
+    deadline: Instant,
 ) -> Result<SpawnedWindows, ExtensionFailure> {
     let failed = |detail: String| ExtensionFailure::Start(detail);
     let app_wide: Vec<u16> = executable
@@ -622,7 +679,7 @@ fn spawn_windows_extension(
     // move into the inner call by value, so no error path can
     // drop the lock while an inheritable handle stays open.
     let created = {
-        let _spawn_guard = acquire_spawn_lock();
+        let _spawn_guard = acquire_spawn_lock_until(deadline)?;
         create_process_under_inherit_lock(
             &app_wide,
             &mut cmd_wide,
@@ -747,13 +804,85 @@ fn parse_response_frame(
     Ok(response)
 }
 
+/// Reads one bounded response frame with independently
+/// cancellable I/O: the pipe is polled with `PeekNamedPipe`
+/// (never a blocking read), so the deadline alone decides — even
+/// a pipe held open past it by an out-of-Job inheritor cannot
+/// wedge the worker. EOF is a zero-byte read or a broken pipe;
+/// anything past the cap is malformed. `pub` so the
+/// out-of-Job-holder regression test exercises this exact
+/// primitive; `invoke_windows` shares it rather than duplicating
+/// the frame loop.
+#[cfg(windows)]
+pub fn read_response_frame(
+    reader: File,
+    deadline: Instant,
+) -> Result<Vec<u8>, ExtensionFailure> {
+    use std::io::Read as _;
+    let mut reader = reader;
+    // SAFETY: `GetLastError` is always safe.
+    let mut buf = Vec::new();
+    loop {
+        if Instant::now() >= deadline {
+            return Err(ExtensionFailure::Timeout);
+        }
+        if buf.len() as u64 > MAX_FRAME_BYTES {
+            return Err(ExtensionFailure::Malformed(format!(
+                "response frame exceeds {MAX_FRAME_BYTES} bytes"
+            )));
+        }
+        // SAFETY: `reader` is a valid owned pipe handle; a NULL
+        // buffer with zero length only queries availability.
+        let mut available: u32 = 0;
+        let peeked = unsafe {
+            PeekNamedPipe(
+                reader.as_raw_handle(),
+                null_mut(),
+                0,
+                null_mut(),
+                &mut available,
+                null_mut(),
+            )
+        };
+        if peeked == 0 {
+            let err = unsafe { GetLastError() };
+            if err == ERROR_BROKEN_PIPE {
+                // All writers dead: frame ends here.
+                return Ok(buf);
+            }
+            return Err(ExtensionFailure::Malformed(format!(
+                "unreadable stdout: pipe peek failed ({err})"
+            )));
+        }
+        if available == 0 {
+            std::thread::sleep(Duration::from_millis(1));
+            continue;
+        }
+        // Single read of at most what peek reported: it returns
+        // available bytes without blocking for more (single
+        // reader, so the count cannot shrink underneath us).
+        let take = (available as usize).min(8 * 1024);
+        let mut chunk = vec![0u8; take];
+        match reader.read(&mut chunk) {
+            Ok(0) => return Ok(buf),
+            Ok(n) => buf.extend_from_slice(&chunk[..n]),
+            Err(source) => {
+                return Err(ExtensionFailure::Malformed(format!(
+                    "unreadable stdout: {source}"
+                )));
+            },
+        }
+    }
+}
+
 /// Runs `command` under a private Job Object with piped `stdin`
 /// / `stdout` (`stderr` to `NUL`), framing exactly one JSON
 /// response value from `stdout` — all under one `timeout`
-/// deadline covering transfer, response, and exit. Terminate
-/// runs before I/O threads join, so no detached pipe can wedge
-/// the verdict; every failure path still reaps through the
-/// guard drop. Windows counterpart of `extension::invoke`.
+/// deadline covering transfer, response, and exit. The reader is
+/// independently cancellable (deadline-polled, never blocked),
+/// so no pipe holder can wedge the verdict; every failure path
+/// still reaps through the guard drop. Windows counterpart of
+/// `extension::invoke`.
 #[cfg(windows)]
 pub(crate) fn invoke_windows(
     command: &[String],
@@ -765,9 +894,12 @@ pub(crate) fn invoke_windows(
         .split_first()
         .ok_or_else(|| ExtensionFailure::Start("empty command".to_string()))?;
     let executable = resolve_windows_executable(program)?;
-    let spawned = spawn_windows_extension(&executable, arguments)?;
-    let mut child = spawned.child;
+    // The deadline starts before the first lock acquisition so
+    // the spawn-lock wait counts against it instead of running
+    // unbounded in front of it.
     let deadline = Instant::now() + timeout;
+    let spawned = spawn_windows_extension(&executable, arguments, deadline)?;
+    let mut child = spawned.child;
     let remaining = || deadline.saturating_duration_since(Instant::now());
     let payload = serde_json::to_string(request).expect("request serializes");
     let mut stdin = spawned.stdin_write;
@@ -783,13 +915,10 @@ pub(crate) fn invoke_windows(
     let stdout = spawned.stdout_read;
     let (frame_done, frame_wait) = mpsc::channel();
     let reader_join = std::thread::spawn(move || {
-        use std::io::Read as _;
-        // Bounded read: at most one frame plus one byte. Hitting
-        // the cap is itself malformed — the cap is a limit, never
-        // a synthetic EOF.
-        let mut capped = stdout.take(MAX_FRAME_BYTES + 1);
-        let mut buf = Vec::new();
-        let outcome = capped.read_to_end(&mut buf).map(|_| buf);
+        // Independently cancellable frame read: the pump polls
+        // with a deadline instead of blocking, so no pipe holder
+        // — in-Job or out — can wedge this worker.
+        let outcome = read_response_frame(stdout, deadline);
         let _ = frame_done.send(outcome);
     });
     // Frame first; the wait phase always runs afterwards so the
@@ -800,12 +929,9 @@ pub(crate) fn invoke_windows(
             .recv_timeout(remaining())
             .map_err(|_| ExtensionFailure::Timeout)?;
         transferred.map_err(ExtensionFailure::Malformed)?;
-        let received = frame_wait
+        let buf = frame_wait
             .recv_timeout(remaining())
-            .map_err(|_| ExtensionFailure::Timeout)?;
-        let buf = received.map_err(|source: std::io::Error| {
-            ExtensionFailure::Malformed(format!("unreadable stdout: {source}"))
-        })?;
+            .map_err(|_| ExtensionFailure::Timeout)??;
         parse_response_frame(&buf, op)
     })();
     let exit = child.teardown_bounded(deadline);

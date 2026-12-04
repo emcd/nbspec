@@ -171,12 +171,13 @@ pub fn resolve_reviewer(explicit: Option<&str>) -> Option<String> {
     }
     let mut command = Command::new("git");
     scrub_git_env(&mut command);
-    // Serialize native spawns process-wide on Windows so no
-    // sibling spawn interleaves an extension spawn's
-    // inheritable-handle window (see extension_windows).
+    command.args(["config", "user.name"]);
+    // Spawn-only guard via run_locked on Windows: the lock never
+    // covers the wait (see extension_windows).
     #[cfg(windows)]
-    let _spawn_guard = crate::extension_windows::acquire_spawn_lock();
-    let output = command.args(["config", "user.name"]).output().ok()?;
+    let output = crate::extension_windows::run_locked(command).ok()?;
+    #[cfg(not(windows))]
+    let output = command.output().ok()?;
     if !output.status.success() {
         return None;
     }
