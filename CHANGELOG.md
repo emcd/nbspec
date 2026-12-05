@@ -5,6 +5,41 @@ All notable changes to `nbspec` are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and `nbspec` adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.0] - 2026-12-05
+
+### Added
+
+- **Multi-format parsing seam**: parser abstraction (unit
+  identification plus delta addressing with Add/Modify/Delete/
+  Rename, format-owned reheader, normalized-key identity).
+  Markdown is carried over as format #1 with byte-identical
+  behavior (parity suite unmodified).
+- **Parser extensions**: third-party executables over a
+  versioned, framed stdio protocol, selected from
+  user-controlled configuration with a per-project trust grant
+  (a project can never authorize itself); untrusted
+  registrations refuse before planning, and start, timeout,
+  exit, or malformed failures abort planning fail-closed.
+- **Validator extensions**: advisory findings on every merge,
+  promotable to refusals under `--strict`; any execution
+  failure refuses fail-closed.
+- **Windows extension hardening**: private Job Object assigned
+  atomically at spawn, crate-wide spawn lock, bounded
+  fail-closed teardown, readiness-gated descendant handling,
+  temp-file stdin with the writer thread deleted, and no
+  pathname reopening of staged requests. MCP serve mode
+  dispatches tool calls serially under a documented host
+  precondition (no concurrent legacy-inherit spawns; the Job
+  is lifecycle management, not a sandbox).
+
+### Changed
+
+- **Surgical delta scope**: surgical merge (ADDED / MODIFIED /
+  REMOVED / RENAMED against the target block map) is supported
+  for specification documents. Designs and decisions
+  addressing via section manifests is planned follow-up work,
+  not claimed here.
+
 ## [0.3.1] - 2026-11-19
 
 ### Fixed

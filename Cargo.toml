@@ -1,6 +1,6 @@
 [package]
 name = "nbspec"
-version = "0.3.1"
+version = "0.4.0"
 description = "Notebook-first OpenSpec orchestration for spec-driven development"
 authors = []
 license = "Apache-2.0"
