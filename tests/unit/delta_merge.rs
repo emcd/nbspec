@@ -5,7 +5,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use nbspec::merging::{
-    MergeError, RefusalReason, TargetStatus, merge_documents, target_status,
+    ExtensionRegistry, MergeError, RefusalReason, TargetStatus,
+    merge_documents, target_status,
 };
 use nbspec::provenance;
 use nbspec::rendering::RenderedDocument;
@@ -93,6 +94,7 @@ The system SHALL gamma.
         None,
         false,
         false,
+        &ExtensionRegistry::native(),
     )
     .unwrap();
     assert_eq!(
@@ -137,13 +139,27 @@ The system SHALL gamma.
 ";
     let documents = vec![document("alpha", delta)];
     let first = merge_documents(
-        &documents, &root, "add-demo", "home", None, false, false,
+        &documents,
+        &root,
+        "add-demo",
+        "home",
+        None,
+        false,
+        false,
+        &ExtensionRegistry::native(),
     )
     .unwrap();
     assert_eq!(first.written.len(), 1);
     let stamped = fs::read_to_string(target_of(&root, "alpha")).unwrap();
     let second = merge_documents(
-        &documents, &root, "add-demo", "home", None, false, false,
+        &documents,
+        &root,
+        "add-demo",
+        "home",
+        None,
+        false,
+        false,
+        &ExtensionRegistry::native(),
     )
     .unwrap();
     assert!(second.written.is_empty(), "no rewrite on remerge");
@@ -192,6 +208,7 @@ The system SHALL gamma.
         None,
         false,
         false,
+        &ExtensionRegistry::native(),
     )
     .unwrap_err();
     let MergeError::Refused { refusals } = error else {
@@ -234,6 +251,7 @@ The system SHALL gamma.
         None,
         false,
         false,
+        &ExtensionRegistry::native(),
     )
     .unwrap();
     assert_eq!(report.written.len(), 1);
@@ -271,6 +289,7 @@ Changed text.
         None,
         true,
         false,
+        &ExtensionRegistry::native(),
     )
     .unwrap_err();
     let MergeError::Refused { refusals } = error else {
@@ -306,6 +325,7 @@ fn removed_only_against_absent_target_warns_and_skips() {
         None,
         false,
         false,
+        &ExtensionRegistry::native(),
     )
     .unwrap();
     assert!(report.written.is_empty(), "skipped documents write nothing");
@@ -345,6 +365,7 @@ fn drifted_surgical_target_refuses_then_force_applies() {
         None,
         false,
         false,
+        &ExtensionRegistry::native(),
     )
     .unwrap_err();
     let MergeError::Refused { refusals } = error else {
@@ -362,6 +383,7 @@ fn drifted_surgical_target_refuses_then_force_applies() {
         None,
         true,
         false,
+        &ExtensionRegistry::native(),
     )
     .unwrap();
     assert_eq!(report.written.len(), 1, "force applies onto drifted body");
@@ -393,6 +415,7 @@ fn unmanaged_parseable_target_adopts_under_force() {
         None,
         false,
         false,
+        &ExtensionRegistry::native(),
     )
     .unwrap_err();
     let MergeError::Refused { refusals } = refused else {
@@ -407,6 +430,7 @@ fn unmanaged_parseable_target_adopts_under_force() {
         None,
         true,
         false,
+        &ExtensionRegistry::native(),
     )
     .unwrap();
     assert_eq!(
@@ -446,6 +470,7 @@ fn unmanaged_unparseable_target_refuses_even_with_force() {
         None,
         true,
         false,
+        &ExtensionRegistry::native(),
     )
     .unwrap_err();
     let message = error.to_string();
@@ -493,6 +518,7 @@ The system SHALL beta.
         None,
         true,
         false,
+        &ExtensionRegistry::native(),
     )
     .unwrap_err();
     let MergeError::Refused { refusals } = error else {
@@ -556,6 +582,7 @@ The system SHALL gamma.
         None,
         false,
         false,
+        &ExtensionRegistry::native(),
     )
     .unwrap();
     assert_eq!(report.written.len(), 1);
@@ -596,6 +623,7 @@ Text.
         None,
         false,
         false,
+        &ExtensionRegistry::native(),
     )
     .unwrap_err();
     let MergeError::Refused { refusals } = error else {
@@ -631,6 +659,7 @@ The system SHALL beta, restated.
         None,
         true,
         false,
+        &ExtensionRegistry::native(),
     )
     .unwrap_err();
     let MergeError::Refused { refusals } = error else {
@@ -667,6 +696,7 @@ The system SHALL beta, restated.
         None,
         true,
         false,
+        &ExtensionRegistry::native(),
     )
     .unwrap_err();
     let MergeError::Refused { refusals } = error else {
@@ -705,6 +735,7 @@ The system SHALL beta, from the delta.
         None,
         true,
         false,
+        &ExtensionRegistry::native(),
     )
     .unwrap();
     assert_eq!(

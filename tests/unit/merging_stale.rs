@@ -1,7 +1,9 @@
 use std::fs;
 use std::path::PathBuf;
 
-use nbspec::merging::{MergeError, RefusalReason, merge_documents};
+use nbspec::merging::{
+    ExtensionRegistry, MergeError, RefusalReason, merge_documents,
+};
 use nbspec::provenance;
 use nbspec::rendering::RenderedDocument;
 
@@ -74,6 +76,7 @@ fn h1_slug_rename_leaves_stale_target_refusal() {
         None,
         false,
         false,
+        &ExtensionRegistry::native(),
     );
     let Err(MergeError::Refused { refusals }) = result else {
         panic!("expected refusal, got {result:?}");
@@ -118,6 +121,7 @@ fn h1_slug_rename_force_override_announces_stale_target() {
         None,
         true,
         false,
+        &ExtensionRegistry::native(),
     )
     .unwrap();
     assert_eq!(
@@ -153,6 +157,7 @@ fn stale_scan_refuses_symlinked_target_directory() {
         None,
         false,
         false,
+        &ExtensionRegistry::native(),
     );
     let Err(MergeError::Io { path, source }) = result else {
         panic!("expected Io error for symlinked target dir, got {result:?}");
@@ -186,6 +191,7 @@ fn stale_scan_fails_closed_on_unreadable_target_directory() {
         None,
         false,
         false,
+        &ExtensionRegistry::native(),
     );
 
     fs::set_permissions(&target_dir, fs::Permissions::from_mode(0o755))
@@ -219,6 +225,7 @@ fn stale_scan_fails_closed_on_unreadable_candidate_file() {
         None,
         false,
         false,
+        &ExtensionRegistry::native(),
     );
 
     fs::set_permissions(&candidate, fs::Permissions::from_mode(0o644))
@@ -265,6 +272,7 @@ fn stale_scan_skips_symlink_entries_inside_real_directory() {
         None,
         false,
         false,
+        &ExtensionRegistry::native(),
     )
     .expect("symlink entries must be skipped, not followed");
     assert!(report.stale_target_overrides.is_empty());
@@ -295,6 +303,7 @@ fn merge_refuses_symlinked_ancestor_without_external_effects() {
         None,
         false,
         false,
+        &ExtensionRegistry::native(),
     );
     assert!(
         matches!(result, Err(MergeError::Io { .. })),
@@ -339,6 +348,7 @@ fn merge_refuses_live_target_symlink_without_external_effects() {
         None,
         false,
         false,
+        &ExtensionRegistry::native(),
     );
     assert!(
         matches!(result, Err(MergeError::Io { .. })),
@@ -375,6 +385,7 @@ fn merge_refuses_dangling_target_symlink_without_creating_external() {
         None,
         false,
         false,
+        &ExtensionRegistry::native(),
     );
     assert!(
         matches!(result, Err(MergeError::Io { .. })),
@@ -404,8 +415,16 @@ fn non_directory_target_parent_blocks_all_writes() {
     // beta would write under designs — give it a clean parent so only
     // the shared/other path isn't the issue. Both use specifications.
     let docs = vec![alpha, beta];
-    let result =
-        merge_documents(&docs, &root, "add-demo", "home", None, false, false);
+    let result = merge_documents(
+        &docs,
+        &root,
+        "add-demo",
+        "home",
+        None,
+        false,
+        false,
+        &ExtensionRegistry::native(),
+    );
     assert!(
         matches!(result, Err(MergeError::Io { .. })),
         "non-directory parent must fail during planning, got {result:?}"
@@ -451,6 +470,7 @@ fn non_directory_parent_blocks_even_when_earlier_target_is_clean() {
         None,
         false,
         false,
+        &ExtensionRegistry::native(),
     );
     assert!(
         matches!(result, Err(MergeError::Io { .. })),

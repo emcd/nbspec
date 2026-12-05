@@ -171,7 +171,13 @@ pub fn resolve_reviewer(explicit: Option<&str>) -> Option<String> {
     }
     let mut command = Command::new("git");
     scrub_git_env(&mut command);
-    let output = command.args(["config", "user.name"]).output().ok()?;
+    command.args(["config", "user.name"]);
+    // Spawn-only guard via run_locked on Windows: the lock never
+    // covers the wait (see extension_windows_spawn).
+    #[cfg(windows)]
+    let output = crate::extension_windows_spawn::run_locked(command).ok()?;
+    #[cfg(not(windows))]
+    let output = command.output().ok()?;
     if !output.status.success() {
         return None;
     }

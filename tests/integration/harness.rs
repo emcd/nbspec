@@ -94,6 +94,14 @@ impl Fixture {
     pub fn configuration_directory(&self) -> PathBuf {
         self.project_root.join(".auxiliary/configuration/nbspec")
     }
+
+    /// Fixture-owned `$HOME` for spawned processes. The global
+    /// settings tier resolves beneath it, so tests can control
+    /// user-global configuration without touching the operator's
+    /// machine.
+    pub fn home_dir(&self) -> &Path {
+        self.env.home_dir()
+    }
 }
 
 impl Default for Fixture {

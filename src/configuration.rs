@@ -101,6 +101,20 @@ pub(crate) fn confinement_violation(path: &str) -> Option<&'static str> {
     None
 }
 
+/// One user-registered third-party extension: a name plus the
+/// program and arguments nbspec spawns over stdio. Registration
+/// lives in user-controlled configuration only; authored proposal
+/// content never selects executables.
+#[derive(Clone, Debug, Default, Deserialize)]
+pub struct ExtensionRegistration {
+    /// Extension name for diagnostics and registration lookup.
+    #[serde(default)]
+    pub name: String,
+    /// Program plus arguments; documents travel over stdin.
+    #[serde(default)]
+    pub command: Vec<String>,
+}
+
 /// Raw contents of one `general.toml` settings file.
 #[derive(Clone, Debug, Default, Deserialize)]
 pub struct SettingsDocument {
@@ -129,6 +143,29 @@ pub struct SettingsDocument {
     /// paths are repository-relative.
     #[serde(default)]
     pub archive_directory: Option<PathBuf>,
+
+    /// User-registered validator extensions, run against every
+    /// planned document before writes.
+    #[serde(default)]
+    pub validators: Vec<ExtensionRegistration>,
+
+    /// User-registered parser extensions for non-native formats.
+    #[serde(default)]
+    pub parsers: Vec<ExtensionRegistration>,
+
+    /// Explicitly authorized projects whose repository-local
+    /// (`general.toml`) extension registrations may run. Honored
+    /// ONLY from user-global settings: a repository must never
+    /// self-authorize its own executables. Empty by default.
+    #[serde(default)]
+    pub trusted_projects: Vec<PathBuf>,
+
+    /// Default parser format for merge planning, naming a
+    /// registered parser. Unset selects native Markdown. A name is
+    /// not a command, so either layer may set it; unknown names
+    /// refuse fail-closed.
+    #[serde(default)]
+    pub default_format: Option<String>,
 }
 
 /// Resolved configuration after layering.
@@ -152,6 +189,42 @@ pub struct Configuration {
     /// Directory receiving merge-time change archives. Relative
     /// paths are repository-relative.
     pub archive_directory: PathBuf,
+
+    /// User-registered validator extensions from the trusted
+    /// (user-global) layer. Repository-local registrations live
+    /// in `project_validators` until explicitly trusted.
+    pub validators: Vec<ExtensionRegistration>,
+
+    /// Repository-local validator registrations: inert unless the
+    /// project is explicitly authorized in user-global
+    /// `trusted_projects`.
+    pub project_validators: Vec<ExtensionRegistration>,
+
+    /// User-registered parser extensions from the trusted
+    /// (user-global) layer.
+    pub parsers: Vec<ExtensionRegistration>,
+
+    /// Repository-local parser registrations: inert unless the
+    /// project is explicitly authorized in user-global
+    /// `trusted_projects`.
+    pub project_parsers: Vec<ExtensionRegistration>,
+
+    /// Explicitly authorized projects whose repository-local
+    /// extension registrations and default-format selection may
+    /// run. Sourced ONLY from user-global settings: a repository
+    /// must never self-authorize. Compared by canonicalized
+    /// absolute path; empty by default.
+    pub trusted_projects: Vec<PathBuf>,
+
+    /// Default parser format naming a registered parser. `None`
+    /// selects native Markdown. The user-global selection always
+    /// applies; the project-layer selection applies only for
+    /// explicitly trusted projects.
+    pub default_format: Option<String>,
+
+    /// Project-layer default-format selection. Honored only when
+    /// the project is explicitly trusted.
+    pub project_default_format: Option<String>,
 }
 
 /// Legacy `directories::ProjectDirs::from("", "", "nbspec")` layout
@@ -295,6 +368,22 @@ pub fn resolve_configuration(
         scratch_directory,
         archives: project.archives.or(global.archives).unwrap_or(true),
         archive_directory,
+        // Trusted layer only. Repository-local registrations stay
+        // inert in project_* until the user-global trust grant.
+        validators: global.validators,
+        project_validators: project.validators,
+        parsers: global.parsers,
+        project_parsers: project.parsers,
+        // Sourced ONLY from the user-global file: a repository
+        // must never self-authorize its own executables. The
+        // project-layer value is ignored entirely.
+        trusted_projects: global.trusted_projects,
+        // A name is not a command: the user-global selection
+        // always applies, while a project-layer selection takes
+        // effect only for explicitly trusted projects (enforced
+        // where the registry is built).
+        default_format: global.default_format,
+        project_default_format: project.default_format,
     })
 }
 
