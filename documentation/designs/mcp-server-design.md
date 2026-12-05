@@ -120,8 +120,12 @@ documented precondition):
 - No thread in the server process performs a legacy
   broad-inheritance child spawn concurrently with a tool
   call. In-crate spawns are serialized (dispatch mutex,
-  spawn lock); nb-api documents the same posture for its
-  spawn sites, including its null-stdio hardening.
+  spawn lock). nb-api documents stdio hygiene plus
+  short-lived spawns for its sites; null-stdio keeps its
+  children off the host console, but Rust std on Windows
+  passes broad-inherit unconditionally, so isolation of our
+  inherit windows rests on this serialization, per
+  bilateral agreement with the nb-api owner.
 - The private Job object is lifecycle management (kill on
   close), not a same-user security boundary.
 - Arbitrary embedding of the operations library (in-process
