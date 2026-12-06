@@ -172,17 +172,26 @@ stderr, each anchored to a notebook note rather than a filesystem path.
 
 ```sh
 nbspec validate add-foo
+```
 
-# Filesystem <-> notebook change interchange (v0.3.0). Active change
-# trees are detected and emitted as ActiveWrite entries with a
-# "paused" status: the v0.3.0 execute arm is a no-op that leaves the
-# source filesystem tree untouched, pending an NbApi 0.3 notebook
-# transaction/checkpoint primitive (the implementation is paused, not
-# deferred to a future version). Legacy archive trees under
-# openspec/changes/archive/ become deterministic
-# documentation/archives/<change-id>.tar.zst archives (the v0.3.0
-# default write path). --delete-original is gated on a clean
-# round-trip proof; paused active sources are never deleted.
+### Import / Export
+
+Filesystem interchange for OpenSpec compatibility: `import` reads
+an OpenSpec-style change tree from disk into the project
+notebook, and `export` writes a notebook change back out as a
+filesystem tree. This is the bridge for teams migrating to or
+cooperating with `openspec`-based tooling — author wherever,
+plan everywhere.
+
+Active change trees are detected and reported as paused: the
+execute arm is a no-op that leaves the source tree untouched,
+pending a notebook transaction/checkpoint primitive. Legacy
+archive trees under `openspec/changes/archive/` convert to
+deterministic `documentation/archives/<change-id>.tar.zst`
+archives. `--delete-original` is gated on a clean round-trip
+proof; paused active sources are never deleted.
+
+```sh
 nbspec import path/to/source
 nbspec export add-foo path/to/target
 ```
@@ -202,12 +211,11 @@ exposes one tool per CLI verb (`create`, `display`, `validate`,
 `--notebook` flag is inherited from the parent CLI) and holds that
 notebook for the server lifetime — there is no per-tool override.
 
-The `import` and `export` tools surfaced in v0.3.0 carry a `paused`
-status for active change trees: the structured payload records
-`kind="active-write"`, `status="paused"`, and the prerequisite
-(NbApi 0.3 notebook transaction/checkpoint primitive). Legacy
-archive trees are converted to deterministic tar.zst archives as
-the v0.3.0 default write path. See `nbspec import --help` and
+The `import` and `export` tools report a `paused` status for
+active change trees: the structured payload records the pause
+and its prerequisite (a notebook transaction/checkpoint
+primitive). Legacy archive trees convert to deterministic
+tar.zst archives. See `nbspec import --help` and
 `documentation/agents/nbspec.md` for the full pause contract.
 
 ```sh
