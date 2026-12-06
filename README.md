@@ -218,13 +218,16 @@ primitive). Legacy archive trees convert to deterministic
 tar.zst archives. See `nbspec import --help` and
 `documentation/agents/nbspec.md` for the full pause contract.
 
-```sh
-# Start the MCP server. Notebook resolves from --notebook, falling back
-# to the git-derived project name.
-nbspec serve mcp --notebook myproject
+Start the MCP server with an explicit notebook:
 
-# Or, when run inside the project's git checkout, let the server
-# derive the notebook name from the working directory.
+```sh
+nbspec serve mcp --notebook myproject
+```
+
+Or run it inside the project's git checkout to derive the notebook
+name from the working directory:
+
+```sh
 nbspec serve mcp
 ```
 
