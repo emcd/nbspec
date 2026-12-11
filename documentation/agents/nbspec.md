@@ -76,6 +76,13 @@ this file is the procedure reference, not the implementation.
   fresh implementation review checkpoint is operator discipline
   confirming the implementation still matches the approved
   durable docs.
+- **Retire through `nbspec merge`, not around it.** Only the
+  merge verb publishes the change archive and deletes the
+  proposal namespace in one snapshot-bound transaction. Landing
+  durable content by direct git merge bypasses retirement and
+  strands the namespace; if a direct merge is ever required,
+  deleting the merged proposal namespace is part of landing, not
+  follow-up.
 
 - **The `work` note does not include meta-tasks.** No "update the
   work todo", "archive the proposal after merge", or
