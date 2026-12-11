@@ -9,8 +9,7 @@ use std::path::{Path, PathBuf};
 
 use crate::format::MarkdownFormat;
 use crate::merging::{
-    MergeError, Refusal, RefusalReason, is_surgical_document,
-    plan_document_body,
+    MergeError, Refusal, RefusalReason, plan_document_body_with_mode,
 };
 use crate::provenance;
 use crate::rendering::RenderedDocument;
@@ -182,13 +181,76 @@ pub fn target_status(
     project_root: &Path,
     change_id: &str,
 ) -> Result<TargetStatus, MergeError> {
+    target_status_with_structure(
+        document,
+        project_root,
+        change_id,
+        &crate::structures::default_structure(),
+    )
+}
+
+/// Classifies one merge target under an explicit structure: the
+/// display/status preview of the production merge path. Declared
+/// modes govern planning (never sniffed); documents whose artifact
+/// has no binding report `Unmergeable`.
+///
+/// # Errors
+///
+/// Returns [`MergeError::Io`] under the same confinement conditions
+/// as [`target_status`].
+pub fn target_status_with_structure(
+    document: &RenderedDocument,
+    project_root: &Path,
+    change_id: &str,
+    structure: &crate::structures::Structure,
+) -> Result<TargetStatus, MergeError> {
     let Some(target_path) = &document.target_path else {
         return Ok(TargetStatus::NotMerged);
     };
+    // Declared mode governs the preview, exactly as in merge
+    // planning. Extension-selected bindings are not previewed:
+    // parsing would launch a subprocess, so the preview reports
+    // explicitly that merge planning decides at merge time.
+    let mode = match crate::structure_binding::part_mode(
+        structure,
+        &document.artifact_id,
+    ) {
+        Ok(mode) => mode,
+        Err(_) => {
+            return Ok(TargetStatus::Unmergeable(
+                "artifact has no structure binding".to_string(),
+            ));
+        },
+    };
+    if let Some((artifact, part)) = crate::structure_layout::artifact_pair(
+        structure,
+        &document.artifact_id,
+    ) && (artifact.storage.profile.is_some()
+        || part.storage.profile.is_some())
+    {
+        return Ok(TargetStatus::Unmergeable(
+            "extension-based status is not evaluated in previews; merge planning decides without launching here".to_string(),
+        ));
+    }
+    let surgical = mode == crate::structures::PartMode::Differential;
     let target = read_target_body(project_root, target_path)?;
+    // Shared native declaration gate: a native differential carrying
+    // no operation declaration previews as unmergeable with the same
+    // reason merge refuses. Extension-selected bindings returned
+    // above without launching; declared empty differentials keep
+    // their warn-and-skip path downstream.
+    if surgical
+        && let Some(message) =
+            MarkdownFormat::differential_declaration_diagnostic(
+                &document.content,
+            )
+    {
+        return Ok(TargetStatus::Unmergeable(message));
+    }
     // Coherence before state: target-independent authoring errors
-    // surface even when the target itself would also refuse.
-    if is_surgical_document(document)
+    // surface even when the target itself would also refuse. Only
+    // declared delta documents carrying delta sections validate.
+    if surgical
         && let Err(failure) =
             crate::delta_apply::check_delta_coherence(&document.content)
     {
@@ -199,12 +261,13 @@ pub fn target_status(
     match target {
         TargetRead::Absent => {
             // Display never forces: status reflects the unforced plan.
-            match plan_document_body(
+            match plan_document_body_with_mode(
                 document,
                 target_path,
                 &target,
                 false,
                 &MarkdownFormat,
+                mode,
             ) {
                 Ok(_) => Ok(TargetStatus::NotMerged),
                 Err(RefusalReason::IncoherentDelta(message))
@@ -222,12 +285,13 @@ pub fn target_status(
             if state != TargetStatus::UpdatePending {
                 return Ok(state);
             }
-            match plan_document_body(
+            match plan_document_body_with_mode(
                 document,
                 target_path,
                 &target,
                 false,
                 &MarkdownFormat,
+                mode,
             ) {
                 Ok(planned) => {
                     if planned.skipped {

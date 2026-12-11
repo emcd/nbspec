@@ -5,7 +5,7 @@ use nbspec::rendering::{
     RenderedDocument, aggregate_content_hash, render_documents, review_diff,
     write_tree,
 };
-use nbspec::schemata::{default_schema, parse_schema};
+use nbspec::structures::{default_structure, parse_structure};
 
 const TEMP_TEST_ROOT: &str = ".auxiliary/temporary/tests";
 
@@ -56,7 +56,7 @@ fn renders_documents_in_schema_and_path_order() {
     let root = unique_temp_root("rendering-order");
     let change = fixture_change(&root);
     let documents =
-        render_documents(&change, "proposals/add-demo", &default_schema())
+        render_documents(&change, "proposals/add-demo", &default_structure())
             .unwrap();
     let paths: Vec<String> = documents
         .iter()
@@ -79,7 +79,7 @@ fn excludes_control_plane_files() {
     let root = unique_temp_root("rendering-control-plane");
     let change = fixture_change(&root);
     let documents =
-        render_documents(&change, "proposals/add-demo", &default_schema())
+        render_documents(&change, "proposals/add-demo", &default_structure())
             .unwrap();
     assert!(
         documents
@@ -99,7 +99,7 @@ fn copies_content_verbatim_with_provenance_paths() {
     let root = unique_temp_root("rendering-content");
     let change = fixture_change(&root);
     let documents =
-        render_documents(&change, "proposals/add-demo", &default_schema())
+        render_documents(&change, "proposals/add-demo", &default_structure())
             .unwrap();
     let alpha = documents
         .iter()
@@ -123,7 +123,7 @@ fn proposal_renders_without_merge_target() {
     let root = unique_temp_root("rendering-proposal");
     let change = fixture_change(&root);
     let documents =
-        render_documents(&change, "proposals/add-demo", &default_schema())
+        render_documents(&change, "proposals/add-demo", &default_structure())
             .unwrap();
     let proposal = documents
         .iter()
@@ -139,7 +139,7 @@ fn skips_unauthored_artifacts() {
     let change = root.join("notebook/proposals/add-bare");
     fs::create_dir_all(change.join("specifications")).unwrap();
     let documents =
-        render_documents(&change, "proposals/add-bare", &default_schema())
+        render_documents(&change, "proposals/add-bare", &default_structure())
             .unwrap();
     assert!(documents.is_empty());
     fs::remove_dir_all(&root).unwrap();
@@ -150,10 +150,10 @@ fn rendering_is_deterministic() {
     let root = unique_temp_root("rendering-deterministic");
     let change = fixture_change(&root);
     let first =
-        render_documents(&change, "proposals/add-demo", &default_schema())
+        render_documents(&change, "proposals/add-demo", &default_structure())
             .unwrap();
     let second =
-        render_documents(&change, "proposals/add-demo", &default_schema())
+        render_documents(&change, "proposals/add-demo", &default_structure())
             .unwrap();
     assert_eq!(first, second);
     fs::remove_dir_all(&root).unwrap();
@@ -164,7 +164,7 @@ fn write_tree_replaces_stale_contents() {
     let root = unique_temp_root("rendering-write");
     let change = fixture_change(&root);
     let documents =
-        render_documents(&change, "proposals/add-demo", &default_schema())
+        render_documents(&change, "proposals/add-demo", &default_structure())
             .unwrap();
     let destination = root.join("render");
     fs::create_dir_all(&destination).unwrap();
@@ -184,7 +184,7 @@ fn diff_reports_new_documents_from_dev_null() {
     let root = unique_temp_root("rendering-diff-new");
     let change = fixture_change(&root);
     let documents =
-        render_documents(&change, "proposals/add-demo", &default_schema())
+        render_documents(&change, "proposals/add-demo", &default_structure())
             .unwrap();
     let project = root.join("project");
     fs::create_dir_all(&project).unwrap();
@@ -205,7 +205,7 @@ fn diff_omits_unchanged_targets() {
     let root = unique_temp_root("rendering-diff-unchanged");
     let change = fixture_change(&root);
     let documents =
-        render_documents(&change, "proposals/add-demo", &default_schema())
+        render_documents(&change, "proposals/add-demo", &default_structure())
             .unwrap();
     let project = root.join("project");
     fs::create_dir_all(project.join("documentation/specifications")).unwrap();
@@ -225,7 +225,7 @@ fn diff_shows_changed_targets() {
     let root = unique_temp_root("rendering-diff-changed");
     let change = fixture_change(&root);
     let documents =
-        render_documents(&change, "proposals/add-demo", &default_schema())
+        render_documents(&change, "proposals/add-demo", &default_structure())
             .unwrap();
     let project = root.join("project");
     fs::create_dir_all(project.join("documentation/designs")).unwrap();
@@ -335,7 +335,7 @@ fn timestamp_filename_replaced_by_h1_slug_in_tree_path() {
     .unwrap();
 
     let documents =
-        render_documents(&change, "proposals/add-demo", &default_schema())
+        render_documents(&change, "proposals/add-demo", &default_structure())
             .unwrap();
     let spec = documents
         .iter()
@@ -377,7 +377,7 @@ fn non_timestamp_filename_preserved_in_tree_path() {
     .unwrap();
 
     let documents =
-        render_documents(&change, "proposals/add-demo", &default_schema())
+        render_documents(&change, "proposals/add-demo", &default_structure())
             .unwrap();
     let spec = documents
         .iter()
@@ -409,7 +409,7 @@ fn timestamp_filename_without_h1_falls_back_to_original() {
     .unwrap();
 
     let documents =
-        render_documents(&change, "proposals/add-demo", &default_schema())
+        render_documents(&change, "proposals/add-demo", &default_structure())
             .unwrap();
     let spec = documents
         .iter()
@@ -447,7 +447,7 @@ fn duplicate_h1_slugs_across_timestamp_notes_collide() {
     .unwrap();
 
     let result =
-        render_documents(&change, "proposals/add-demo", &default_schema());
+        render_documents(&change, "proposals/add-demo", &default_structure());
     let err = result.unwrap_err();
     let msg = err.to_string();
     assert!(msg.contains("duplicate"), "{msg}");
@@ -480,7 +480,7 @@ fn timestamp_slug_colliding_with_named_note_is_rejected() {
     .unwrap();
 
     let result =
-        render_documents(&change, "proposals/add-demo", &default_schema());
+        render_documents(&change, "proposals/add-demo", &default_structure());
     assert!(
         result.is_err(),
         "timestamp slug colliding with named note must error"
@@ -498,25 +498,43 @@ fn distinct_tree_paths_sharing_durable_target_collide() {
         .unwrap();
     fs::write(change.join("beta/same.md"), "# Beta same\n\nBody.\n").unwrap();
 
-    let schema = parse_schema(
+    let structure = parse_structure(
         r#"
 name = "shared-target"
 version = 1
 
-[[artifacts]]
-id = "alpha"
-generates = "alpha/**/*.md"
-target = "documentation/shared"
+[[contracts]]
+id = "doc-contract"
+interpretation = "doc"
 
 [[artifacts]]
-id = "beta"
-generates = "beta/**/*.md"
-target = "documentation/shared"
+class-id = "alpha"
+source = "alpha"
+contract = "doc-contract"
+storage.location = "documentation/shared/{artifact-id}.md"
+
+[[artifacts]]
+class-id = "beta"
+source = "beta"
+contract = "doc-contract"
+storage.location = "documentation/shared/{artifact-id}.md"
+
+[[proposal-parts]]
+class-id = "alpha"
+storage.location = "alpha/{artifact-id}.md"
+mode = "integral"
+contract = "doc-contract"
+
+[[proposal-parts]]
+class-id = "beta"
+storage.location = "beta/{artifact-id}.md"
+mode = "integral"
+contract = "doc-contract"
 "#,
     )
     .unwrap();
 
-    let result = render_documents(&change, "proposals/add-demo", &schema);
+    let result = render_documents(&change, "proposals/add-demo", &structure);
     let err = result.expect_err(
         "distinct tree paths sharing one durable target must collide",
     );
@@ -548,7 +566,7 @@ fn timestamp_filename_with_fenced_h1_falls_back_to_original() {
     .unwrap();
 
     let documents =
-        render_documents(&change, "proposals/add-demo", &default_schema())
+        render_documents(&change, "proposals/add-demo", &default_structure())
             .unwrap();
     let spec = documents
         .iter()
@@ -558,5 +576,68 @@ fn timestamp_filename_with_fenced_h1_falls_back_to_original() {
         spec.tree_path, "specifications/20260710175830.md",
         "fenced H1 must not produce a slug; fall back to original filename"
     );
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn namespaced_template_renders_and_resolves_target() {
+    // Normal namespaced case: scaffold directory, render tree path,
+    // and durable target agree through one directory-plus-suffix
+    // rule (no literal filename prefix).
+    let root = unique_temp_root("rendering-namespaced");
+    let change = root.join("notebook/proposals/add-demo");
+    fs::create_dir_all(change.join("changes/add-demo/specs")).unwrap();
+    fs::write(change.join("proposal.md"), "# proposal\n").unwrap();
+    fs::write(
+        change.join("changes/add-demo/specs/alpha.md"),
+        "# alpha\n\nContent.\n",
+    )
+    .unwrap();
+    let structure = parse_structure(
+        "name = \"demo\"\nversion = 1\n\n[[contracts]]\nid = \"doc-contract\"\ninterpretation = \"doc\"\n\n[[artifacts]]\nclass-id = \"specifications\"\nsource = \"specifications\"\ncontract = \"doc-contract\"\nstorage.location = \"documentation/specs/{artifact-id}.md\"\n\n[[proposal-parts]]\nclass-id = \"specifications\"\nstorage.location = \"changes/{proposal-id}/specs/{artifact-id}.md\"\nmode = \"integral\"\ncontract = \"doc-contract\"\n",
+    )
+    .unwrap();
+    let documents =
+        render_documents(&change, "proposals/add-demo", &structure).unwrap();
+    assert_eq!(documents.len(), 1);
+    assert_eq!(documents[0].tree_path, "changes/add-demo/specs/alpha.md");
+    assert_eq!(
+        documents[0].target_path.as_deref(),
+        Some("documentation/specs/alpha.md")
+    );
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn notebook_symlink_refuses_fail_closed() {
+    // A symlink inside the change namespace refuses instead of
+    // being followed: link cycles and escapes can never enter
+    // planning.
+    let root = unique_temp_root("rendering-symlink");
+    let change = root.join("notebook/proposals/add-demo");
+    fs::create_dir_all(change.join("specifications")).unwrap();
+    fs::write(change.join("proposal.md"), "# proposal\n").unwrap();
+    let outside = root.join("outside.md");
+    fs::write(&outside, "# outside\n").unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(
+        &outside,
+        change.join("specifications/link.md"),
+    )
+    .unwrap();
+    #[cfg(unix)]
+    {
+        let structure = default_structure();
+        let result =
+            render_documents(&change, "proposals/add-demo", &structure);
+        assert!(
+            result.is_err(),
+            "symlinked notebook note must refuse: {result:?}"
+        );
+        assert!(
+            result.unwrap_err().to_string().contains("symlink"),
+            "refusal names the link"
+        );
+    }
     fs::remove_dir_all(&root).unwrap();
 }

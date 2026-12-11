@@ -691,3 +691,65 @@ fn satisfied_review_gate_leaves_no_override_marker() {
     assert_eq!(report.review_gate_overridden, None);
     fs::remove_dir_all(&root).unwrap();
 }
+
+#[test]
+fn preview_declines_extension_bindings_without_launching() {
+    // Status previews never spawn extensions: a document whose
+    // binding selects a non-native driver reports explicitly that
+    // merge planning decides, instead of sniffing content or
+    // launching a parser.
+    use nbspec::merge_targets::target_status_with_structure;
+    let root = unique_temp_root("merging-preview-extension");
+    fs::create_dir_all(&root).unwrap();
+    let mut structure = nbspec::structures::default_structure();
+    structure
+        .storage_profiles
+        .push(nbspec::structures::StorageProfileDecl {
+            id: "fixture-profile".to_string(),
+            driver: "fixture".to_string(),
+            arguments: std::collections::HashMap::new(),
+        });
+    let artifact = structure
+        .artifacts
+        .iter_mut()
+        .find(|artifact| artifact.class_id == "specifications")
+        .unwrap();
+    artifact.storage.profile = Some("fixture-profile".to_string());
+    let document = document("alpha", "# alpha\n\n## ADDED Requirements\n");
+    let status =
+        target_status_with_structure(&document, &root, "add-demo", &structure)
+            .unwrap();
+    assert!(
+        matches!(status, TargetStatus::Unmergeable(_)),
+        "extension preview defers to merge: {status:?}"
+    );
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn preview_reports_plain_native_differential_as_unmergeable() {
+    // Shared native declaration gate: preview agrees with merge —
+    // a native differential without declarations previews as
+    // Unmergeable with the same reason, without launching anything.
+    use nbspec::merge_targets::target_status_with_structure;
+    let root = unique_temp_root("merging-preview-plain");
+    fs::create_dir_all(&root).unwrap();
+    let structure = nbspec::structures::default_structure();
+    let document =
+        document("alpha", "# alpha\n\nJust prose, no operations.\n");
+    let status =
+        target_status_with_structure(&document, &root, "add-demo", &structure)
+            .unwrap();
+    match status {
+        TargetStatus::Unmergeable(message) => {
+            assert!(
+                message.contains("declares no operations"),
+                "preview shares the native diagnostic: {message}"
+            );
+        },
+        other => panic!(
+            "plain native differential must preview unmergeable, got {other:?}"
+        ),
+    }
+    fs::remove_dir_all(&root).unwrap();
+}

@@ -1,5 +1,5 @@
 use nbspec::rendering::RenderedDocument;
-use nbspec::schemata::default_schema;
+use nbspec::structures::default_structure;
 use nbspec::validation::{Diagnostic, ValidationFailure, validate_change};
 
 const CHANGE_FOLDER: &str = "proposals/add-demo";
@@ -48,7 +48,7 @@ fn design_document(content: &str) -> RenderedDocument {
 }
 
 fn validate(documents: &[RenderedDocument]) -> Vec<Diagnostic> {
-    validate_change(documents, &default_schema(), CHANGE_FOLDER)
+    validate_change(documents, &default_structure(), CHANGE_FOLDER)
 }
 
 #[test]
@@ -468,18 +468,29 @@ Reasons.
 
 #[test]
 fn multiple_required_sections_all_must_be_present() {
-    use nbspec::schemata::parse_schema;
+    use nbspec::structure_binding::parse_structure;
 
-    let schema = parse_schema(
+    let structure = parse_structure(
         r#"
 name = "multi-section"
 version = 1
 
+[[contracts]]
+id = "proposal-contract"
+interpretation = "proposal"
+arguments.require = ["Why", "Impact"]
+
 [[artifacts]]
-id = "proposal"
-generates = "proposal.md"
+class-id = "proposal"
+source = "proposal"
+contract = "proposal-contract"
 required = true
-required_sections = ["Why", "Impact"]
+
+[[proposal-parts]]
+class-id = "proposal"
+storage.location = "proposal.md"
+mode = "integral"
+contract = "proposal-contract"
 "#,
     )
     .unwrap();
@@ -493,7 +504,7 @@ required_sections = ["Why", "Impact"]
     };
     let diagnostics = validate_change(
         std::slice::from_ref(&only_why),
-        &schema,
+        &structure,
         CHANGE_FOLDER,
     );
     assert_eq!(diagnostics.len(), 1);
@@ -511,7 +522,11 @@ required_sections = ["Why", "Impact"]
         ..only_why.clone()
     };
     assert_eq!(
-        validate_change(std::slice::from_ref(&both), &schema, CHANGE_FOLDER),
+        validate_change(
+            std::slice::from_ref(&both),
+            &structure,
+            CHANGE_FOLDER
+        ),
         Vec::new()
     );
 }

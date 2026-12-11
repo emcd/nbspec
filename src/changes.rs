@@ -3,17 +3,16 @@
 //! Each change lives in its project notebook under a deterministic
 //! folder namespace `proposals/<change-id>/` containing a `proposal`
 //! note, a `meta` control-plane note, a `work` todo note, and one
-//! subfolder per schema artifact whose `generates` path is nested
-//! (for the default schema: `specifications/`, `designs/`, and
-//! `decisions/`). The meta note holds a JSON object recording the
-//! change's identity, status lifecycle, schema selection, and the
-//! repository commits produced by repository-writing transitions.
+//! subfolder per structure-bound artifact with a nested notebook
+//! location (for the default structure: `specifications/`,
+//! `designs/`, and `decisions/`). The meta note holds a JSON object
+//! recording the change's identity, status lifecycle, structure
+//! selection, and the repository commits produced by
+//! repository-writing transitions.
 
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
-
-use crate::schemata::{Artifact, WorkflowSchema};
 
 /// Top-level notebook folder holding all changes.
 pub const PROPOSALS_FOLDER: &str = "proposals";
@@ -231,58 +230,6 @@ fn scan_for_heading(
     None
 }
 
-/// Notebook layout of one schema artifact within a change namespace.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum ArtifactLayout {
-    /// A single note at the change root, named by the `generates` file
-    /// stem (for example `proposal.md` -> note `proposal`).
-    Note(String),
-    /// A subfolder of the change namespace holding one note per
-    /// document, named by the first `generates` path segment (for
-    /// example `specifications/**/*.md` -> folder `specifications`).
-    Folder(String),
-}
-
-/// Derives an artifact's notebook layout from its `generates` path.
-pub fn artifact_layout(artifact: &Artifact) -> ArtifactLayout {
-    match artifact.generates.split_once('/') {
-        Some((folder, _)) => ArtifactLayout::Folder(folder.to_string()),
-        None => {
-            let stem = artifact
-                .generates
-                .strip_suffix(".md")
-                .unwrap_or(&artifact.generates);
-            ArtifactLayout::Note(stem.to_string())
-        },
-    }
-}
-
-/// Returns the subfolder names a schema requires within a change
-/// namespace, in artifact declaration order.
-pub fn namespace_folders(schema: &WorkflowSchema) -> Vec<String> {
-    schema
-        .artifacts
-        .iter()
-        .filter_map(|artifact| match artifact_layout(artifact) {
-            ArtifactLayout::Folder(name) => Some(name),
-            ArtifactLayout::Note(_) => None,
-        })
-        .collect()
-}
-
-/// Returns the note names a schema requires at the change root, in
-/// artifact declaration order.
-pub fn namespace_notes(schema: &WorkflowSchema) -> Vec<String> {
-    schema
-        .artifacts
-        .iter()
-        .filter_map(|artifact| match artifact_layout(artifact) {
-            ArtifactLayout::Note(name) => Some(name),
-            ArtifactLayout::Folder(_) => None,
-        })
-        .collect()
-}
-
 /// Change lifecycle status.
 ///
 /// The main progression is `draft -> approved -> implemented ->
@@ -367,7 +314,7 @@ pub struct ChangeMetadata {
     pub title: Option<String>,
     /// Lifecycle status.
     pub status: ChangeStatus,
-    /// Workflow schema name resolved for this change.
+    /// Structure name resolved for this change.
     pub schema: String,
     /// Source notebook holding the change.
     pub notebook: String,

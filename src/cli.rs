@@ -89,7 +89,7 @@ pub enum Command {
         strict: bool,
     },
 
-    /// Validates a change against the OpenSpec grammar and its schema.
+    /// Validates a change against the OpenSpec grammar and its structure.
     ///
     /// Exits zero with a one-line summary when the change is valid.
     /// Otherwise exits nonzero with a summary line followed by one

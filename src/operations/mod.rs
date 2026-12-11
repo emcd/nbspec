@@ -24,7 +24,7 @@ use crate::configuration::ConfigurationError;
 use crate::merging::MergeError;
 use crate::rendering::RenderError;
 use crate::reviews::VerdictError;
-use crate::schemata::SchemaError;
+use crate::structures::StructureError;
 use crate::validation::ValidationFailure;
 use crate::worknotes::WorkNoteError;
 
@@ -83,7 +83,7 @@ pub enum OperationError {
     Configuration(#[from] ConfigurationError),
 
     #[error(transparent)]
-    Schema(#[from] SchemaError),
+    Structure(#[from] StructureError),
 
     #[error(transparent)]
     WorkNote(#[from] WorkNoteError),

@@ -32,7 +32,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 
 use crate::format::{
-    DeltaPlan, DocumentFrame, Format, MarkdownFormat, TargetUnit,
+    DeltaPlan, DocumentFrame, MarkdownFormat, StorageFormat, TargetUnit,
 };
 use crate::grammar::{Rename, Requirement};
 
@@ -89,6 +89,26 @@ impl ValidatorExtension {
             timeout: EXTENSION_TIMEOUT,
         }
     }
+}
+
+/// Resolves an effective subprocess invocation: the registered base
+/// command plus resolved configuration arguments as sorted
+/// `--key=value` pairs. Keys sort so identical configurations always
+/// produce byte-identical invocations; an empty argument map leaves
+/// the base command untouched. Arguments cross into the subprocess as
+/// documented invocation arguments under the preflight-snapped grant;
+/// the v1 wire itself still carries only protocol, op, and document.
+pub fn resolve_invocation(
+    base: &[String],
+    args: &HashMap<String, String>,
+) -> Vec<String> {
+    let mut invocation = base.to_vec();
+    let mut keys: Vec<&String> = args.keys().collect();
+    keys.sort();
+    for key in keys {
+        invocation.push(format!("--{key}={}", args[key]));
+    }
+    invocation
 }
 
 /// One validator finding: the same shape as a merge diagnostic
@@ -153,21 +173,20 @@ impl std::fmt::Display for ExtensionFailure {
     }
 }
 
-/// Registry of third-party extensions. Native Markdown needs no
-/// entry: it stays in-process. Empty by default; user
-/// configuration (or test fixtures) populate it.
+/// Registry of third-party extensions, assembled from the flat
+/// registry files (`validators.toml`, `storage-drivers.toml`) with
+/// project entries winning by name. Native Markdown needs no entry:
+/// it stays in-process. Empty by default; user configuration (or
+/// test fixtures) populate it. Structure bindings select which
+/// registered extensions run; nothing runs merely by being
+/// registered.
 #[derive(Clone, Debug, Default)]
 pub struct ExtensionRegistry {
     /// Named parser extensions for non-native formats.
     pub parsers: HashMap<String, ParserExtension>,
-    /// Enabled validator extensions, run against every planned
-    /// document in registration order.
+    /// Named validator extensions, run only when a contract binds
+    /// them.
     pub validators: Vec<ValidatorExtension>,
-    /// Default parser format naming a registered parser. `None`
-    /// selects native Markdown. A name is not a command, so either
-    /// configuration layer may set it; unknown names refuse
-    /// fail-closed.
-    pub default_format: Option<String>,
 }
 
 impl ExtensionRegistry {
@@ -603,19 +622,19 @@ pub struct NamedFailure {
     pub failure: ExtensionFailure,
 }
 
-/// A stdio-backed [`Format`]: units and deltas come from the
+/// A stdio-backed [`StorageFormat`]: units and deltas come from the
 /// parser subprocess (validated for structure before use);
 /// syntax-adjacent behavior (coherence, normalization, masking,
 /// framing, reheadering, granularity) delegates to
 /// [`MarkdownFormat`], so this bridge covers Markdown-syntax
 /// content parsed out of process. A genuinely foreign syntax
-/// implements [`Format`] directly instead.
+/// implements [`StorageFormat`] directly instead.
 pub struct ExtensionFormat<'a> {
     parser: &'a ParserExtension,
 }
 
 impl<'a> ExtensionFormat<'a> {
-    /// Binds a registered parser as a [`Format`].
+    /// Binds a registered parser as a [`StorageFormat`].
     pub fn new(parser: &'a ParserExtension) -> Self {
         Self { parser }
     }
@@ -752,7 +771,7 @@ impl<'a> ExtensionFormat<'a> {
     }
 }
 
-impl<'a> Format for ExtensionFormat<'a> {
+impl<'a> StorageFormat for ExtensionFormat<'a> {
     fn format_name(&self) -> &'static str {
         "extension"
     }
@@ -782,10 +801,6 @@ impl<'a> Format for ExtensionFormat<'a> {
 
     fn check_delta_coherence(&self, content: &str) -> Result<(), String> {
         MarkdownFormat.check_delta_coherence(content)
-    }
-
-    fn has_delta_content(&self, content: &str) -> bool {
-        MarkdownFormat.has_delta_content(content)
     }
 
     fn reheader_unit(&self, name: &str, _current_header: &str) -> String {

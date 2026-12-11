@@ -11,8 +11,9 @@ designs, decisions) plus a compressed change archive enter git history at
 merge. Proposal churn never pollutes `rg` scans of the repository.
 
 `nbspec` keeps the [OpenSpec](https://github.com/Fission-AI/OpenSpec)
-requirement/scenario grammar and workflow-schema mechanism (serialized as
-TOML) with no runtime dependency on the `openspec` binary.
+requirement/scenario grammar and its structure mechanism for change
+namespaces (serialized as TOML) with no runtime dependency on the
+`openspec` binary.
 
 ## Installation
 
@@ -71,9 +72,9 @@ nbspec create add-foo --title "Add the foo capability"
 
 ### Display
 
-Status view: metadata, artifact readiness against the schema dependency
-graph, work checklist progress, and merge-target drift. `--full` adds
-note contents and folder listings.
+Status view: metadata, artifact readiness against the structure
+dependency graph, work checklist progress, and merge-target drift.
+`--full` adds note contents and folder listings.
 
 ```sh
 nbspec display add-foo
@@ -203,6 +204,16 @@ Authoring uses ordinary `nb` tooling: edit
 `proposals/<change-id>/specifications/`, and check off work items with
 `nb tasks do`.
 
+Specifications are differential-only (breaking change): every
+specifications note must declare operations (`## ADDED` /
+`MODIFIED` / `REMOVED` / `RENAMED Requirements`). A new
+specification is an `ADDED` differential against an absent target —
+its added blocks become the initial content. A plain note with no
+operation declaration is an authoring error: `validate` reports it
+and `merge` refuses it (no target, no archive, no retirement). A
+declared differential with no effective operations still warns and
+skips without refusing.
+
 ## MCP Server
 
 `nbspec serve mcp` starts a Model Context Protocol server on stdio that
@@ -246,11 +257,12 @@ etc.) by adding an entry to its `mcpServers` configuration:
 ```
 
 The `validate` tool returns text plus structured diagnostics: on
-success, `{ valid: true, change_id, documents_checked, schema }`; on
-failure, `{ valid: false, change_id, diagnostics: [...] }` where each
-entry carries `note`, `artifact_id`, `line` (nullable), and `message`.
-Clients branch on the structured payload; agents that prefer text can
-still scrape the conventional `note:line: [artifact] message` lines.
+success, `{ valid: true, change_id, documents_checked, structure }`;
+on failure, `{ valid: false, change_id, diagnostics: [...] }` where
+each entry carries `note`, `artifact_id`, `line` (nullable), and
+`message`. Clients branch on the structured payload; agents that
+prefer text can still scrape the conventional
+`note:line: [artifact] message` lines.
 
 ## Configuration
 
@@ -263,18 +275,22 @@ directory is relocatable via `NBSPEC_CONFIG_DIR` or the user-global
 
 | Setting | Default | Purpose |
 |---------|---------|---------|
-| `schema` | embedded `nbspec-default` | Workflow schema for changes that do not name one |
+| `schema` | embedded `nbspec-default` | Structure name for changes that do not name one |
 | `scratch_directory` | platform cache directory | Where rendered change trees land |
 | `archives` | `true` | Whether merge writes a change archive |
 | `archive_directory` | `documentation/archives` | Repository directory receiving archives (Git LFS recommended; see Merge) |
 
-Workflow schemata (artifact sets, dependency graphs, merge targets)
-follow the OpenSpec 1.x data model as `schemata/<name>/schema.toml`
-beside the project settings. The default schema ships proposal,
-specifications, designs, and reserved decisions artifacts targeting
+Structures (artifact sets, bindings, contracts, storage profiles)
+follow the OpenSpec 1.x change-namespace model as
+`structures/<name>.toml` beside the project settings. The default
+structure ships proposal, specifications, designs, and reserved
+decisions artifacts targeting
 `documentation/{specifications,designs,decisions}` — and no tasks
 artifact: the `work` todo note is the live execution record and ends
-with the change.
+with the change. Flat `validators.toml` and `storage-drivers.toml`
+registries list available extension executables; structure bindings
+select them, and the user-global `trusted_projects` allowlist
+authorizes the project before any launch.
 
 ## Motivation
 

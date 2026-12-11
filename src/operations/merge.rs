@@ -7,14 +7,14 @@ use crate::archives::{ArchiveEntry, build_archive, gitattributes_covers_lfs};
 use crate::changes::{
     ChangeStatus, META_NOTE, WORK_NOTE, change_folder, validate_change_id,
 };
-use crate::configuration::{ExtensionRegistration, load_configuration};
+use crate::configuration::load_configuration;
 use crate::extension::{
     ExtensionRegistry, ParserExtension, ValidatorExtension,
 };
 use crate::interchange::archive::{
     commit_archive_staging, stage_archive_file,
 };
-use crate::merging::merge_documents;
+use crate::merging::merge_documents_with_structure;
 use crate::rendering::aggregate_content_hash;
 use crate::retirement::{
     ArchiveOccupant, NamespaceSnapshot, capture_notebook_head,
@@ -77,7 +77,7 @@ pub async fn merge(
     let notebook_name = resolve_notebook_name(notebook)?;
     let root = project_root();
     let configuration = load_configuration(&root)?;
-    let (extensions, untrusted) = extension_registry(&configuration, &root);
+    let (extensions, untrusted) = extension_registry(&configuration, &root)?;
     if !untrusted.is_empty() {
         return Err(OperationError::Merge(
             crate::merging::MergeError::Refused {
@@ -359,20 +359,18 @@ pub async fn merge(
 /// selection — take effect. Untrusted project registrations are
 /// returned alongside so the caller refuses before any planning
 /// rather than silently ignoring them.
+/// Builds the third-party extension registry from the flat registry
+/// files (`validators.toml`, `storage-drivers.toml`) in the
+/// user-global and project configuration directories. Entries merge
+/// by name with the project layer winning; project-layer entries are
+/// also reported separately so the caller refuses them without an
+/// explicit user-global trust grant before any planning rather than
+/// silently ignoring them. Authored proposal content never selects
+/// executables: only registered commands run.
 fn extension_registry(
     configuration: &crate::configuration::Configuration,
     project_root: &std::path::Path,
-) -> (ExtensionRegistry, Vec<String>) {
-    fn convert(
-        registrations: &[ExtensionRegistration],
-    ) -> Vec<(String, Vec<String>)> {
-        registrations
-            .iter()
-            .map(|registration| {
-                (registration.name.clone(), registration.command.clone())
-            })
-            .collect()
-    }
+) -> Result<(ExtensionRegistry, Vec<String>), OperationError> {
     fn canonical(path: &std::path::Path) -> std::path::PathBuf {
         path.canonicalize().unwrap_or_else(|_| path.to_path_buf())
     }
@@ -383,47 +381,50 @@ fn extension_registry(
             .iter()
             .any(|allowed| canonical(allowed) == root)
     };
-    let mut untrusted: Vec<String> = configuration
+    let sources = crate::configuration::load_registry_sources(
+        &configuration.project_directory,
+    )?;
+    let mut untrusted: Vec<String> = sources
         .project_validators
         .iter()
         .map(|registration| format!("validator {}", registration.name))
         .chain(
-            configuration
+            sources
                 .project_parsers
                 .iter()
                 .map(|registration| format!("parser {}", registration.name)),
         )
         .collect();
-    if configuration.project_default_format.is_some() {
-        untrusted.push("default_format selection".to_string());
-    }
     untrusted.sort();
-    let mut parsers: Vec<(String, Vec<String>)> =
-        convert(&configuration.parsers);
-    let mut validators = convert(&configuration.validators);
-    let mut default_format = configuration.default_format.clone();
     if trusted {
-        parsers.extend(convert(&configuration.project_parsers));
-        validators.extend(convert(&configuration.project_validators));
-        if default_format.is_none() {
-            default_format = configuration.project_default_format.clone();
-        }
         untrusted.clear();
     }
     let registry = ExtensionRegistry {
-        parsers: parsers
+        parsers: sources
+            .parsers
             .into_iter()
-            .map(|(name, command)| {
-                (name.clone(), ParserExtension::new(name, command))
+            .map(|registration| {
+                (
+                    registration.name.clone(),
+                    ParserExtension::new(
+                        registration.name,
+                        registration.command,
+                    ),
+                )
             })
             .collect(),
-        validators: validators
+        validators: sources
+            .validators
             .into_iter()
-            .map(|(name, command)| ValidatorExtension::new(name, command))
+            .map(|registration| {
+                ValidatorExtension::new(
+                    registration.name,
+                    registration.command,
+                )
+            })
             .collect(),
-        default_format,
     };
-    (registry, untrusted)
+    Ok((registry, untrusted))
 }
 
 fn materialize(
@@ -460,7 +461,7 @@ fn materialize(
         },
         Err(error @ VerdictError::Io { .. }) => return Err(error.into()),
     };
-    let report = merge_documents(
+    let report = merge_documents_with_structure(
         &context.documents,
         &context.root,
         change_id,
@@ -469,6 +470,11 @@ fn materialize(
         force,
         strict,
         extensions,
+        &context.structure,
+        &crate::structure_binding::snapshot_trust(
+            &context.configuration.trusted_projects,
+            &context.root,
+        ),
     )?;
 
     let mut output = String::new();

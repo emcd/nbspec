@@ -6,9 +6,9 @@ use crate::validation::{ValidationFailure, validate_change};
 use super::context::load_change_context;
 use super::{OperationOutcome, OperationResult};
 
-/// Validates a change against the OpenSpec grammar and its schema.
+/// Validates a change against the OpenSpec grammar and its structure.
 ///
-/// Checks schema-required artifacts for authored content and
+/// Checks structure-required artifacts for authored content and
 /// delta-specification documents for grammar conformance, natively —
 /// no external binary. A valid change yields a single summary line
 /// and process success; an invalid change yields
@@ -29,8 +29,11 @@ pub async fn validate(
     change_id: &str,
 ) -> OperationResult {
     let context = load_change_context(client, notebook, change_id).await?;
-    let diagnostics =
-        validate_change(&context.documents, &context.schema, &context.folder);
+    let diagnostics = validate_change(
+        &context.documents,
+        &context.structure,
+        &context.folder,
+    );
     if !diagnostics.is_empty() {
         return Err(crate::operations::OperationError::Invalid(
             ValidationFailure {
@@ -40,15 +43,15 @@ pub async fn validate(
         ));
     }
     let text = format!(
-        "Change {change_id} is valid: {count} documents checked against schema {schema}.",
+        "Change {change_id} is valid: {count} documents checked against structure {structure}.",
         count = context.documents.len(),
-        schema = context.schema.name,
+        structure = context.structure.name,
     );
     let structured = json!({
         "valid": true,
         "change_id": change_id,
         "documents_checked": context.documents.len(),
-        "schema": context.schema.name,
+        "structure": context.structure.name,
     });
     Ok(OperationOutcome::new(text, structured))
 }

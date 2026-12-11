@@ -7,7 +7,7 @@ use crate::reviews::{
     read_verdicts, render_verdict_note, resolve_reviewer, reviewer_positions,
     verdict_note_name,
 };
-use crate::schemata::WorkflowSchema;
+use crate::structures::Structure;
 
 use super::context::load_change_context;
 use super::helpers::folder_exists;
@@ -20,7 +20,7 @@ use super::{OperationError, OperationOutcome, OperationResult};
 pub(crate) fn review_report(
     change_directory: &std::path::Path,
     folder: &str,
-    schema: &WorkflowSchema,
+    structure: &Structure,
 ) -> (String, Value) {
     let verdicts = match read_verdicts(change_directory) {
         Ok(verdicts) => verdicts,
@@ -37,7 +37,8 @@ pub(crate) fn review_report(
             );
         },
     };
-    let documents = match render_documents(change_directory, folder, schema) {
+    let documents = match render_documents(change_directory, folder, structure)
+    {
         Ok(documents) => documents,
         Err(error) => {
             return (
@@ -101,7 +102,7 @@ pub(crate) fn review_report(
 /// slice-1 set, [`OperationError::ReviewerUnresolved`] when neither
 /// an explicit reviewer nor Git `user.name` yields a non-empty
 /// identity, [`OperationError::ChangeNotFound`] when the change
-/// namespace is absent, and notebook, schema, or IO errors otherwise.
+/// namespace is absent, and notebook, structure, or IO errors otherwise.
 pub async fn review(
     client: &NbClient,
     notebook: Option<&str>,

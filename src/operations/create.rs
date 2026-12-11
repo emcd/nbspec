@@ -3,10 +3,11 @@ use serde_json::json;
 
 use crate::changes::{
     ChangeMetadata, META_NOTE, PROPOSALS_FOLDER, WORK_NOTE, change_folder,
-    namespace_folders, namespace_notes, render_meta_note, validate_change_id,
+    render_meta_note, validate_change_id,
 };
 use crate::configuration::load_configuration;
-use crate::schemata::resolve_schema;
+use crate::structure_layout::{namespace_folders, namespace_notes};
+use crate::structures::resolve_structure;
 
 use super::context::{project_root, resolve_notebook_name};
 use super::helpers::folder_exists;
@@ -16,7 +17,7 @@ use super::{META_TAG, OperationError, OperationOutcome, OperationResult};
 ///
 /// Scaffolds `proposals/<change-id>/` with a populated `meta` note, a
 /// `work` todo note, artifact notes, and artifact subfolders per the
-/// resolved schema. Writes nothing to the repository working tree.
+/// resolved structure. Writes nothing to the repository working tree.
 ///
 /// # Errors
 ///
@@ -33,7 +34,10 @@ pub async fn create(
     let notebook_name = resolve_notebook_name(notebook)?;
     let notebook = Some(notebook_name.as_str());
     let configuration = load_configuration(&project_root())?;
-    let schema = resolve_schema(None, &configuration)?;
+    // New namespaces scaffold from the resolved structure: the
+    // embedded default with no custom configuration, a named
+    // `structures/<name>.toml` file when configuration selects one.
+    let structure = resolve_structure(None, &configuration)?;
     let folder = change_folder(change_id);
 
     if folder_exists(client, &folder, notebook).await {
@@ -77,14 +81,21 @@ pub async fn create(
     // survives.
     let proposals_missing =
         !folder_exists(client, PROPOSALS_FOLDER, notebook).await;
-    let metadata =
-        ChangeMetadata::new(change_id, title, &schema.name, &notebook_name)?;
+    let metadata = ChangeMetadata::new(
+        change_id,
+        title,
+        &structure.name,
+        &notebook_name,
+    )?;
     let mut tx = client.transaction(notebook).await?;
     if proposals_missing {
         tx.add_folder(PROPOSALS_FOLDER)?;
     }
     tx.add_folder(&folder)?;
-    for subfolder in namespace_folders(&schema) {
+    // Scaffolding resolves notebook templates for this change and
+    // checks confinement before any namespace mutation: resolved
+    // paths stay inside the change namespace by construction.
+    for subfolder in namespace_folders(&structure, change_id)? {
         tx.add_folder(&format!("{folder}/{subfolder}"))?;
     }
     tx.add_note(
@@ -93,7 +104,7 @@ pub async fn create(
         &render_meta_note(&metadata)?,
         &[META_TAG.to_string()],
     )?;
-    for note in namespace_notes(&schema) {
+    for note in namespace_notes(&structure, change_id)? {
         let placeholder = format!("<!-- Draft the {note} here. -->\n");
         tx.add_note(
             &format!("{folder}/{note}.md"),
@@ -112,12 +123,12 @@ pub async fn create(
     tx.commit().await?;
 
     let text = format!(
-        "Created change {change_id} (schema {schema_name}) under {folder}/ in notebook {notebook_name}.",
-        schema_name = schema.name,
+        "Created change {change_id} (structure {structure_name}) under {folder}/ in notebook {notebook_name}.",
+        structure_name = structure.name,
     );
     let structured = json!({
         "change_id": change_id,
-        "schema": schema.name,
+        "structure": structure.name,
         "folder": folder,
         "notebook": notebook_name,
     });

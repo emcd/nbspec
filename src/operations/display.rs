@@ -1,23 +1,24 @@
 use nb_api::{NbClient, NbError};
 use serde_json::{Map, Value, json};
 
-use crate::changes::{
-    change_folder, namespace_folders, namespace_notes, validate_change_id,
-};
-use crate::merging::target_status;
+use crate::changes::{change_folder, validate_change_id};
+use crate::merge_targets::target_status_with_structure;
 use crate::rendering::render_documents;
-use crate::schemata::WorkflowSchema;
+use crate::structure_layout::{
+    authoring_order, namespace_folders, namespace_notes,
+};
+use crate::structures::Structure;
 use crate::worknotes::WorkChecklist;
 
 use super::context::project_root;
 use super::helpers::{
     artifact_has_content, folder_listing, load_metadata, metadata_summary,
-    read_work_note, render_work_checklist, schema_for, show_note_source,
+    read_work_note, render_work_checklist, show_note_source, structure_for,
 };
 use super::{OperationError, OperationOutcome, OperationResult};
 
 /// Displays a change. The short form reports the meta summary,
-/// artifact readiness against the schema `requires` graph, `work`
+/// artifact readiness against the structure `requires` graph, `work`
 /// todo progress, and drift; `full` additionally includes root
 /// artifact note contents and per-artifact-folder listings.
 ///
@@ -35,11 +36,11 @@ pub async fn display(
     let notebook = Some(notebook_name.as_str());
     let folder = change_folder(change_id);
     let metadata = load_metadata(client, &folder, notebook).await?;
-    let schema = schema_for(&metadata)?;
+    let structure = structure_for(&metadata)?;
 
     let mut output = metadata_summary(&metadata);
     if full {
-        for note in namespace_notes(&schema) {
+        for note in namespace_notes(&structure, change_id)? {
             let selector = format!("{folder}/{note}.md");
             let body = match client.show_note(&selector, notebook).await {
                 Ok(show) => show_note_source(&show)
@@ -53,12 +54,12 @@ pub async fn display(
     output.push_str("\n## artifacts\n\n");
     let mut authored: Vec<&str> = Vec::new();
     let mut artifact_states: Vec<Value> = Vec::new();
-    for artifact in schema.authoring_order() {
+    for artifact in authoring_order(&structure) {
         let content_result = artifact_has_content(
             client,
             &folder,
-            &schema,
-            &artifact.id,
+            &structure,
+            &artifact.class_id,
             notebook,
         )
         .await;
@@ -70,16 +71,19 @@ pub async fn display(
             .collect();
         let state = match &content_result {
             Ok(true) => {
-                authored.push(artifact.id.as_str());
+                authored.push(artifact.class_id.as_str());
                 "authored".to_string()
             },
             Ok(false) if unmet.is_empty() => "ready to author".to_string(),
             Ok(false) => format!("blocked on {}", unmet.join(", ")),
             Err(msg) => format!("unreadable: {msg}"),
         };
-        output.push_str(&format!("- {}: {state}\n", artifact.id));
+        output.push_str(&format!("- {}: {state}\n", artifact.class_id));
         let mut entry = Map::new();
-        entry.insert("id".to_string(), Value::String(artifact.id.clone()));
+        entry.insert(
+            "id".to_string(),
+            Value::String(artifact.class_id.clone()),
+        );
         entry.insert("state".to_string(), Value::String(state));
         if !unmet.is_empty() {
             entry.insert(
@@ -95,7 +99,7 @@ pub async fn display(
         artifact_states.push(Value::Object(entry));
     }
     if full {
-        for subfolder in namespace_folders(&schema) {
+        for subfolder in namespace_folders(&structure, change_id)? {
             let listing = folder_listing(
                 client,
                 &format!("{folder}/{subfolder}"),
@@ -130,12 +134,12 @@ pub async fn display(
 
     output.push_str("\n## review\n\n");
     let (review_text, review_structured) =
-        super::review::review_report(&change_directory, &folder, &schema);
+        super::review::review_report(&change_directory, &folder, &structure);
     output.push_str(&review_text);
 
     output.push_str("\n## drift\n\n");
     let drift_lines =
-        drift_report_lines(&change_directory, &folder, &schema, change_id)?;
+        drift_report_lines(&change_directory, &folder, &structure, change_id)?;
     output.push_str(&drift_lines.text);
     let structured_drift: Vec<Value> = drift_lines
         .items
@@ -165,8 +169,10 @@ pub async fn display(
         "status".to_string(),
         Value::String(metadata.status.to_string()),
     );
-    structured
-        .insert("schema".to_string(), Value::String(metadata.schema.clone()));
+    structured.insert(
+        "structure".to_string(),
+        Value::String(metadata.schema.clone()),
+    );
     structured.insert(
         "notebook".to_string(),
         Value::String(metadata.notebook.clone()),
@@ -190,11 +196,12 @@ pub async fn display(
 fn drift_report_lines(
     change_directory: &std::path::Path,
     folder: &str,
-    schema: &WorkflowSchema,
+    structure: &Structure,
     change_id: &str,
 ) -> Result<DriftReportLines, OperationError> {
     let root = project_root();
-    let documents = match render_documents(change_directory, folder, schema) {
+    let documents = match render_documents(change_directory, folder, structure)
+    {
         Ok(documents) => documents,
         Err(error) => {
             return Ok(DriftReportLines {
@@ -209,7 +216,9 @@ fn drift_report_lines(
         let Some(target_path) = &document.target_path else {
             continue;
         };
-        let status = target_status(document, &root, change_id)?;
+        let status = target_status_with_structure(
+            document, &root, change_id, structure,
+        )?;
         let status_text = status.to_string();
         text.push_str(&format!("- {target_path}: {status_text}\n"));
         items.push(DriftItem {

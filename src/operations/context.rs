@@ -5,21 +5,22 @@ use crate::changes::{
 };
 use crate::configuration::{Configuration, load_configuration};
 use crate::rendering::render_documents;
-use crate::schemata::{WorkflowSchema, resolve_schema};
+use crate::structures::{Structure, resolve_structure};
 
 use super::OperationError;
 
 /// Resolved context shared by operations that read a change from the
 /// notebook filesystem (render, merge, validate): the effective
-/// notebook and project roots, loaded configuration, resolved
-/// schema, and the change's rendered document list.
+/// notebook and project roots, loaded configuration, the resolved
+/// structure holding every binding, and the change's rendered
+/// document list.
 pub(crate) struct ChangeContext {
     pub(crate) notebook_name: String,
     pub(crate) root: PathBuf,
     pub(crate) configuration: Configuration,
     pub(crate) folder: String,
     pub(crate) change_directory: PathBuf,
-    pub(crate) schema: WorkflowSchema,
+    pub(crate) structure: Structure,
     pub(crate) documents: Vec<crate::rendering::RenderedDocument>,
 }
 
@@ -54,15 +55,19 @@ pub(crate) async fn load_change_context(
         });
     }
     let metadata = read_metadata(&change_directory)?;
-    let schema = resolve_schema(Some(&metadata.schema), &configuration)?;
-    let documents = render_documents(&change_directory, &folder, &schema)?;
+    // Structures own the live workflow: the selected structure is
+    // resolved from actual metadata and configuration (persisted
+    // `nbspec-default` names resolve to the embedded default; unknown
+    // names refuse), and rendering plans from its bindings directly.
+    let structure = resolve_structure(Some(&metadata.schema), &configuration)?;
+    let documents = render_documents(&change_directory, &folder, &structure)?;
     Ok(ChangeContext {
         notebook_name,
         root,
         configuration,
         folder,
         change_directory,
-        schema,
+        structure,
         documents,
     })
 }

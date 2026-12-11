@@ -1,12 +1,14 @@
 mod archives;
 mod changes;
 mod cli;
+mod configuration;
 mod delta_apply;
 mod delta_merge;
 mod extension_windows;
 mod format_nested;
 mod format_seam;
 mod format_stdio;
+mod format_validators;
 mod grammar;
 mod interchange;
 mod interchange_archive;
@@ -21,8 +23,9 @@ mod operations;
 mod rendering;
 mod retirement;
 mod reviews;
-mod schemata;
 mod strict_merge;
+mod structure_merge;
+mod structures;
 #[cfg(all(unix, feature = "live-nb"))]
 mod transaction_atomicity;
 mod validation;

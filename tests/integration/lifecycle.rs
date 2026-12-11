@@ -177,7 +177,7 @@ fn change_lifecycle_end_to_end() {
     assert!(valid.status.success(), "{}", stderr_of(&valid));
     assert!(
         stdout_of(&valid).contains(
-            "Change add-demo is valid: 2 documents checked against schema nbspec-default"
+            "Change add-demo is valid: 2 documents checked against structure nbspec-default"
         )
     );
 
@@ -865,5 +865,124 @@ The system SHALL refresh sessions.
     assert!(
         again_output.contains("already merged"),
         "remerge reports already-merged: {again_output}"
+    );
+}
+
+/// Native plain differential refuses: a specifications note with no
+/// operation declaration is an authoring error under the declared
+/// differential mode. Merge reports the native diagnostic and
+/// writes no target, publishes no archive, and retires no namespace.
+#[test]
+fn plain_native_differential_refuses_at_merge() {
+    let fixture = Fixture::new();
+    let created = nbspec(&fixture, &["create", CHANGE_ID, "--title", "Demo"]);
+    assert!(created.status.success(), "{}", stderr_of(&created));
+    let dir = fixture.notebook_path().join("proposals").join(CHANGE_ID);
+    let mut proposal =
+        std::fs::read_to_string(dir.join("proposal.md")).unwrap();
+    proposal.push_str("\n## Why\n\nProve plain refusal.\n");
+    std::fs::write(dir.join("proposal.md"), proposal).unwrap();
+    std::fs::write(
+        dir.join("specifications/plain.md"),
+        "# plain\n\nJust prose, no operations declared.\n",
+    )
+    .unwrap();
+    let approved = nbspec(
+        &fixture,
+        &[
+            "review",
+            CHANGE_ID,
+            "--verdict",
+            "approve",
+            "--reviewer",
+            "itest",
+            "--comment",
+            "ok",
+        ],
+    );
+    assert!(approved.status.success(), "{}", stderr_of(&approved));
+    let refused = nbspec(&fixture, &["merge", CHANGE_ID]);
+    assert!(!refused.status.success(), "merge must refuse");
+    let stderr = stderr_of(&refused);
+    assert!(
+        stderr.contains("declares no operations"),
+        "refusal names the missing declaration: {stderr}"
+    );
+    assert!(
+        !fixture
+            .project_root()
+            .join("documentation/specifications/plain.md")
+            .exists(),
+        "refusal writes no target"
+    );
+    assert!(
+        !fixture
+            .project_root()
+            .join(format!("documentation/archives/{CHANGE_ID}.tar.zst"))
+            .exists(),
+        "refusal publishes no archive"
+    );
+    assert!(
+        fixture
+            .notebook_path()
+            .join("proposals")
+            .join(CHANGE_ID)
+            .exists(),
+        "refusal retires no namespace"
+    );
+}
+
+/// Genuine empty differential still warns and skips: a declared
+/// ADDED section with no effective operations writes nothing but
+/// does not refuse the change.
+#[test]
+fn genuine_empty_differential_warns_and_skips() {
+    let fixture = Fixture::new();
+    let created = nbspec(&fixture, &["create", CHANGE_ID, "--title", "Demo"]);
+    assert!(created.status.success(), "{}", stderr_of(&created));
+    let dir = fixture.notebook_path().join("proposals").join(CHANGE_ID);
+    let mut proposal =
+        std::fs::read_to_string(dir.join("proposal.md")).unwrap();
+    proposal.push_str("\n## Why\n\nProve empty skip.\n");
+    std::fs::write(dir.join("proposal.md"), proposal).unwrap();
+    std::fs::write(dir.join("specifications/user-auth.md"), SPECIFICATION)
+        .unwrap();
+    std::fs::write(
+        dir.join("specifications/empty.md"),
+        "# empty\n\n## ADDED Requirements\n",
+    )
+    .unwrap();
+    let approved = nbspec(
+        &fixture,
+        &[
+            "review",
+            CHANGE_ID,
+            "--verdict",
+            "approve",
+            "--reviewer",
+            "itest",
+            "--comment",
+            "ok",
+        ],
+    );
+    assert!(approved.status.success(), "{}", stderr_of(&approved));
+    let merged = nbspec(&fixture, &["merge", CHANGE_ID]);
+    assert!(merged.status.success(), "{}", stderr_of(&merged));
+    let output = stdout_of(&merged);
+    assert!(
+        output.contains("wrote documentation/specifications/user-auth.md"),
+        "surgical merge writes: {output}"
+    );
+    assert!(
+        output.contains("no effective operation")
+            || output.contains("empty plan"),
+        "empty differential warns: {output}"
+    );
+    assert!(
+        !fixture
+            .project_root()
+            .join("documentation/specifications/empty.md")
+            .exists(),
+        "empty differential writes no target"
     );
 }

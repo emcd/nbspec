@@ -1,9 +1,9 @@
-//! Format seam: unit identification and delta addressing behind a trait.
+//! Storage-format seam: unit identification and delta addressing behind a trait.
 //!
 //! Every structural rule in nbspec used to key off Markdown headers
 //! directly (`grammar`). This module abstracts the two aspects a
-//! format provides so delta application (`delta_apply`) and merge
-//! planning (`merging`) work through the trait instead:
+//! storage format provides so delta application (`delta_apply`) and
+//! merge planning (`merging`) work through the trait instead:
 //!
 //! - **Unit identification**: named, ordered, nestable addressable
 //!   units parsed from a target document.
@@ -85,10 +85,10 @@ pub struct DocumentFrame {
     pub purpose: Option<String>,
 }
 
-/// Structural contract every mergeable format implements.
+/// Structural contract every mergeable storage format implements.
 /// Normalization, masking, and coherence are per-format; the
 /// planning algorithm above the trait is shared.
-pub trait Format {
+pub trait StorageFormat {
     /// Stable format name for diagnostics.
     fn format_name(&self) -> &'static str;
     /// Normalizes a unit name for equivalence checks: duplicate
@@ -116,9 +116,6 @@ pub trait Format {
     /// Rejects incoherent deltas before any write. Returns the
     /// human-readable diagnostic on failure.
     fn check_delta_coherence(&self, content: &str) -> Result<(), String>;
-    /// Reports whether the note carries delta content (surgical
-    /// path) or plain content (whole-write path).
-    fn has_delta_content(&self, content: &str) -> bool;
     /// Renders an in-place reheader for a renamed unit. Rename
     /// preserves the unit's slot; only the header line changes.
     /// `current_header` is the unit's existing header line: flat
@@ -142,7 +139,46 @@ pub trait Format {
 /// parsed, carried over with byte-identical behavior.
 pub struct MarkdownFormat;
 
-impl Format for MarkdownFormat {
+impl MarkdownFormat {
+    /// Reports whether Markdown text carries differential sections. A
+    /// Markdown-only text probe for native declaration semantics:
+    /// third-party formats must not inherit Markdown presence
+    /// semantics and instead report declaration through their own
+    /// parse results. Native production paths (merge preflight,
+    /// planning, and preview) branch on this for native documents
+    /// only.
+    pub fn has_delta_content(content: &str) -> bool {
+        let presence = parse_delta_specification(content).presence;
+        presence.added
+            || presence.modified
+            || presence.removed
+            || presence.renamed
+    }
+
+    /// Native declaration diagnostic for a differential document
+    /// carrying no operation declaration. Returns `Some` generic
+    /// message (Markdown section names scoped to the native driver
+    /// only) when the content declares nothing, else `None`.
+    /// Default-specific authoring advice lives in structure
+    /// instructions, not in this diagnostic.
+    pub fn differential_declaration_diagnostic(
+        content: &str,
+    ) -> Option<String> {
+        if Self::has_delta_content(content) {
+            None
+        } else {
+            Some(
+                "native differential declares no operations (ADDED, MODIFIED, REMOVED, or RENAMED Requirements)"
+                    .to_string(),
+            )
+        }
+    }
+}
+
+/// Every external validator uses the same subprocess protocol under
+/// the trust grant (see `structures`); the native Markdown format
+/// above stays in-process.
+impl StorageFormat for MarkdownFormat {
     fn format_name(&self) -> &'static str {
         "markdown"
     }
@@ -167,14 +203,6 @@ impl Format for MarkdownFormat {
 
     fn check_delta_coherence(&self, content: &str) -> Result<(), String> {
         check_markdown_coherence(content)
-    }
-
-    fn has_delta_content(&self, content: &str) -> bool {
-        let presence = parse_delta_specification(content).presence;
-        presence.added
-            || presence.modified
-            || presence.removed
-            || presence.renamed
     }
 
     fn reheader_unit(&self, name: &str, _current_header: &str) -> String {

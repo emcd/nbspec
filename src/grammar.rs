@@ -230,7 +230,7 @@ pub fn fold_requirement_name(name: &str) -> String {
         .to_lowercase()
 }
 
-/// Reports delta-section kinds (`added/modified/removed/renamed
+/// Reports differential kinds (`added/modified/removed/renamed
 /// requirements`, case-insensitive) appearing more than once in the
 /// note. Repeated sections leave operations silently ignored (only
 /// the first binds), so pre-validation rejects them as incoherent.

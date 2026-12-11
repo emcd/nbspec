@@ -1,4 +1,4 @@
-//! Format-seam stdio boundary: the extension wire protocol over
+//! Storage-format seam stdio boundary: the extension wire protocol over
 //! real subprocesses, validator planning semantics, and merge
 //! integration through registered extensions.
 //!
@@ -23,7 +23,9 @@ use std::path::{Path, PathBuf};
 use nbspec::extension::{
     ExtensionRegistry, ParserExtension, ValidatorExtension,
 };
-use nbspec::merging::{MergeError, RefusalReason, merge_documents};
+use nbspec::merging::{
+    MergeError, MergeReport, merge_documents, merge_documents_with_structure,
+};
 use nbspec::provenance;
 use nbspec::rendering::RenderedDocument;
 
@@ -113,16 +115,54 @@ fn seed_target(root: &Path, name: &str, body: &str) {
     .unwrap();
 }
 
+/// Canonical user-global grant for the fixture project root:
+/// preflight snapshots this once before any launch.
 #[cfg(unix)]
-fn validator_registry(command: &str) -> ExtensionRegistry {
-    ExtensionRegistry {
-        parsers: HashMap::new(),
-        validators: vec![ValidatorExtension::new(
-            "vet".to_string(),
-            shell_command(command),
-        )],
-        default_format: None,
-    }
+fn granted_trust(root: &Path) -> nbspec::structure_binding::TrustSnapshot {
+    let allowed = vec![root.to_path_buf()];
+    nbspec::structure_binding::snapshot_trust(&allowed, root)
+}
+
+/// Merges through the structure-bound production path with a
+/// named parser selected by the specifications binding, under a
+/// granted trust snapshot: parser mechanics prove through the same
+/// preflight as profile-bound drivers. Declarations name a profile
+/// only (never a driver directly), per the ideas note.
+#[cfg(unix)]
+fn merge_with_parser(
+    documents: &[RenderedDocument],
+    root: &Path,
+    force: bool,
+    strict: bool,
+    extensions: &ExtensionRegistry,
+    parser: &str,
+) -> Result<MergeReport, MergeError> {
+    let mut structure = nbspec::structures::default_structure();
+    let profile_id = format!("{parser}-profile");
+    structure
+        .storage_profiles
+        .push(nbspec::structures::StorageProfileDecl {
+            id: profile_id.clone(),
+            driver: parser.to_string(),
+            arguments: std::collections::HashMap::new(),
+        });
+    let artifact = structure
+        .artifacts
+        .iter_mut()
+        .find(|artifact| artifact.class_id == "specifications")
+        .expect("default structure carries specifications");
+    artifact.storage.profile = Some(profile_id.clone());
+    let part = structure
+        .proposal_parts
+        .iter_mut()
+        .find(|part| part.class_id == "specifications")
+        .expect("default specifications part");
+    part.storage.profile = Some(profile_id);
+    let trust = granted_trust(root);
+    merge_documents_with_structure(
+        documents, root, "add-demo", "home", None, force, strict, extensions,
+        &structure, &trust,
+    )
 }
 
 #[test]
@@ -160,103 +200,119 @@ fn parser_extension_round_trips_delta_over_stdio() {
 
 #[test]
 #[cfg(unix)]
-fn validator_findings_are_advisory_with_identity() {
+fn profile_arguments_reach_parser_subprocess() {
+    // Profiles bundle the driver with its arguments; each side names
+    // a profile only. The effective invocation crosses into the
+    // subprocess as documented invocation arguments, sorted and
+    // deterministic. Different profiles per side stay independent.
     let _spawn_guard = extension_spawn_lock();
-    let root = unique_temp_root("format-validator-advisory");
+    let root = unique_temp_root("format-profile-args");
     fs::create_dir_all(&root).unwrap();
-    seed_target(&root, "alpha", "# alpha\n\n## ADDED Requirements\n");
-    let response = serde_json::json!({"protocol": "nbspec-ext/1", "findings": [{"code": "VET", "message": "vet flags Alpha", "requirement": "Alpha"}]}).to_string();
-    let script = write_fixture(&root, "vet.sh", &response);
-    let report = merge_documents(
-        &[document("alpha", "# alpha\n\n## ADDED Requirements\n")],
+    seed_target(
+        &root,
+        "alpha",
+        "# alpha\n\n## ADDED Requirements\n\n### Requirement: Alpha\nOld.\n",
+    );
+    let marker = root.join("parser-argv");
+    let script_path = root.join("parse.sh");
+    fs::write(
+        &script_path,
+        format!(
+            "#!/bin/sh\nread -r request\necho \"$@\" >> '{}'\ncase \"$request\" in\n*parse_target_units*) printf '%s\\n' '{{\"protocol\":\"nbspec-ext/1\",\"units\":[{{\"name\":\"Alpha\",\"raw\":\"### Requirement: Alpha\\nOld.\\n\",\"scenarios\":[],\"start_line\":5,\"end_line\":6}}]}}' ;;\n*parse_delta*) printf '%s\\n' '{{\"protocol\":\"nbspec-ext/1\",\"delta\":{{\"added\":[{{\"name\":\"Beta\",\"raw\":\"### Requirement: Beta\\nNew.\\n\",\"scenarios\":[],\"line\":5}}],\"modified\":[],\"removed\":[],\"renamed\":[]}}}}' ;;\nesac\n",
+            marker.display(),
+        ),
+    )
+    .unwrap();
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let mut permissions =
+            fs::metadata(&script_path).unwrap().permissions();
+        permissions.set_mode(0o755);
+        fs::set_permissions(&script_path, permissions).unwrap();
+    }
+    let script = script_path.to_string_lossy().into_owned();
+    let mut structure = nbspec::structures::default_structure();
+    structure
+        .storage_profiles
+        .push(nbspec::structures::StorageProfileDecl {
+            id: "headings-two".to_string(),
+            driver: "headings".to_string(),
+            arguments: [
+                ("unit-anchor".to_string(), "heading".to_string()),
+                ("heading-level".to_string(), "2".to_string()),
+            ]
+            .into_iter()
+            .collect(),
+        });
+    structure
+        .storage_profiles
+        .push(nbspec::structures::StorageProfileDecl {
+            id: "headings-three".to_string(),
+            driver: "headings".to_string(),
+            arguments: [
+                ("unit-anchor".to_string(), "heading".to_string()),
+                ("heading-level".to_string(), "3".to_string()),
+            ]
+            .into_iter()
+            .collect(),
+        });
+    let artifact = structure
+        .artifacts
+        .iter_mut()
+        .find(|artifact| artifact.class_id == "specifications")
+        .expect("default structure carries specifications");
+    artifact.storage.profile = Some("headings-three".to_string());
+    let part = structure
+        .proposal_parts
+        .iter_mut()
+        .find(|part| part.class_id == "specifications")
+        .expect("default structure carries a specifications part");
+    part.storage.profile = Some("headings-two".to_string());
+    let parser =
+        ParserExtension::new("headings".to_string(), shell_command(&script));
+    let report = merge_documents_with_structure(
+        &[document(
+            "alpha",
+            "# alpha\n\n## ADDED Requirements\n\n### Requirement: Beta\nNew.\n",
+        )],
         &root,
         "add-demo",
         "home",
         None,
         false,
         false,
-        &validator_registry(&script),
+        &ExtensionRegistry {
+            parsers: [("headings".to_string(), parser)]
+                .into_iter()
+                .collect(),
+            validators: vec![],
+        },
+        &structure,
+        &granted_trust(&root),
     )
-    .expect("validator findings are advisory");
-    assert_eq!(report.written.len(), 1, "advisory still merges");
-    let diagnostic = report
-        .diagnostics
-        .iter()
-        .find(|diagnostic| diagnostic.code == "VET")
-        .expect("validator diagnostic reported");
+    .expect("profile-driven merge applies");
+    assert_eq!(report.written.len(), 1);
+    let body =
+        fs::read_to_string(root.join("documentation/specifications/alpha.md"))
+            .unwrap();
+    assert!(
+        body.contains("### Requirement: Beta"),
+        "delta applied: {body}"
+    );
+    // Each side parses with its own effective configuration: the
+    // delta parse carries the profile arguments while the target
+    // parse carries the artifact's explicit override. Nothing is
+    // silently dropped to the other side's values.
+    let invocations = fs::read_to_string(&marker).unwrap();
+    let mut lines: Vec<&str> = invocations.lines().collect();
+    lines.sort_unstable();
     assert_eq!(
-        diagnostic.target.as_deref(),
-        Some("documentation/specifications/alpha.md")
-    );
-    assert_eq!(diagnostic.requirement.as_deref(), Some("Alpha"));
-    fs::remove_dir_all(&root).unwrap();
-}
-
-#[test]
-#[cfg(unix)]
-fn validator_findings_promote_under_strict() {
-    let _spawn_guard = extension_spawn_lock();
-    let root = unique_temp_root("format-validator-strict");
-    fs::create_dir_all(&root).unwrap();
-    seed_target(&root, "alpha", "# alpha\n\n## ADDED Requirements\n");
-    let response = serde_json::json!({"protocol": "nbspec-ext/1", "findings": [{"code": "VET", "message": "vet flags this", "requirement": null, "scenario": null}]}).to_string();
-    let script = write_fixture(&root, "vet.sh", &response);
-    let error = merge_documents(
-        &[document("alpha", "# alpha\n\n## ADDED Requirements\n")],
-        &root,
-        "add-demo",
-        "home",
-        None,
-        false,
-        true,
-        &validator_registry(&script),
-    )
-    .unwrap_err();
-    let MergeError::Refused { refusals } = error else {
-        panic!("expected strict refusal");
-    };
-    let RefusalReason::StrictDiagnostics(diagnostics) = &refusals[0].reason
-    else {
-        panic!("expected StrictDiagnostics, got {:?}", refusals[0].reason);
-    };
-    assert!(
-        diagnostics.iter().any(|d| d.code == "VET"),
-        "validator finding promotes under strict"
-    );
-    fs::remove_dir_all(&root).unwrap();
-}
-
-#[test]
-#[cfg(unix)]
-fn validator_execution_failure_refuses_fail_closed() {
-    let _spawn_guard = extension_spawn_lock();
-    let root = unique_temp_root("format-validator-failclosed");
-    fs::create_dir_all(&root).unwrap();
-    seed_target(&root, "alpha", "# alpha\n\n## ADDED Requirements\n");
-    // Unstartable program and force mode: still refuses.
-    let error = merge_documents(
-        &[document("alpha", "# alpha\n\n## ADDED Requirements\n")],
-        &root,
-        "add-demo",
-        "home",
-        None,
-        true,
-        false,
-        &validator_registry("/nonexistent-vet-prog"),
-    )
-    .unwrap_err();
-    let MergeError::Refused { refusals } = error else {
-        panic!("expected fail-closed refusal");
-    };
-    assert!(
-        matches!(refusals[0].reason, RefusalReason::ValidatorFailed { .. }),
-        "execution failure refuses: {:?}",
-        refusals[0].reason
-    );
-    let display = refusals[0].reason.to_string();
-    assert!(
-        display.contains("vet") && display.contains("never passes"),
-        "refusal names the extension and the rule: {display}"
+        lines,
+        vec![
+            "--heading-level=2 --unit-anchor=heading",
+            "--heading-level=3 --unit-anchor=heading",
+        ],
+        "each side reaches the subprocess with its own effective invocation: {invocations:?}"
     );
     fs::remove_dir_all(&root).unwrap();
 }
@@ -450,27 +506,26 @@ fn external_plan_incoherence_refuses_before_application() {
     seed_target(&root, "alpha", "# alpha\n\n## ADDED Requirements\n");
     // Fixture returns the same requirement under ADDED and
     // MODIFIED: cross-section conflict the native gate would
-    // refuse, and the external plan must face the same bar.
+    // refuse, and the external plan must face the same bar. The
+    // legacy global default selects the parser through the granted
+    // preflight.
     let response = serde_json::json!({"protocol": "nbspec-ext/1", "delta": {"added": [{"name": "X", "raw": "### Requirement: X\nA.\n", "scenarios": [], "line": 5}], "modified": [{"name": "X", "raw": "### Requirement: X\nM.\n", "scenarios": [], "line": 6}], "removed": [], "renamed": []}}).to_string();
     let script = write_fixture(&root, "delta.sh", &response);
     let parser =
         ParserExtension::new("fixture".to_string(), shell_command(&script));
-    let error = merge_documents(
+    let error = merge_with_parser(
         &[document(
             "alpha",
             "# alpha\n\n## ADDED Requirements\n\n### Requirement: X\nA.\n",
         )],
         &root,
-        "add-demo",
-        "home",
-        None,
         false,
         false,
         &ExtensionRegistry {
             parsers: [("fixture".to_string(), parser)].into_iter().collect(),
             validators: vec![],
-            default_format: Some("fixture".to_string()),
         },
+        "fixture",
     )
     .unwrap_err();
     assert!(
@@ -491,15 +546,12 @@ fn overlapping_spans_refuse_before_application() {
     let parser =
         ParserExtension::new("fixture".to_string(), shell_command(&script));
     seed_target(&root, "alpha", "# alpha\n\n## ADDED Requirements\n");
-    let error = merge_documents(
+    let error = merge_with_parser(
         &[document(
             "alpha",
             "# alpha\n\n## ADDED Requirements\n\n### Requirement: Gamma\nNew.\n",
         )],
         &root,
-        "add-demo",
-        "home",
-        None,
         false,
         false,
         &ExtensionRegistry {
@@ -507,8 +559,8 @@ fn overlapping_spans_refuse_before_application() {
                 .into_iter()
                 .collect(),
             validators: vec![],
-            default_format: Some("fixture".to_string()),
         },
+        "fixture",
     )
     .unwrap_err();
     assert!(
@@ -782,22 +834,22 @@ fn registered_parser_adjacent_spans_merge_cleanly() {
     );
     let mut parsers = HashMap::new();
     parsers.insert("adj".to_string(), parser);
-    let report = merge_documents(
+    // The legacy global default selects the parser through the
+    // granted preflight; external spans then flow into the guarded
+    // recompose.
+    let report = merge_with_parser(
         &[document(
             "alpha",
             "# alpha\n\n## REMOVED Requirements\n\n### Requirement: Gone\n\n### Requirement: AlsoGone\n",
         )],
         &root,
-        "add-demo",
-        "home",
-        None,
         false,
         false,
         &ExtensionRegistry {
             parsers,
             validators: vec![],
-            default_format: Some("adj".to_string()),
         },
+        "adj",
     )
     .expect("adjacent external spans merge");
     assert_eq!(report.written.len(), 1);

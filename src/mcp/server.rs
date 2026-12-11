@@ -186,7 +186,7 @@ impl McpServer {
                        Maps to the `nbspec create` CLI verb. Scaffolds \
                        proposals/<change-id>/ with a populated meta note, a \
                        work todo note, artifact notes, and artifact \
-                       subfolders per the resolved schema. Writes nothing \
+                       subfolders per the resolved structure. Writes nothing \
                        to the repository working tree."
     )]
     async fn create(
@@ -211,7 +211,7 @@ impl McpServer {
         description = "Displays a change: status summary by default, note \
                        contents with full=true. Maps to the `nbspec display` \
                        CLI verb. Reports the meta summary, artifact \
-                       readiness against the schema requires graph, work \
+                       readiness against the structure requires graph, work \
                        todo progress, and drift against current merge \
                        targets."
     )]
@@ -230,13 +230,13 @@ impl McpServer {
         operation_result(output)
     }
 
-    /// Validates a change against the OpenSpec grammar and its schema
+    /// Validates a change against the OpenSpec grammar and its structure
     /// (CLI: `nbspec validate`). Returns text + structured data on
     /// both success and failure paths.
     #[tool(
         name = "validate",
         description = "Validates a change against the OpenSpec grammar and \
-                       its schema. Maps to the `nbspec validate` CLI verb. \
+                       its structure. Maps to the `nbspec validate` CLI verb. \
                        Returns text plus structured data: on success, a \
                        valid:true payload with summary counts; on failure, \
                        valid:false plus a diagnostics array carrying one \

@@ -1,4 +1,4 @@
-//! Format-seam coverage: the trait surface and planning through
+//! Storage-format seam coverage: the trait surface and planning through
 //! it. Markdown parity is proven by the untouched `delta_merge` /
 //! `merging` suites; these tests cover what is new: the format
 //! trait and planning with fixture-parsed units. The stdio wire
@@ -6,7 +6,7 @@
 
 use nbspec::delta_apply::plan_delta_merge_with;
 use nbspec::extension::ExtensionRegistry;
-use nbspec::format::{DeltaPlan, Format, MarkdownFormat, TargetUnit};
+use nbspec::format::{DeltaPlan, MarkdownFormat, StorageFormat, TargetUnit};
 
 #[test]
 fn markdown_normalization_folds_case_and_whitespace() {
@@ -22,10 +22,10 @@ fn markdown_normalization_folds_case_and_whitespace() {
 fn markdown_reports_nested_units_and_delta_presence() {
     let format = MarkdownFormat;
     assert!(format.supports_nested_units());
-    assert!(format.has_delta_content(
+    assert!(MarkdownFormat::has_delta_content(
         "# a\n\n## MODIFIED Requirements\n\n### Requirement: X\nY.\n"
     ));
-    assert!(!format.has_delta_content("# a\n\nPlain prose.\n"));
+    assert!(!MarkdownFormat::has_delta_content("# a\n\nPlain prose.\n"));
     assert_eq!(format.format_name(), "markdown");
 }
 
@@ -55,7 +55,7 @@ struct FixtureFormat {
     delta: DeltaPlan,
 }
 
-impl Format for FixtureFormat {
+impl StorageFormat for FixtureFormat {
     fn format_name(&self) -> &'static str {
         "fixture"
     }
@@ -80,10 +80,6 @@ impl Format for FixtureFormat {
 
     fn check_delta_coherence(&self, content: &str) -> Result<(), String> {
         MarkdownFormat.check_delta_coherence(content)
-    }
-
-    fn has_delta_content(&self, content: &str) -> bool {
-        MarkdownFormat.has_delta_content(content)
     }
 
     fn reheader_unit(&self, name: &str, current_header: &str) -> String {

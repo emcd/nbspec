@@ -1,20 +1,26 @@
 //! Deterministic scratch-workspace rendering.
 //!
-//! Renders a notebook change to the file tree its schema `generates`
-//! paths declare: artifact notes are read directly from the notebook
+//! Renders a notebook change to the file tree its structure bindings
+//! declare: artifact notes are read directly from the notebook
 //! directory (notebooks are plain git-backed folders; `nb-api`
 //! exposes their paths) and copied byte-for-byte, so identical notes
 //! always produce a byte-identical tree. Rendering writes only to
 //! scratch destinations — never to the repository working tree.
+//!
+//! Notebook paths derive from each artifact's paired proposal part:
+//! the part's location template decides the note-vs-folder layout,
+//! and the artifact's target decides the durable destination.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
 use thiserror::Error;
 
-use crate::changes::{ArtifactLayout, artifact_layout};
 use crate::provenance::content_hash;
-use crate::schemata::WorkflowSchema;
+use crate::structure_binding::resolve_notebook_segment;
+use crate::structure_layout::artifact_pair;
+use crate::structures::Structure;
 
 /// Errors from rendering.
 #[derive(Debug, Error)]
@@ -24,6 +30,9 @@ pub enum RenderError {
         path: PathBuf,
         source: std::io::Error,
     },
+
+    #[error("unresolvable structure binding: {0}")]
+    Binding(String),
 
     #[error("duplicate {kind} {path} from {sources}")]
     DuplicateTarget {
@@ -46,13 +55,13 @@ impl RenderError {
 ///
 /// `tree_path` and `target_path` are stored as forward-slash strings
 /// (logical paths) rather than `PathBuf` so they round-trip identically
-/// across platforms and match the schema's `generates` convention.
+/// across platforms and match the structure's location convention.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RenderedDocument {
-    /// Schema artifact the document belongs to.
+    /// Structure artifact the document belongs to.
     pub artifact_id: String,
-    /// Path within the rendered tree (matches the artifact's
-    /// `generates` pattern), for example
+    /// Path within the rendered tree (matches the artifact's paired
+    /// proposal-part location), for example
     /// `specifications/change-authoring.md`. Always forward-slash.
     pub tree_path: String,
     /// Repository-relative merge destination, when the artifact
@@ -66,7 +75,7 @@ pub struct RenderedDocument {
 }
 
 /// Renders a change's artifact notes into an ordered document list:
-/// artifacts in schema declaration order, documents within a folder
+/// artifacts in structure declaration order, documents within a folder
 /// artifact sorted by path. Notes the change has not authored yet
 /// (absent files) are skipped; control-plane files (`meta`, the
 /// `work` todo note) belong to no artifact and never render.
@@ -74,66 +83,280 @@ pub struct RenderedDocument {
 /// # Errors
 ///
 /// Returns [`RenderError::Io`] when the notebook directory cannot be
-/// read.
+/// read, and [`RenderError::Binding`] when an artifact's declared
+/// pairing is missing (unreachable for validated structures).
 pub fn render_documents(
     change_directory: &Path,
     change_folder: &str,
-    schema: &WorkflowSchema,
+    structure: &Structure,
 ) -> Result<Vec<RenderedDocument>, RenderError> {
+    // The change id binds `{proposal-id}` placeholders in location
+    // templates; it is the folder name below `proposals/`.
+    let proposal_id = change_folder
+        .split('/')
+        .next_back()
+        .filter(|stem| !stem.is_empty())
+        .ok_or_else(|| {
+            RenderError::Binding(format!(
+                "change folder {change_folder:?} names no change id"
+            ))
+        })?;
+    // Namespace gate: every notebook path we open or walk is
+    // verified against the canonicalized change directory, since
+    // lexical template checks cannot see through symlinks.
+    let gate = NamespaceGate::new(change_directory)?;
     let mut documents = Vec::new();
-    for artifact in &schema.artifacts {
-        match artifact_layout(artifact) {
-            ArtifactLayout::Note(stem) => {
-                let file = change_directory.join(format!("{stem}.md"));
-                if !file.is_file() {
-                    continue;
-                }
-                let content = std::fs::read_to_string(&file)
-                    .map_err(|error| RenderError::io(&file, error))?;
-                let tree_path = artifact.generates.clone();
-                let target_path = artifact
-                    .target
-                    .as_deref()
-                    .map(|target| join_logical(target, &tree_path));
-                documents.push(RenderedDocument {
-                    artifact_id: artifact.id.clone(),
-                    target_path,
-                    source_note: format!("{change_folder}/{stem}.md"),
-                    tree_path,
-                    content,
-                });
-            },
-            ArtifactLayout::Folder(name) => {
-                let directory = change_directory.join(&name);
-                if !directory.is_dir() {
-                    continue;
-                }
-                for relative in walk_markdown(&directory)? {
-                    let file = directory.join(&relative);
-                    let content = std::fs::read_to_string(&file)
-                        .map_err(|error| RenderError::io(&file, error))?;
-                    let materialization =
-                        materialization_filename(&relative, &content);
-                    let tree_path = join_logical(&name, &materialization);
-                    let target_path = artifact
-                        .target
-                        .as_deref()
-                        .map(|target| join_logical(target, &materialization));
-                    documents.push(RenderedDocument {
-                        artifact_id: artifact.id.clone(),
-                        target_path,
-                        source_note: format!(
-                            "{change_folder}/{name}/{relative}"
-                        ),
-                        tree_path,
-                        content,
-                    });
-                }
-            },
+    // Resolves one notebook-side template path for this change,
+    // checking confinement before any read.
+    let resolve_notebook = |template: &str| -> Result<String, RenderError> {
+        resolve_notebook_segment(template, proposal_id)
+            .map_err(|error| RenderError::Binding(error.to_string()))
+    };
+    // Paired artifacts render through their bindings: the tree path
+    // from the part template, the durable target from the artifact
+    // location. Whole parts with no paired artifact render
+    // archive-only; delta parts without a binding were refused at
+    // structure load, so every rendered delta pairs.
+    let mut paired_parts: HashSet<&str> = HashSet::new();
+    for artifact in &structure.artifacts {
+        let (_, part) = artifact_pair(structure, &artifact.class_id)
+            .ok_or_else(|| {
+                RenderError::Binding(format!(
+                    "artifact {} has no paired proposal part",
+                    artifact.class_id
+                ))
+            })?;
+        paired_parts.insert(part.class_id.as_str());
+        let part_location =
+            part.storage.location.as_deref().ok_or_else(|| {
+                RenderError::Binding(format!(
+                    "proposal-part {} names no storage location",
+                    part.class_id
+                ))
+            })?;
+        for document in render_part_notes(
+            part_location,
+            change_directory,
+            change_folder,
+            &gate,
+            &resolve_notebook,
+        )? {
+            let (tree_path, source_note, content) = document;
+            let target_path = match artifact.storage.location.as_deref() {
+                Some(_) => Some(resolve_render_target(
+                    structure,
+                    &artifact.class_id,
+                    proposal_id,
+                    &tree_path,
+                )?),
+                None => None,
+            };
+            documents.push(RenderedDocument {
+                artifact_id: artifact.class_id.clone(),
+                target_path,
+                source_note,
+                tree_path,
+                content,
+            });
+        }
+    }
+    for part in &structure.proposal_parts {
+        if paired_parts.contains(part.class_id.as_str()) {
+            continue;
+        }
+        // Unpaired integral parts render archive-only through their own
+        // template; they carry content, never differentials.
+        let part_location =
+            part.storage.location.as_deref().ok_or_else(|| {
+                RenderError::Binding(format!(
+                    "proposal-part {} names no storage location",
+                    part.class_id
+                ))
+            })?;
+        for document in render_part_notes(
+            part_location,
+            change_directory,
+            change_folder,
+            &gate,
+            &resolve_notebook,
+        )? {
+            let (tree_path, source_note, content) = document;
+            documents.push(RenderedDocument {
+                artifact_id: part.class_id.clone(),
+                target_path: None,
+                source_note,
+                tree_path,
+                content,
+            });
         }
     }
     detect_collisions(&documents)?;
     Ok(documents)
+}
+
+/// Resolves one rendered document's durable target from its binding,
+/// mapping structure errors to render errors (fail-closed before any
+/// planning sees the document).
+fn resolve_render_target(
+    structure: &Structure,
+    artifact_id: &str,
+    proposal_id: &str,
+    tree_path: &str,
+) -> Result<String, RenderError> {
+    crate::structure_binding::resolve_artifact_target(
+        structure,
+        artifact_id,
+        proposal_id,
+        tree_path,
+    )
+    .map_err(|error| RenderError::Binding(error.to_string()))
+}
+
+/// Namespace gate for notebook reads: canonicalizes the change
+/// directory once, then verifies every path opened or walked stays
+/// beneath it. Lexical template checks cannot see through symlinks
+/// or dot segments that survive substitution, so each resolved path
+/// is verified at the actual filesystem boundary before any read.
+/// Missing paths are the caller's vacuous case, not a refusal.
+struct NamespaceGate {
+    canonical_root: PathBuf,
+}
+
+impl NamespaceGate {
+    fn new(change_directory: &Path) -> Result<Self, RenderError> {
+        let canonical_root = change_directory
+            .canonicalize()
+            .map_err(|error| RenderError::io(change_directory, error))?;
+        Ok(Self { canonical_root })
+    }
+
+    /// Verifies an absolute path stays inside the namespace.
+    /// Used for walked directories, which arrive absolute rather
+    /// than notebook-relative.
+    fn verify_absolute(&self, path: &Path) -> Result<(), RenderError> {
+        let canonical = path
+            .canonicalize()
+            .map_err(|error| RenderError::io(path, error))?;
+        if !canonical.starts_with(&self.canonical_root) {
+            return Err(RenderError::io(
+                path,
+                std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    "notebook path escapes the change namespace; refusing to follow",
+                ),
+            ));
+        }
+        Ok(())
+    }
+
+    /// Verifies `relative` stays inside the namespace and returns
+    /// the canonical absolute path, or `None` when absent.
+    fn resolve(
+        &self,
+        change_directory: &Path,
+        relative: &str,
+    ) -> Result<Option<PathBuf>, RenderError> {
+        let joined = change_directory.join(relative);
+        refuse_notebook_link(&joined)?;
+        let canonical = match joined.canonicalize() {
+            Ok(canonical) => canonical,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Ok(None);
+            },
+            Err(error) => return Err(RenderError::io(&joined, error)),
+        };
+        if !canonical.starts_with(&self.canonical_root) {
+            return Err(RenderError::io(
+                &joined,
+                std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    "notebook path escapes the change namespace; refusing to follow",
+                ),
+            ));
+        }
+        Ok(Some(canonical))
+    }
+}
+
+/// Refuses notebook paths that are symlinks: walked and read notes
+/// must be real files in real directories, so link cycles and
+/// escapes can never enter planning. Mirrors the merge-side symlink
+/// refusal on durable targets.
+fn refuse_notebook_link(path: &Path) -> Result<(), RenderError> {
+    match std::fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.file_type().is_symlink() => {
+            Err(RenderError::io(
+                path,
+                std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    "notebook path is a symlink; refusing to follow",
+                ),
+            ))
+        },
+        Ok(_) => Ok(()),
+        // Absent paths are the caller's vacuous case; the read
+        // itself stays fail-closed on races below.
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(RenderError::io(path, error)),
+    }
+}
+
+/// Reads every note under one part template: fixed notes directly,
+/// folder parts by walking the resolved directory. Tree paths carry
+/// the declared filename suffix; every path is confined before any
+/// read. Returns `(tree_path, source_note, content)` triples.
+#[allow(clippy::too_many_arguments)]
+fn render_part_notes(
+    template: &str,
+    change_directory: &Path,
+    change_folder: &str,
+    gate: &NamespaceGate,
+    resolve_notebook: &dyn Fn(&str) -> Result<String, RenderError>,
+) -> Result<Vec<(String, String, String)>, RenderError> {
+    use crate::structure_binding::{template_directory, template_suffix};
+    if !template.contains("{artifact-id}") {
+        let note_path = resolve_notebook(template)?;
+        let Some(file) = gate.resolve(change_directory, &note_path)? else {
+            return Ok(Vec::new());
+        };
+        refuse_notebook_link(&file)?;
+        let content = std::fs::read_to_string(&file)
+            .map_err(|error| RenderError::io(&file, error))?;
+        return Ok(vec![(
+            note_path.clone(),
+            format!("{change_folder}/{note_path}"),
+            content,
+        )]);
+    }
+    let directory = resolve_notebook(template_directory(template))?;
+    let suffix = resolve_notebook(template_suffix(template))?;
+    let Some(walk_root) = gate.resolve(change_directory, &directory)? else {
+        return Ok(Vec::new());
+    };
+    let mut notes = Vec::new();
+    for relative in walk_markdown(&walk_root, gate)? {
+        let file = walk_root.join(&relative);
+        // The walk already refused links, but the file is opened
+        // through a fresh lookup: refuse again here so a swap
+        // between listing and read cannot smuggle a link in.
+        refuse_notebook_link(&file)?;
+        let content = std::fs::read_to_string(&file)
+            .map_err(|error| RenderError::io(&file, error))?;
+        let materialization = materialization_filename(&relative, &content);
+        let stem = materialization
+            .strip_suffix(".md")
+            .unwrap_or(&materialization);
+        // Load validation guarantees a non-empty directory for
+        // placeholder templates, so the tree path always anchors
+        // under it; the declared suffix is honored, not assumed.
+        let tree_path = format!("{directory}/{stem}{suffix}");
+        notes.push((
+            tree_path,
+            format!("{change_folder}/{directory}/{relative}"),
+            content,
+        ));
+    }
+    Ok(notes)
 }
 
 /// Rejects documents that share a `tree_path` or a durable
@@ -298,12 +521,17 @@ pub fn review_diff(
 
 /// Collects Markdown files under a directory recursively, as sorted
 /// forward-slash directory-relative paths. Todo notes and hidden
-/// files are not documents and are skipped. Returns logical paths
-/// (forward-slash strings), not `PathBuf`, so the values are stable
-/// across platforms.
-fn walk_markdown(directory: &Path) -> Result<Vec<String>, RenderError> {
+/// files are not documents and are skipped. Symlinks — files or
+/// directories — refuse instead of being followed or descended, so
+/// link cycles and escapes can never enter planning. Returns logical
+/// paths (forward-slash strings), not `PathBuf`, so the values are
+/// stable across platforms.
+fn walk_markdown(
+    directory: &Path,
+    gate: &NamespaceGate,
+) -> Result<Vec<String>, RenderError> {
     let mut files = Vec::new();
-    collect_markdown(directory, "", &mut files)?;
+    collect_markdown(directory, "", &mut files, gate)?;
     files.sort();
     Ok(files)
 }
@@ -312,7 +540,13 @@ fn collect_markdown(
     directory: &Path,
     prefix: &str,
     files: &mut Vec<String>,
+    gate: &NamespaceGate,
 ) -> Result<(), RenderError> {
+    // Every descended directory is verified against the namespace
+    // before listing: no link, wherever it points, is ever walked
+    // through.
+    gate.verify_absolute(directory)?;
+    refuse_notebook_link(directory)?;
     let entries = std::fs::read_dir(directory)
         .map_err(|error| RenderError::io(directory, error))?;
     for entry in entries {
@@ -324,31 +558,22 @@ fn collect_markdown(
             continue;
         }
         let path = entry.path();
+        // Never follow links while walking: refuse outright rather
+        // than descending into an aliased subtree or reading an
+        // aliased note.
+        refuse_notebook_link(&path)?;
         let relative = if prefix.is_empty() {
             name.clone().into_owned()
         } else {
             format!("{prefix}/{name}")
         };
         if path.is_dir() {
-            collect_markdown(&path, &relative, files)?;
+            collect_markdown(&path, &relative, files, gate)?;
         } else if name.ends_with(".md") && !name.ends_with(".todo.md") {
             files.push(relative);
         }
     }
     Ok(())
-}
-
-/// Joins two forward-slash logical path segments with a single
-/// separator, preserving the schema-string convention used by
-/// `generates` and `target` patterns.
-fn join_logical(parent: &str, child: &str) -> String {
-    if parent.is_empty() {
-        child.to_string()
-    } else if child.is_empty() {
-        parent.to_string()
-    } else {
-        format!("{parent}/{child}")
-    }
 }
 
 /// Checks whether a filename stem matches nb's timestamp naming

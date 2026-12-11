@@ -1,12 +1,12 @@
-//! Native change validation over the OpenSpec grammar.
+//! Native change validation over the structure bindings.
 //!
 //! Applies structural rules to a change's rendered documents without
-//! invoking any external binary: schema-required artifacts must carry
-//! authored content, and documents of delta-specification artifacts
-//! must satisfy the OpenSpec 1.x requirement/scenario/delta grammar.
-//! Diagnostics identify notebook notes and artifact ids, with
-//! 1-indexed line numbers within the note where feasible — never
-//! scratch or repository file paths.
+//! invoking any external binary: structure-required artifacts must
+//! carry authored content, and documents whose paired part declares
+//! differential mode must satisfy the OpenSpec 1.x
+//! requirement/scenario/delta grammar. Diagnostics identify notebook
+//! notes and artifact ids, with 1-indexed line numbers within the
+//! note where feasible — never scratch or repository file paths.
 
 use std::collections::HashSet;
 use std::fmt;
@@ -14,12 +14,14 @@ use std::fmt;
 use serde::Serialize;
 
 use crate::changes::{
-    ArtifactLayout, artifact_layout, first_h1_title, has_h2_section,
-    note_has_authored_content,
+    first_h1_title, has_h2_section, note_has_authored_content,
 };
 use crate::grammar::{Requirement, parse_delta_specification};
 use crate::rendering::RenderedDocument;
-use crate::schemata::{ArtifactGrammar, WorkflowSchema};
+use crate::structure_layout::{
+    ArtifactLayout, artifact_pair, contract_for, layout_for, part_layout,
+};
+use crate::structures::{PartMode, Structure};
 
 /// One validation violation, anchored to a notebook note.
 ///
@@ -32,7 +34,7 @@ pub struct Diagnostic {
     /// Notebook note path, for example
     /// `proposals/add-foo/specifications/user-auth.md`.
     pub note: String,
-    /// Schema artifact the note belongs to.
+    /// Structure artifact the note belongs to.
     pub artifact_id: String,
     /// 1-indexed line within the note content, where feasible.
     pub line: Option<usize>,
@@ -96,62 +98,84 @@ impl fmt::Display for ValidationFailure {
 
 impl std::error::Error for ValidationFailure {}
 
-/// Validates a change's rendered documents against its schema.
+/// Validates a change's rendered documents against its structure.
 ///
-/// Reports missing required artifacts first, in schema declaration
+/// Reports missing required artifacts first, in structure declaration
 /// order, then grammar violations per document in document order.
 /// An empty result means the change is valid.
 pub fn validate_change(
     documents: &[RenderedDocument],
-    schema: &WorkflowSchema,
+    structure: &Structure,
     change_folder: &str,
 ) -> Vec<Diagnostic> {
+    // Note paths bind `{proposal-id}` to the change id, exactly as
+    // rendering does, so diagnostics name the same files that render.
+    let proposal_id = change_folder.rsplit('/').next().unwrap_or("");
     let mut diagnostics = Vec::new();
-    for artifact in &schema.artifacts {
+    for artifact in &structure.artifacts {
         if !artifact.required {
             continue;
         }
         // A file within a folder artifact exists only because someone
         // authored it; a root note also has to outgrow its scaffold
         // placeholder to count.
-        let layout = artifact_layout(artifact);
+        let layout = layout_for(structure, &artifact.class_id);
         let authored = documents.iter().any(|document| {
-            document.artifact_id == artifact.id
+            document.artifact_id == artifact.class_id
                 && match layout {
-                    ArtifactLayout::Note(_) => {
+                    Some(ArtifactLayout::Note(_)) | None => {
                         note_has_authored_content(&document.content)
                     },
-                    ArtifactLayout::Folder(_) => true,
+                    Some(ArtifactLayout::Folder(_)) => true,
                 }
         });
         if authored {
             continue;
         }
-        let note = match layout {
-            ArtifactLayout::Note(stem) => format!("{change_folder}/{stem}.md"),
-            ArtifactLayout::Folder(folder) => {
-                format!("{change_folder}/{folder}/")
+        let note = match layout_for(structure, &artifact.class_id) {
+            Some(ArtifactLayout::Note(stem)) => {
+                match crate::structure_binding::resolve_notebook_segment(
+                    &stem,
+                    proposal_id,
+                ) {
+                    Ok(note) => format!("{change_folder}/{note}.md"),
+                    Err(_) => format!("{change_folder}/{stem}.md"),
+                }
             },
+            Some(ArtifactLayout::Folder(folder)) => {
+                match crate::structure_binding::resolve_notebook_segment(
+                    &folder,
+                    proposal_id,
+                ) {
+                    Ok(directory) => {
+                        format!("{change_folder}/{directory}/")
+                    },
+                    Err(_) => format!("{change_folder}/{folder}/"),
+                }
+            },
+            None => format!("{change_folder}/{}.md", artifact.class_id),
         };
         diagnostics.push(Diagnostic {
             note,
-            artifact_id: artifact.id.clone(),
+            artifact_id: artifact.class_id.clone(),
             line: None,
             message: "required artifact has no authored content".to_string(),
         });
     }
     for document in documents {
-        let Some(artifact) = schema.artifact(&document.artifact_id) else {
+        let Some((_, part)) = artifact_pair(structure, &document.artifact_id)
+        else {
             continue;
         };
-        if artifact.grammar != Some(ArtifactGrammar::DeltaSpecification) {
+        if part.mode != PartMode::Differential {
             continue;
         }
         // A scaffolded root note awaiting authorship is already covered
         // by the required-artifact rule; a file within a folder artifact
         // exists only because someone authored it, so it always faces
-        // the grammar.
-        let authored = match artifact_layout(artifact) {
+        // the grammar. The layout comes from the paired part, never
+        // from content.
+        let authored = match part_layout(part) {
             ArtifactLayout::Note(_) => {
                 note_has_authored_content(&document.content)
             },
@@ -164,11 +188,14 @@ pub fn validate_change(
     }
 
     // Structural checks: H1 heading presence and required sections.
+    // Section requirements come from the artifact's contract.
     for document in documents {
-        let Some(artifact) = schema.artifact(&document.artifact_id) else {
+        let Some((artifact, part)) =
+            artifact_pair(structure, &document.artifact_id)
+        else {
             continue;
         };
-        let authored = match artifact_layout(artifact) {
+        let authored = match part_layout(part) {
             ArtifactLayout::Note(_) => {
                 note_has_authored_content(&document.content)
             },
@@ -184,7 +211,10 @@ pub fn validate_change(
                 "document has no H1 heading".to_string(),
             ));
         }
-        for section in &artifact.required_sections {
+        let required_sections = contract_for(structure, &artifact.contract)
+            .map(|contract| contract.arguments.require.clone())
+            .unwrap_or_default();
+        for section in &required_sections {
             if !has_h2_section(&document.content, section) {
                 diagnostics.push(document_diagnostic(
                     document,

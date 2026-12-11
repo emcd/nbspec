@@ -1,17 +1,40 @@
 name = "nbspec-default"
 version = 1
 description = """
-nbspec default workflow - notebook-resident proposal, delta \
-specifications, designs, and reserved decisions; no tasks artifact \
-(the work todo note is the live execution record)"""
+nbspec default structure - product default detail (not framework
+architecture): proposal, differential specifications, integral designs,
+and reserved decisions; no tasks artifact (the work todo note is the
+live execution record)"""
+
+[[contracts]]
+id = "proposal-contract"
+interpretation = "proposal"
+severity = "advisory"
+
+[contracts.arguments]
+require = ["Why"]
+
+[[contracts]]
+id = "spec-contract"
+interpretation = "delta-specification"
+severity = "advisory"
+
+[[contracts]]
+id = "design-contract"
+interpretation = "design-note"
+severity = "advisory"
+
+[[contracts]]
+id = "decision-contract"
+interpretation = "decision-record"
+severity = "advisory"
 
 [[artifacts]]
-id = "proposal"
-generates = "proposal.md"
-description = "Proposal note outlining why the change is needed"
-requires = []
+class-id = "proposal"
+source = "proposal"
+contract = "proposal-contract"
 required = true
-required_sections = ["Why"]
+description = "Proposal note outlining why the change is needed"
 instruction = """
 Write the proposal note that establishes WHY this change is needed.
 
@@ -23,27 +46,25 @@ Sections:
 - **Capabilities**: Which specifications will be created or modified.
   New capabilities each become a specification note under
   `specifications/<name>`; use kebab-case names. Modified
-  capabilities need a delta specification against the existing
+  capabilities need a differential specification against the existing
   document under the repository's specifications directory.
-- **Impact**: Affected code, APIs, dependencies, or systems.
 
 Keep it concise. Focus on the "why", not the "how" - implementation
 detail belongs in a design note.
 """
 
 [[artifacts]]
-id = "specifications"
-generates = "specifications/**/*.md"
-target = "documentation/specifications"
-description = "Delta specifications defining what the system should do"
+class-id = "specifications"
+source = "specifications"
+contract = "spec-contract"
 requires = ["proposal"]
 required = true
-grammar = "delta-specification"
+description = "Differential specifications defining what the system should do"
 instruction = """
 Write one specification note per capability listed in the proposal,
 under the change's `specifications/<capability>` folder.
 
-Delta operations (use ## headers):
+Differential operations (use ## headers):
 - **ADDED Requirements**: new capabilities
 - **MODIFIED Requirements**: changed behavior - include the FULL
   updated requirement block
@@ -51,7 +72,7 @@ Delta operations (use ## headers):
   and **Migration**
 - **RENAMED Requirements**: name changes only - use FROM:/TO: format
 
-Format requirements:
+Storage requirements:
 - Each requirement: `### Requirement: <name>` followed by normative
   text using SHALL or MUST (avoid should/may).
 - Each scenario: `#### Scenario: <name>` with WHEN/THEN bullets.
@@ -62,12 +83,15 @@ Specifications should be testable - each scenario is a potential
 test case.
 """
 
+[artifacts.storage]
+location = "documentation/specifications/{artifact-id}.md"
+
 [[artifacts]]
-id = "designs"
-generates = "designs/**/*.md"
-target = "documentation/designs"
-description = "Technical design notes with implementation decisions"
+class-id = "designs"
+source = "designs"
+contract = "design-contract"
 requires = ["proposal"]
+description = "Technical design notes with implementation decisions"
 instruction = """
 Write design notes under the change's `designs/<name>` folder when
 the change is cross-cutting, introduces dependencies or new
@@ -86,14 +110,60 @@ Sections:
 Focus on architecture and approach, not line-by-line implementation.
 """
 
+[artifacts.storage]
+location = "documentation/designs/{artifact-id}.md"
+
 [[artifacts]]
-id = "decisions"
-generates = "decisions/**/*.md"
-target = "documentation/decisions"
-description = "Architecture decision records (reserved; authoring workflow deferred)"
+class-id = "decisions"
+source = "decisions"
+contract = "decision-contract"
 requires = ["proposal"]
+description = "Architecture decision records (reserved; authoring workflow deferred)"
 instruction = """
 Reserved namespace for architecture decision records. The ADR
 authoring workflow is deferred to a later change; do not author
 decision notes yet.
 """
+
+[artifacts.storage]
+location = "documentation/decisions/{artifact-id}.md"
+
+[[proposal-parts]]
+class-id = "proposal"
+contract = "proposal-contract"
+mode = "integral"
+template = "proposal"
+omissible = false
+
+[proposal-parts.storage]
+location = "proposal.md"
+
+[[proposal-parts]]
+class-id = "specifications"
+contract = "spec-contract"
+mode = "differential"
+template = "specifications"
+omissible = false
+
+[proposal-parts.storage]
+location = "specifications/{artifact-id}.md"
+
+[[proposal-parts]]
+class-id = "designs"
+contract = "design-contract"
+mode = "integral"
+template = "designs"
+omissible = true
+
+[proposal-parts.storage]
+location = "designs/{artifact-id}.md"
+
+[[proposal-parts]]
+class-id = "decisions"
+contract = "decision-contract"
+mode = "integral"
+template = "decisions"
+omissible = true
+
+[proposal-parts.storage]
+location = "decisions/{artifact-id}.md"

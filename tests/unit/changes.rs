@@ -1,10 +1,12 @@
 use nbspec::changes::{
-    ArtifactLayout, ChangeError, ChangeMetadata, ChangeStatus,
-    artifact_layout, change_folder, first_h1_title, has_h2_section,
-    namespace_folders, namespace_notes, parse_meta_note, render_meta_note,
-    validate_change_id,
+    ChangeError, ChangeMetadata, ChangeStatus, change_folder, first_h1_title,
+    has_h2_section, parse_meta_note, render_meta_note, validate_change_id,
 };
-use nbspec::schemata::default_schema;
+use nbspec::structure_layout::{
+    ArtifactLayout, artifact_pair, layout_for, namespace_folders,
+    namespace_notes, part_layout,
+};
+use nbspec::structures::default_structure;
 
 #[test]
 fn change_ids_must_be_kebab_case() {
@@ -31,24 +33,32 @@ fn change_folder_lives_under_proposals() {
 }
 
 #[test]
-fn artifact_layouts_derive_from_generates_paths() {
-    let schema = default_schema();
+fn artifact_layouts_derive_from_part_templates() {
+    let structure = default_structure();
+    let (_, proposal) = artifact_pair(&structure, "proposal").unwrap();
     assert_eq!(
-        artifact_layout(schema.artifact("proposal").unwrap()),
+        part_layout(proposal),
         ArtifactLayout::Note("proposal".to_string())
     );
     assert_eq!(
-        artifact_layout(schema.artifact("specifications").unwrap()),
-        ArtifactLayout::Folder("specifications".to_string())
+        layout_for(&structure, "proposal"),
+        Some(ArtifactLayout::Note("proposal".to_string()))
+    );
+    assert_eq!(
+        layout_for(&structure, "specifications"),
+        Some(ArtifactLayout::Folder("specifications".to_string()))
     );
 }
 
 #[test]
-fn default_schema_namespace_has_expected_shape() {
-    let schema = default_schema();
-    assert_eq!(namespace_notes(&schema), vec!["proposal"]);
+fn default_structure_namespace_has_expected_shape() {
+    let structure = default_structure();
     assert_eq!(
-        namespace_folders(&schema),
+        namespace_notes(&structure, "demo").unwrap(),
+        vec!["proposal"]
+    );
+    assert_eq!(
+        namespace_folders(&structure, "demo").unwrap(),
         vec!["specifications", "designs", "decisions"]
     );
 }

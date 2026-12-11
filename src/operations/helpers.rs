@@ -2,10 +2,7 @@ use std::path::Path;
 
 use nb_api::{NbError, ShowNote};
 
-use crate::changes::{
-    ArtifactLayout, artifact_layout, note_has_authored_content,
-};
-use crate::schemata::WorkflowSchema;
+use crate::changes::note_has_authored_content;
 use crate::worknotes::WorkChecklist;
 
 use super::OperationError;
@@ -262,18 +259,22 @@ pub(crate) fn render_work_checklist(checklist: &WorkChecklist) -> String {
 
 /// Reports whether an artifact has authored content: notes must have
 /// body content beyond their placeholder, folders must contain notes.
+/// The layout comes from the artifact's declared pairing, never from
+/// content.
 pub(crate) async fn artifact_has_content(
     client: &nb_api::NbClient,
     folder: &str,
-    schema: &WorkflowSchema,
+    structure: &crate::structures::Structure,
     artifact_id: &str,
     notebook: Option<&str>,
 ) -> Result<bool, String> {
-    let Some(artifact) = schema.artifact(artifact_id) else {
+    let Some(layout) =
+        crate::structure_layout::layout_for(structure, artifact_id)
+    else {
         return Ok(false);
     };
-    match artifact_layout(artifact) {
-        ArtifactLayout::Note(note) => {
+    match layout {
+        crate::structure_layout::ArtifactLayout::Note(note) => {
             let selector = format!("{folder}/{note}.md");
             let content = client
                 .show_note(&selector, notebook)
@@ -281,7 +282,7 @@ pub(crate) async fn artifact_has_content(
                 .and_then(|show| show_note_body(&show));
             classify_note_content(content, &selector)
         },
-        ArtifactLayout::Folder(subfolder) => {
+        crate::structure_layout::ArtifactLayout::Folder(subfolder) => {
             let listing = folder_listing(
                 client,
                 &format!("{folder}/{subfolder}"),
@@ -295,12 +296,14 @@ pub(crate) async fn artifact_has_content(
 
 // ── metadata / configuration helpers (used by display) ──────────────
 
-pub(crate) fn schema_for(
+/// Resolves the live structure for a change's metadata: the binding
+/// source for notebook paths, artifact targets, and display status.
+pub(crate) fn structure_for(
     metadata: &crate::changes::ChangeMetadata,
-) -> Result<WorkflowSchema, OperationError> {
+) -> Result<crate::structures::Structure, OperationError> {
     let configuration =
         crate::configuration::load_configuration(&project_root())?;
-    Ok(crate::schemata::resolve_schema(
+    Ok(crate::structures::resolve_structure(
         Some(&metadata.schema),
         &configuration,
     )?)
@@ -311,10 +314,10 @@ pub(crate) fn metadata_summary(
 ) -> String {
     let title = metadata.title.as_deref().unwrap_or("(untitled)");
     format!(
-        "Change: {id}\nTitle: {title}\nStatus: {status}\nSchema: {schema}\nNotebook: {notebook}\nUpdated: {updated}\n",
+        "Change: {id}\nTitle: {title}\nStatus: {status}\nStructure: {structure}\nNotebook: {notebook}\nUpdated: {updated}\n",
         id = metadata.change_id,
         status = metadata.status,
-        schema = metadata.schema,
+        structure = metadata.schema,
         notebook = metadata.notebook,
         updated = metadata.updated_at,
     )

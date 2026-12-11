@@ -3,28 +3,32 @@
 //! Merge is the only nbspec operation that writes to the repository
 //! working tree, and it never creates git commits. It runs in two
 //! phases: planning inspects every merge target and collects every
-//! refusal — incoherent deltas, dangling names, hand-edited targets,
+//! refusal — incoherent deltas, dangling names, mismatched pairings,
+//! unresolvable bindings, dangling addresses, hand-edited targets,
 //! unmanaged files, foreign-owned documents that drifted — and only a
 //! violation-free plan executes, so a refused merge writes nothing.
-//! Documents carrying delta operations apply surgically against
-//! their targets (see `delta_apply`); notes without delta sections
-//! write whole. `--force` overrides target-state refusals (drift,
-//! unmanaged, foreign ownership) but never delta incoherence,
-//! dangling names, or non-file occupants. `--force` adopts an
-//! unmanaged surgical base only when it holds addressable
-//! requirement blocks, and resolves `ADDED` collisions against
-//! drifted text delta-wins; hash-valid collisions refuse regardless.
+//! Documents declare integral or differential mode through
+//! their structure binding (see `structures`); differential notes
+//! apply surgically against their targets (see `delta_apply`), while
+//! integral notes materialize whole and empty deltas warn and
+//! write nothing, never falling back to whole-write. `--force`
+//! overrides target-state refusals (drift, unmanaged, foreign
+//! ownership) but never delta incoherence, dangling names,
+//! mismatched pairings, unresolvable bindings, dangling addresses,
+//! or non-file occupants. `--force` adopts an unmanaged surgical
+//! base only when it holds addressable requirement blocks, and
+//! resolves `ADDED` collisions against drifted text delta-wins;
+//! hash-valid collisions refuse regardless.
 
 use std::path::{Path, PathBuf};
 
 use thiserror::Error;
 
 pub use crate::delta_apply::MergeDiagnostic;
-use crate::delta_apply::{ApplyFailure, plan_delta_merge_with};
+use crate::delta_apply::plan_delta_merge_with_plan;
+use crate::extension::ExtensionFormat;
 pub use crate::extension::ExtensionRegistry;
-use crate::extension::{ExtensionFailure, ExtensionFormat};
-use crate::format::{Format, MarkdownFormat};
-use crate::grammar::parse_delta_specification;
+use crate::format::{DeltaPlan, MarkdownFormat, StorageFormat};
 use crate::provenance;
 use crate::rendering::RenderedDocument;
 
@@ -62,161 +66,7 @@ impl MergeError {
     }
 }
 
-/// One reason a merge target cannot be written.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Refusal {
-    /// Repository-relative merge target, forward-slash logical path.
-    pub target: String,
-    /// Why the target cannot be written.
-    pub reason: RefusalReason,
-}
-
-/// Classification of a merge refusal.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum RefusalReason {
-    /// The document's delta operations are incoherent (duplicates,
-    /// cross-section conflicts, unpaired renames): an authoring
-    /// error `--force` never overrides.
-    IncoherentDelta(String),
-    /// A delta operation cannot apply to the target (dangling name,
-    /// typo, collision, unparseable base, operation against an
-    /// absent target): a validation failure `--force` never
-    /// overrides. Only drift refusals below yield to `--force`.
-    DanglingDelta(String),
-    /// The target body no longer matches its provenance hash: hand
-    /// edits since the last merge.
-    Drifted,
-    /// A file exists at the target without a provenance header, so
-    /// nbspec did not write it.
-    Unmanaged,
-    /// The target belongs to a different change AND has drifted from
-    /// its recorded provenance. Clean-provenance foreign targets do
-    /// not refuse: they succeed by clean succession (see
-    /// [`MergeReport::successions`]).
-    ForeignDrifted(String),
-    /// A directory (or other non-file) occupies the target; nbspec
-    /// never removes such occupants, so `--force` cannot override.
-    NonFileTarget,
-    /// The review gate is unsatisfied. The payload describes the gate
-    /// state: no verdict, stale approval naming the bound hash,
-    /// outstanding revise, or unparseable verdict naming the note.
-    /// Policy, not integrity: `--force` overrides it, loudly.
-    ReviewGate(String),
-    /// A file in the repository has provenance naming a source note
-    /// in the current change, but its path no longer matches the
-    /// rendered target — typically because an H1 edit on a
-    /// timestamp-named note changed the materialization slug.
-    /// `--force` overrides (the old file remains and must be removed
-    /// manually).
-    StaleTarget {
-        source_note: String,
-        new_target: String,
-    },
-    /// Project settings register extensions (or select a parser)
-    /// without an explicit user trust grant. The project must be
-    /// named in the user-global `trusted_projects` allowlist, or
-    /// the registrations go. Never force-overridable.
-    UntrustedExtensions(Vec<String>),
-    /// A parser extension failed to execute (start, timeout,
-    /// malformed output, protocol mismatch, or unsuccessful exit).
-    /// Fail-closed: planning never applies unchecked structure.
-    ParserFailed {
-        extension: String,
-        failure: ExtensionFailure,
-    },
-    /// A validator extension failed to execute (start, timeout,
-    /// malformed output, protocol mismatch, or unsuccessful exit).
-    /// Fail-closed: a failed check never counts as passing, under
-    /// `--strict`, `--force`, or neither.
-    ValidatorFailed {
-        extension: String,
-        failure: ExtensionFailure,
-    },
-    /// One or more preflight diagnostics fired under `--strict`.
-    /// Strict promotes every preflight diagnostic to a planning-time
-    /// refusal before any write; `--force` never bypasses it.
-    StrictDiagnostics(Vec<MergeDiagnostic>),
-}
-
-impl std::fmt::Display for RefusalReason {
-    fn fmt(
-        &self,
-        formatter: &mut std::fmt::Formatter<'_>,
-    ) -> std::fmt::Result {
-        match self {
-            RefusalReason::IncoherentDelta(message) => write!(
-                formatter,
-                "incoherent delta operations: {message} (--force does not override)"
-            ),
-            RefusalReason::DanglingDelta(message) => write!(
-                formatter,
-                "delta operation cannot apply: {message} (--force does not override)"
-            ),
-            RefusalReason::Drifted => write!(
-                formatter,
-                "drifted since last merge (hand edits present); \
-                 rerun with --force to overwrite"
-            ),
-            RefusalReason::Unmanaged => write!(
-                formatter,
-                "an unmanaged file occupies the target (no nbspec \
-                 provenance); rerun with --force to overwrite"
-            ),
-            RefusalReason::ForeignDrifted(change_id) => write!(
-                formatter,
-                "owned by change {change_id} and drifted from its recorded \
-                 provenance; rerun with --force to take over"
-            ),
-            RefusalReason::NonFileTarget => write!(
-                formatter,
-                "a directory or other non-file occupies the target; \
-                 remove it manually (--force does not override)"
-            ),
-            RefusalReason::ReviewGate(state) => write!(
-                formatter,
-                "review gate unsatisfied: {state}; record an approving \
-                 verdict with nbspec review, or rerun with --force to \
-                 override the gate"
-            ),
-            RefusalReason::StaleTarget {
-                source_note,
-                new_target,
-            } => write!(
-                formatter,
-                "provenance names source note {source_note} but target moved \
-                 to {new_target} (H1-derived slug changed); remove this stale \
-                 file or rerun with --force to proceed"
-            ),
-            RefusalReason::StrictDiagnostics(diagnostics) => {
-                let detail = diagnostics
-                    .iter()
-                    .map(|diagnostic| {
-                        format!("[{}] {}", diagnostic.code, diagnostic.message)
-                    })
-                    .collect::<Vec<_>>()
-                    .join("; ");
-                write!(
-                    formatter,
-                    "strict mode refuses {count} preflight diagnostic(s): {detail} (--force does not override strict)",
-                    count = diagnostics.len(),
-                )
-            },
-            RefusalReason::UntrustedExtensions(names) => write!(
-                formatter,
-                "project settings register extension(s) {} without an explicit user trust grant; name this project in user-global trusted_projects to run them, or remove the registrations (--force does not override)",
-                names.join(", ")
-            ),
-            RefusalReason::ParserFailed { extension, failure } => write!(
-                formatter,
-                "parser extension {extension} failed ({failure}); planning never applies unchecked structure (--force does not override)"
-            ),
-            RefusalReason::ValidatorFailed { extension, failure } => write!(
-                formatter,
-                "validator extension {extension} failed ({failure}); a failed check never passes (--force and non-strict mode do not override)"
-            ),
-        }
-    }
-}
+pub use crate::merge_refusals::{Refusal, RefusalReason};
 
 fn format_refusals(refusals: &[Refusal]) -> String {
     refusals
@@ -273,125 +123,36 @@ pub struct MergeReport {
     pub diagnostics: Vec<MergeDiagnostic>,
 }
 
-/// Planned durable body for one rendered document: whole-write for
-/// notes without delta sections (status quo), surgical application
-/// for every note carrying `ADDED` / `MODIFIED` / `REMOVED` /
-/// `RENAMED` sections — including `ADDED`-only notes, whose blocks
-/// append, no-op when identical, or refuse when differing.
-pub(crate) struct PlannedDoc {
-    /// Durable body to compare, stamp, and write.
-    pub(crate) new_body: String,
-    /// Non-blocking diagnostics for merge reporting.
-    pub(crate) warnings: Vec<String>,
-    /// Typed preflight diagnostics with codes and identity.
-    pub(crate) diagnostics: Vec<MergeDiagnostic>,
-    /// True when no effective operation remains: warn, write nothing.
-    pub(crate) skipped: bool,
-}
-
-/// Plans one document's durable body against an already-read target.
-/// Any delta-section presence switches from whole-write to surgical
-/// application; planning failures map to the never-force-overridable
-/// refusal kinds.
-pub(crate) fn plan_document_body(
-    document: &RenderedDocument,
-    target_path: &str,
-    target: &TargetRead,
-    overwrite_collisions: bool,
-    format: &dyn Format,
-) -> Result<PlannedDoc, RefusalReason> {
-    let surgical = format.has_delta_content(&document.content);
-    if !surgical {
-        return Ok(PlannedDoc {
-            new_body: document.content.clone(),
-            warnings: Vec::new(),
-            diagnostics: Vec::new(),
-            skipped: false,
-        });
-    }
-    let target_body = match target {
-        // Surgical application works on the split body part, never
-        // the provenance header: the rebuilt body is re-stamped on
-        // write, so planning over the header would double-stamp and
-        // misalign every span. Unmanaged content splits to itself.
-        TargetRead::Body(content) => {
-            Some(provenance::split_document(content).1)
-        },
-        TargetRead::Absent | TargetRead::NonFile => None,
-    };
-    let fallback = target_path
-        .rsplit('/')
-        .next()
-        .and_then(|file| file.strip_suffix(".md"))
-        .unwrap_or(target_path);
-    match plan_delta_merge_with(
-        format,
-        &document.content,
-        target_body,
-        fallback,
-        overwrite_collisions,
-    ) {
-        Ok(applied) => {
-            let mut diagnostics = applied.diagnostics;
-            for diagnostic in &mut diagnostics {
-                if diagnostic.target.is_none() {
-                    diagnostic.target = Some(target_path.to_string());
-                }
-            }
-            Ok(PlannedDoc {
-                new_body: applied.body,
-                warnings: applied.warnings,
-                diagnostics,
-                skipped: applied.skipped,
-            })
-        },
-        Err(failure) => Err(match failure {
-            ApplyFailure::Incoherent(message) => {
-                RefusalReason::IncoherentDelta(message)
-            },
-            ApplyFailure::Dangling(message) => {
-                RefusalReason::DanglingDelta(message)
-            },
-            // Extension failures surface only from the selected
-            // parser (native parsing is infallible), so the plan
-            // path always attributes to a parser.
-            ApplyFailure::Extension(named) => RefusalReason::ParserFailed {
-                extension: named.extension,
-                failure: named.failure,
-            },
-        }),
-    }
-}
-
-/// Reports whether a document carries delta sections (surgical
-/// path) or plain content (whole-write path).
-pub(crate) fn is_surgical_document(document: &RenderedDocument) -> bool {
-    let presence = parse_delta_specification(&document.content).presence;
-    presence.added || presence.modified || presence.removed || presence.renamed
-}
+pub(crate) use crate::merge_plan::{
+    BoundPlan, PlannedDoc, bind_parser, check_invocation, check_with_contract,
+    delta_addresses, finish_planned, map_apply_failure,
+    plan_document_body_with_mode,
+};
 
 /// Transfers a change's durable documents to their merge targets,
 /// stamped with provenance. Plans first — collecting every refusal
 /// across every target — and writes only when the whole plan is
 /// clean, so a refused merge modifies nothing. When `strict` is set,
-/// every preflight diagnostic promotes to a planning-time refusal
-/// before any write; `--force` never bypasses that gate.
+/// every advisory preflight diagnostic promotes to a planning-time
+/// refusal before any write; `--force` never bypasses that gate.
 ///
-/// Enabled validators from `extensions` check each planned output
-/// before writes: findings join the report as advisory diagnostics
-/// (promoted under `strict` like any preflight diagnostic), while
-/// any execution failure refuses fail-closed.
+/// Only the validator bound to each document's artifact contract runs
+/// against its planned merged output, with the contract's severity:
+/// advisory findings report as diagnostics (promoted under `strict`),
+/// while a refusal-severity contract refuses without any flag and is
+/// never demoted. Structural-only contracts run no extension and
+/// need no trust grant.
 ///
 /// # Errors
 ///
 /// Returns [`MergeError::Refused`] listing every violating target,
 /// and [`MergeError::Io`] on read or write failures.
-/// `extensions` carries the third-party registry: validators run
-/// against every planned output, parsers back future non-native
-/// formats. The parameter count follows the established planning
-/// signature (documents, root, change, notebook, gate, force,
-/// strict); a struct would churn every planning call site for no
-/// behavior gain.
+/// `extensions` carries the third-party registry: contract-bound
+/// validators check planned outputs, registered parsers back
+/// non-native storage formats. The parameter count follows the
+/// established planning signature (documents, root, change, notebook,
+/// gate, force, strict); a struct would churn every planning call
+/// site for no behavior gain.
 #[allow(clippy::too_many_arguments)]
 pub fn merge_documents(
     documents: &[RenderedDocument],
@@ -402,6 +163,63 @@ pub fn merge_documents(
     force: bool,
     strict: bool,
     extensions: &ExtensionRegistry,
+) -> Result<MergeReport, MergeError> {
+    // Legacy planning entry point: the embedded default structure
+    // with an ungranted trust snapshot. Production merge planning
+    // calls `merge_documents_with_structure` with the resolved
+    // structure and a preflight trust snapshot; this wrapper keeps
+    // the established call shape for default-path unit coverage.
+    let trust = crate::structure_binding::TrustSnapshot {
+        granted: false,
+        project_root: project_root
+            .canonicalize()
+            .unwrap_or_else(|_| project_root.to_path_buf()),
+    };
+    let structure = crate::structures::default_structure();
+    merge_documents_with_structure(
+        documents,
+        project_root,
+        change_id,
+        notebook,
+        review_gate_state,
+        force,
+        strict,
+        extensions,
+        &structure,
+        &trust,
+    )
+}
+
+/// Names every delta operation's block address in one parsed plan:
+/// added and modified units, removed names, and both rename sides.
+/// Transfers a change's durable documents under an explicit structure
+/// and trust snapshot: the production merge path. Resolves in two
+/// phases. Phase one (preflight) binds every document — pairing,
+/// resolved target equality, storage parser, contract validator, and
+/// the canonical user-global grant — with zero extension launches;
+/// any preflight refusal returns before the first launch, so a later
+/// denied binding means zero launches even when an earlier document
+/// selects an authorized extension. Phase two plans and executes
+/// against those bindings: declared modes govern (never sniffed),
+/// addresses validate on the same parsed plan that applies, and only
+/// the bound validator checks each planned output.
+///
+/// # Errors
+///
+/// Returns [`MergeError::Refused`] listing every violating target,
+/// and [`MergeError::Io`] on read or write failures.
+#[allow(clippy::too_many_arguments)]
+pub fn merge_documents_with_structure(
+    documents: &[RenderedDocument],
+    project_root: &Path,
+    change_id: &str,
+    notebook: &str,
+    review_gate_state: Option<&str>,
+    force: bool,
+    strict: bool,
+    extensions: &ExtensionRegistry,
+    structure: &crate::structures::Structure,
+    trust: &crate::structure_binding::TrustSnapshot,
 ) -> Result<MergeReport, MergeError> {
     let mut refusals = Vec::new();
     let mut writes: Vec<(String, String)> = Vec::new();
@@ -424,61 +242,380 @@ pub fn merge_documents(
     } else {
         refusals.extend(stale);
     }
-    // Format resolution: native Markdown unless user configuration
-    // names a registered third-party parser. Unknown names refuse
-    // fail-closed before any planning.
-    let markdown = MarkdownFormat;
-    let override_format: Option<ExtensionFormat> =
-        match &extensions.default_format {
-            None => None,
-            Some(name) => match extensions.parsers.get(name) {
-                Some(parser) => Some(ExtensionFormat::new(parser)),
-                None => {
-                    return Err(MergeError::Refused {
-                        refusals: vec![Refusal {
-                            target: change_id.to_string(),
-                            reason: RefusalReason::ParserFailed {
-                                extension: name.clone(),
-                                failure: ExtensionFailure::Start(
-                                    "not registered".to_string(),
-                                ),
-                            },
-                        }],
-                    });
-                },
-            },
-        };
+    // Phase one — preflight: every binding resolves before the first
+    // launch. Binding, target-equality, parser, validator, and trust
+    // failures all refuse here with no writes and no launches. Parser
+    // selection comes only from structure bindings; native Markdown
+    // is the default when no binding names a driver.
+    let mut bound: Vec<BoundPlan<'_>> = Vec::new();
     for document in documents {
-        let Some(target_path) = &document.target_path else {
-            continue;
+        let target_path = document.target_path.clone();
+        // Refusals name the durable target when one exists, else the
+        // rendered tree path.
+        let target_label: &str =
+            target_path.as_deref().unwrap_or(&document.tree_path);
+        let (artifact, part, contract) =
+            match crate::structure_binding::resolve_doc_binding(
+                structure,
+                &document.artifact_id,
+            ) {
+                Ok(binding) => binding,
+                Err(crate::structures::StructureError::MismatchedPairing(
+                    message,
+                )) => {
+                    refusals.push(Refusal {
+                        target: target_label.to_string(),
+                        reason: RefusalReason::MismatchedPairing(message),
+                    });
+                    continue;
+                },
+                Err(error) => {
+                    refusals.push(Refusal {
+                        target: target_label.to_string(),
+                        reason: RefusalReason::UnresolvableBinding(
+                            error.to_string(),
+                        ),
+                    });
+                    continue;
+                },
+            };
+        // Single binding site: the resolved storage location must
+        // equal the rendered target, or the plan would write through
+        // two inconsistent sources. Archive-only documents have no
+        // durable target to check.
+        if let Some(target) = target_path.as_deref() {
+            match crate::structure_binding::resolve_artifact_target(
+                structure,
+                &document.artifact_id,
+                change_id,
+                &document.tree_path,
+            ) {
+                Ok(expected) if expected == target => {},
+                Ok(expected) => {
+                    refusals.push(Refusal {
+                        target: target_label.to_string(),
+                        reason: RefusalReason::UnresolvableBinding(format!(
+                            "binding resolves to {expected:?} but the \
+                             rendered target is {target:?}"
+                        )),
+                    });
+                    continue;
+                },
+                Err(error) => {
+                    refusals.push(Refusal {
+                        target: target_label.to_string(),
+                        reason: RefusalReason::UnresolvableBinding(
+                            error.to_string(),
+                        ),
+                    });
+                    continue;
+                },
+            }
+        }
+        // Storage selection with independent effective arguments per
+        // side: the delta parses with the part side's configuration and
+        // the target reads with the artifact side's. Named profiles
+        // bundle a driver with its arguments; explicit values beat
+        // profile values within a side. Both sides naming different
+        // drivers refuses fail-closed: units cannot reconcile across
+        // drivers.
+        let (artifact_driver, artifact_args) = match artifact {
+            Some(artifact) => {
+                match crate::structure_binding::resolve_artifact_storage(
+                    structure, artifact,
+                ) {
+                    Ok(selection) => selection,
+                    Err(error) => {
+                        refusals.push(Refusal {
+                            target: target_label.to_string(),
+                            reason: RefusalReason::UnresolvableBinding(
+                                error.to_string(),
+                            ),
+                        });
+                        continue;
+                    },
+                }
+            },
+            None => (None, std::collections::HashMap::new()),
         };
-        let format: &dyn Format = override_format
-            .as_ref()
-            .map(|format| format as &dyn Format)
-            .unwrap_or(&markdown);
-        let target = read_target_body(project_root, target_path)?;
-        if matches!(target, TargetRead::NonFile) {
+        let (part_driver, part_args) =
+            match crate::structure_binding::resolve_part_storage(
+                structure, part,
+            ) {
+                Ok(selection) => selection,
+                Err(error) => {
+                    refusals.push(Refusal {
+                        target: target_label.to_string(),
+                        reason: RefusalReason::UnresolvableBinding(
+                            error.to_string(),
+                        ),
+                    });
+                    continue;
+                },
+            };
+        if let (Some(first), Some(second)) = (&artifact_driver, &part_driver)
+            && first != second
+        {
             refusals.push(Refusal {
-                target: target_path.clone(),
-                reason: RefusalReason::NonFileTarget,
+                target: target_label.to_string(),
+                reason: RefusalReason::UnresolvableBinding(format!(
+                    "artifact and part select different storage drivers                      ({first} vs {second}); dual-format planning is not                      supported"
+                )),
             });
             continue;
         }
-        // Coherence before state: target-independent authoring
-        // errors refuse before drift, succession, or force are
-        // consulted, so authors fix the note first.
-        if format.has_delta_content(&document.content)
-            && let Err(failure) =
+        let Some(parser_delta) = bind_parser(
+            extensions,
+            trust,
+            part_driver,
+            &part_args,
+            target_label,
+            &mut refusals,
+        ) else {
+            continue;
+        };
+        let Some(parser_target) = bind_parser(
+            extensions,
+            trust,
+            artifact_driver,
+            &artifact_args,
+            target_label,
+            &mut refusals,
+        ) else {
+            continue;
+        };
+        // Contract validator: only the bound validator may run, and
+        // only under the canonical user-global grant. A missing
+        // registration is a configuration error; a missing grant is a
+        // trust refusal. Structural-only contracts need neither. The
+        // effective invocation carries the contract's validator
+        // arguments as documented invocation arguments.
+        let validator = match contract.validator.as_deref() {
+            None => None,
+            Some(name) => match extensions
+                .validators
+                .iter()
+                .find(|validator| validator.name == name)
+            {
+                Some(registered) => {
+                    if !trust.granted {
+                        refusals.push(Refusal {
+                            target: target_label.to_string(),
+                            reason: RefusalReason::UntrustedExtensions(vec![
+                                format!("validator {name}"),
+                            ]),
+                        });
+                        continue;
+                    }
+                    let mut effective = registered.clone();
+                    effective.command = crate::extension::resolve_invocation(
+                        &registered.command,
+                        &contract.arguments.extra,
+                    );
+                    if check_invocation(
+                        "validator",
+                        name,
+                        &effective.command,
+                        target_label,
+                        &mut refusals,
+                    ) {
+                        continue;
+                    }
+                    Some(effective)
+                },
+                None => {
+                    refusals.push(Refusal {
+                        target: target_label.to_string(),
+                        reason: RefusalReason::UnresolvableBinding(format!(
+                            "contract {} names validator {name}, \
+                                 which is not registered",
+                            contract.id
+                        )),
+                    });
+                    continue;
+                },
+            },
+        };
+        // Coherence is launch-free for every driver (third-party
+        // formats delegate text checks to Markdown): authoring errors
+        // refuse here, before any extension in the whole run launches.
+        // Parsing may launch a selected parser, so it stays in phase
+        // two; binding, trust, registration, invocation-shape, and
+        // coherence failures all land before the first launch.
+        if part.mode == crate::structures::PartMode::Differential {
+            let native = MarkdownFormat;
+            let extension = parser_delta.as_ref().map(ExtensionFormat::new);
+            let format: &dyn StorageFormat = match &extension {
+                Some(bound) => bound,
+                None => &native,
+            };
+            if let Err(failure) =
                 crate::delta_apply::check_delta_coherence_with(
                     format,
                     &document.content,
                 )
-        {
+            {
+                refusals.push(Refusal {
+                    target: target_label.to_string(),
+                    reason: RefusalReason::IncoherentDelta(failure.message()),
+                });
+                continue;
+            }
+            // Native differentials declare operations with Markdown
+            // section headers (format semantics, not a mode probe):
+            // a note carrying no operation declaration is an
+            // authoring error and refuses. Third-party drivers
+            // define their own declaration semantics through
+            // parse_delta, so this launch-free Markdown probe
+            // applies to native documents only. Genuinely declared
+            // differentials with no effective operations stay on
+            // the warn-and-skip path in phase two.
+            if parser_delta.is_none()
+                && let Some(message) =
+                    MarkdownFormat::differential_declaration_diagnostic(
+                        &document.content,
+                    )
+            {
+                refusals.push(Refusal {
+                    target: target_label.to_string(),
+                    reason: RefusalReason::IncoherentDelta(message),
+                });
+                continue;
+            }
+        }
+        bound.push(BoundPlan {
+            document,
+            target_path: target_path.clone(),
+            mode: part.mode,
+            contract,
+            parser_delta,
+            parser_target,
+            validator,
+        });
+    }
+    if !refusals.is_empty() {
+        return Err(MergeError::Refused { refusals });
+    }
+    // Phase two — plan and execute against the preflight bindings.
+    // Each side parses with its own effective invocation; the delta
+    // side drives planning while the artifact side reads the target.
+    for bound in &bound {
+        let document = bound.document;
+        // The planning parsers are the preflight-resolved effective
+        // invocations (registered commands plus resolved arguments) or
+        // native Markdown; nothing here re-resolves or launches.
+        let native = MarkdownFormat;
+        let extension_delta =
+            bound.parser_delta.as_ref().map(ExtensionFormat::new);
+        let format: &dyn StorageFormat = match &extension_delta {
+            Some(bound) => bound,
+            None => &native,
+        };
+        let extension_target =
+            bound.parser_target.as_ref().map(ExtensionFormat::new);
+        let target_format: &dyn StorageFormat = match &extension_target {
+            Some(bound) => bound,
+            None => &native,
+        };
+        let Some(target_path) = bound.target_path.as_deref() else {
+            // Archive-only documents never write, but a bound
+            // validator still checks their content before the archive
+            // publishes: structural-only routes need nothing, bound
+            // validators run under the preflight-snapped grant.
+            if bound.validator.is_some() {
+                match check_with_contract(
+                    bound.validator.as_ref(),
+                    bound.contract,
+                    &document.content,
+                    strict,
+                ) {
+                    Ok(diagnostics) => {
+                        report.diagnostics.extend(diagnostics);
+                    },
+                    Err(reason) => {
+                        refusals.push(Refusal {
+                            target: document.tree_path.clone(),
+                            reason,
+                        });
+                    },
+                }
+            }
+            continue;
+        };
+        let target = read_target_body(project_root, target_path)?;
+        if matches!(target, TargetRead::NonFile) {
             refusals.push(Refusal {
-                target: target_path.clone(),
-                reason: RefusalReason::IncoherentDelta(failure.message()),
+                target: target_path.to_string(),
+                reason: RefusalReason::NonFileTarget,
             });
             continue;
+        }
+        // Declared mode alone governs: differential documents always
+        // parse through the bound driver — coherence, parsing, and
+        // address validation run with no content sniffing. A declared
+        // whole part carrying delta-shaped prose is carried as content,
+        // never parsed for operations.
+        let surgical = bound.mode == crate::structures::PartMode::Differential;
+        let mut parsed: Option<DeltaPlan> = None;
+        if surgical {
+            // Coherence already refused in phase one (launch-free for
+            // every driver); this phase parses once and applies from
+            // that same plan. A parse failure refuses here.
+            let plan = match format.parse_delta(&document.content) {
+                Ok(plan) => plan,
+                Err(named) => {
+                    refusals.push(Refusal {
+                        target: target_path.to_string(),
+                        reason: RefusalReason::ParserFailed {
+                            extension: named.extension,
+                            failure: named.failure,
+                        },
+                    });
+                    continue;
+                },
+            };
+            // Native backstop: preflight already refused undeclared
+            // native differentials, but a second gate here keeps
+            // direct planning paths consistent. Third-party
+            // emptiness stays on the warn-and-skip path below.
+            if bound.parser_delta.is_none()
+                && let Some(message) =
+                    MarkdownFormat::differential_declaration_diagnostic(
+                        &document.content,
+                    )
+            {
+                refusals.push(Refusal {
+                    target: target_path.to_string(),
+                    reason: RefusalReason::IncoherentDelta(message),
+                });
+                continue;
+            }
+            // Contract addresses before state: a delta naming a
+            // section the applicable contract does not declare refuses
+            // with a dangling-address diagnostic before drift or
+            // succession. Addresses validate on this same parsed plan.
+            let mut address_failed = false;
+            for address in delta_addresses(&plan) {
+                if let Err(error) =
+                    crate::structure_binding::check_address_against_contract(
+                        bound.contract,
+                        &address,
+                    )
+                {
+                    refusals.push(Refusal {
+                        target: target_path.to_string(),
+                        reason: RefusalReason::DanglingAddress(
+                            error.to_string(),
+                        ),
+                    });
+                    address_failed = true;
+                    break;
+                }
+            }
+            if address_failed {
+                continue;
+            }
+            parsed = Some(plan);
         }
         // State before application: fix target state before hearing
         // about dangling names. Only the clean-proceed placeholder
@@ -490,7 +627,7 @@ pub fn merge_documents(
         };
         if state == TargetStatus::NonFile {
             refusals.push(Refusal {
-                target: target_path.clone(),
+                target: target_path.to_string(),
                 reason: RefusalReason::NonFileTarget,
             });
             continue;
@@ -500,16 +637,14 @@ pub fn merge_documents(
         // heading: adopt populated targets under `--force`, refuse
         // block-less ones even then (there is nothing to apply
         // onto, and whole-writing a sparse delta note would corrupt).
-        if format.has_delta_content(&document.content)
-            && matches!(state, TargetStatus::Unmanaged)
-        {
+        if surgical && matches!(state, TargetStatus::Unmanaged) {
             let populated = match &target {
                 TargetRead::Body(body) => {
-                    match format.parse_target_units(body) {
+                    match target_format.parse_target_units(body) {
                         Ok(units) => !units.is_empty(),
                         Err(named) => {
                             refusals.push(Refusal {
-                                target: target_path.clone(),
+                                target: target_path.to_string(),
                                 reason: RefusalReason::ParserFailed {
                                     extension: named.extension,
                                     failure: named.failure,
@@ -523,7 +658,7 @@ pub fn merge_documents(
             };
             if !force || !populated {
                 refusals.push(Refusal {
-                    target: target_path.clone(),
+                    target: target_path.to_string(),
                     reason: if force {
                         RefusalReason::DanglingDelta(
                             "unmanaged target has no addressable requirement blocks to apply onto"
@@ -552,16 +687,42 @@ pub fn merge_documents(
         if let Some(reason) = refusal {
             if !force {
                 refusals.push(Refusal {
-                    target: target_path.clone(),
+                    target: target_path.to_string(),
                     reason,
                 });
                 continue;
             }
             if let RefusalReason::ForeignDrifted(previous_owner) = &reason {
                 report.drift_overrides.push(Succession {
-                    target: target_path.clone(),
+                    target: target_path.to_string(),
                     previous_owner: previous_owner.clone(),
                 });
+            }
+        }
+        if surgical {
+            let plan = parsed.as_ref().expect("surgical plans parse once");
+            if plan.added.is_empty()
+                && plan.modified.is_empty()
+                && plan.removed.is_empty()
+                && plan.renamed.is_empty()
+            {
+                // An empty plan warns and skips without writing: an
+                // unrecognized delta shape never falls through to a
+                // raw whole-file write. Target-state refusals above
+                // still apply first — a drifted target refuses even
+                // when the delta is empty.
+                let message =
+                    "empty plan: no effective operations; writing nothing"
+                        .to_string();
+                report.warnings.push(message.clone());
+                report.diagnostics.push(MergeDiagnostic {
+                    code: "VacuousSkip".to_string(),
+                    message,
+                    target: Some(target_path.to_string()),
+                    requirement: None,
+                    scenario: None,
+                });
+                continue;
             }
         }
         // Application planning only runs on state-clean (or
@@ -575,58 +736,98 @@ pub fn merge_documents(
                 state,
                 TargetStatus::Drifted | TargetStatus::ForeignDrifted(_)
             );
-        let mut planned = match plan_document_body(
-            document,
-            target_path,
-            &target,
-            overwrite_collisions,
-            format,
-        ) {
-            Ok(planned) => planned,
-            Err(reason) => {
-                refusals.push(Refusal {
-                    target: target_path.clone(),
-                    reason,
-                });
-                continue;
-            },
+        let mut planned = if surgical {
+            let plan = parsed.as_ref().expect("surgical plans parse once");
+            let target_body = match &target {
+                // Surgical application works on the split body part,
+                // never the provenance header: the rebuilt body is
+                // re-stamped on write, so planning over the header
+                // would double-stamp and misalign every span.
+                // Unmanaged content splits to itself.
+                TargetRead::Body(content) => {
+                    Some(provenance::split_document(content).1)
+                },
+                TargetRead::Absent | TargetRead::NonFile => None,
+            };
+            let fallback = target_path
+                .rsplit('/')
+                .next()
+                .and_then(|file| file.strip_suffix(".md"))
+                .unwrap_or(target_path);
+            match plan_delta_merge_with_plan(
+                format,
+                &document.content,
+                plan,
+                target_format,
+                target_body,
+                fallback,
+                overwrite_collisions,
+            ) {
+                Ok(applied) => finish_planned(target_path, applied),
+                Err(failure) => {
+                    refusals.push(Refusal {
+                        target: target_path.to_string(),
+                        reason: map_apply_failure(failure),
+                    });
+                    continue;
+                },
+            }
+        } else {
+            // Whole-section parts and plain durable documents
+            // materialize whole exactly as today.
+            PlannedDoc {
+                new_body: document.content.clone(),
+                warnings: Vec::new(),
+                diagnostics: Vec::new(),
+                skipped: false,
+            }
         };
         if !planned.skipped {
-            let mut extension_failed = false;
-            for validator in &extensions.validators {
+            // Only the bound validator checks this output, with the
+            // contract's severity. Structural-only contracts run no
+            // extension and need no grant.
+            if let Some(validator) = &bound.validator {
                 match validator.check(&planned.new_body) {
                     Ok(findings) => {
                         for finding in findings {
                             planned.diagnostics.push(MergeDiagnostic {
                                 code: finding.code,
                                 message: finding.message,
-                                target: Some(target_path.clone()),
+                                target: Some(target_path.to_string()),
                                 requirement: finding.requirement,
                                 scenario: finding.scenario,
                             });
                         }
+                        if !bound.contract.severity.eq("advisory")
+                            && !planned.diagnostics.is_empty()
+                        {
+                            refusals.push(Refusal {
+                                target: target_path.to_string(),
+                                reason: RefusalReason::ContractFindings {
+                                    contract: bound.contract.id.clone(),
+                                    diagnostics: planned.diagnostics,
+                                },
+                            });
+                            continue;
+                        }
                     },
                     Err(failure) => {
                         refusals.push(Refusal {
-                            target: target_path.clone(),
+                            target: target_path.to_string(),
                             reason: RefusalReason::ValidatorFailed {
                                 extension: validator.name.clone(),
                                 failure,
                             },
                         });
-                        extension_failed = true;
-                        break;
+                        continue;
                     },
                 }
-            }
-            if extension_failed {
-                continue;
             }
         }
         if planned.skipped {
             if strict && !planned.diagnostics.is_empty() {
                 refusals.push(Refusal {
-                    target: target_path.clone(),
+                    target: target_path.to_string(),
                     reason: RefusalReason::StrictDiagnostics(
                         planned.diagnostics,
                     ),
@@ -639,7 +840,7 @@ pub fn merge_documents(
         }
         if strict && !planned.diagnostics.is_empty() {
             refusals.push(Refusal {
-                target: target_path.clone(),
+                target: target_path.to_string(),
                 reason: RefusalReason::StrictDiagnostics(planned.diagnostics),
             });
             continue;
@@ -655,14 +856,14 @@ pub fn merge_documents(
         };
         if let TargetStatus::OwnedByOtherChange(previous_owner) = &status {
             report.successions.push(Succession {
-                target: target_path.clone(),
+                target: target_path.to_string(),
                 previous_owner: previous_owner.clone(),
             });
         }
         if status == TargetStatus::Current {
             report.warnings.extend(planned.warnings);
             report.diagnostics.extend(planned.diagnostics);
-            report.unchanged.push(target_path.clone());
+            report.unchanged.push(target_path.to_string());
             continue;
         }
         report.warnings.extend(planned.warnings);
@@ -675,7 +876,7 @@ pub fn merge_documents(
             notebook,
             &document.source_note,
         );
-        writes.push((target_path.clone(), stamped));
+        writes.push((target_path.to_string(), stamped));
     }
     if !refusals.is_empty() {
         return Err(MergeError::Refused { refusals });

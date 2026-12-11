@@ -16,7 +16,7 @@ use std::collections::HashMap;
 use serde::Serialize;
 
 use crate::extension::NamedFailure;
-use crate::format::{DeltaPlan, Format, MarkdownFormat};
+use crate::format::{DeltaPlan, MarkdownFormat, StorageFormat};
 use crate::span_edits::reconcile_span_edits;
 
 pub use crate::grammar::has_requirements_section;
@@ -144,7 +144,7 @@ pub fn plan_delta_merge(
 /// identification, delta addressing, coherence, and normalization
 /// supplied by `format`.
 pub fn plan_delta_merge_with(
-    format: &dyn Format,
+    format: &dyn StorageFormat,
     delta_content: &str,
     target_body: Option<&str>,
     title_fallback: &str,
@@ -154,7 +154,35 @@ pub fn plan_delta_merge_with(
     let delta = format
         .parse_delta(delta_content)
         .map_err(ApplyFailure::Extension)?;
+    plan_delta_merge_with_plan(
+        format,
+        delta_content,
+        &delta,
+        format,
+        target_body,
+        title_fallback,
+        overwrite_collisions,
+    )
+}
 
+/// Plans one surgical document from an already-parsed delta plan:
+/// the same contract as [`plan_delta_merge_with`], but the caller
+/// supplies the single parsed plan so coherence, address validation,
+/// and application all observe identical operations. `delta_content`
+/// still supplies the document frame (title and purpose). Target
+/// units come from `target_format` (the artifact side's effective
+/// parser) while delta operations, coherence-adjacent structure, and
+/// recomposition stay on `format` (the delta side): each side parses
+/// with its own effective configuration.
+pub fn plan_delta_merge_with_plan(
+    format: &dyn StorageFormat,
+    delta_content: &str,
+    delta: &DeltaPlan,
+    target_format: &dyn StorageFormat,
+    target_body: Option<&str>,
+    title_fallback: &str,
+    overwrite_collisions: bool,
+) -> Result<AppliedDoc, ApplyFailure> {
     let added_names: Vec<String> =
         delta.added.iter().map(|req| req.name.clone()).collect();
     if target_body.is_none()
@@ -209,7 +237,7 @@ pub fn plan_delta_merge_with(
             body: build_new_document(
                 format,
                 delta_content,
-                &delta,
+                delta,
                 title_fallback,
             ),
             warnings,
@@ -221,7 +249,8 @@ pub fn plan_delta_merge_with(
     apply_onto_existing(
         format,
         delta_content,
-        &delta,
+        delta,
+        target_format,
         target,
         &mut warnings,
         &mut diagnostics,
@@ -244,7 +273,7 @@ pub fn check_delta_coherence(delta_content: &str) -> Result<(), ApplyFailure> {
 /// write: the same contract as [`check_delta_coherence`], with
 /// coherence rules supplied by `format`.
 pub fn check_delta_coherence_with(
-    format: &dyn Format,
+    format: &dyn StorageFormat,
     delta_content: &str,
 ) -> Result<(), ApplyFailure> {
     format
@@ -256,7 +285,7 @@ pub fn check_delta_coherence_with(
 /// title (or `title_fallback`), its purpose section when present,
 /// and its `ADDED` blocks under a fresh `## ADDED Requirements` section.
 fn build_new_document(
-    format: &dyn Format,
+    format: &dyn StorageFormat,
     delta_content: &str,
     delta: &DeltaPlan,
     title_fallback: &str,
@@ -290,16 +319,18 @@ fn build_new_document(
 /// prose, and order. Collects non-blocking diagnostics into
 /// `warnings` (compatibility strings) and `diagnostics` (typed).
 #[allow(clippy::too_many_lines)]
+#[allow(clippy::too_many_arguments)]
 fn apply_onto_existing(
-    format: &dyn Format,
+    format: &dyn StorageFormat,
     delta_content: &str,
     delta: &DeltaPlan,
+    target_format: &dyn StorageFormat,
     target: &str,
     warnings: &mut Vec<String>,
     diagnostics: &mut Vec<MergeDiagnostic>,
     overwrite_collisions: bool,
 ) -> Result<AppliedDoc, ApplyFailure> {
-    let blocks = format
+    let blocks = target_format
         .parse_target_units(target)
         .map_err(ApplyFailure::Extension)?;
     // Structural refusal before application: duplicate target names
@@ -662,7 +693,7 @@ pub(crate) enum SpanEdit {
 /// first); folded collisions across delta sections are caught
 /// earlier by pre-validation, so a hit here is always a genuine typo.
 fn near_miss(
-    format: &dyn Format,
+    format: &dyn StorageFormat,
     by_name: &HashMap<String, usize>,
     order: &[String],
     wanted: &str,
@@ -729,7 +760,7 @@ fn recompose(
     target: &str,
     span_edits: Vec<(usize, usize, SpanEdit)>,
     appended: Vec<Vec<String>>,
-    format: &dyn Format,
+    format: &dyn StorageFormat,
 ) -> String {
     let eol = if target.contains("\r\n") {
         "\r\n"

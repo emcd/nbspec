@@ -1,10 +1,10 @@
-//! Nested-format seam coverage: an in-process nested fixture
+//! Nested storage-format seam coverage: an in-process nested fixture
 //! proving scoped addressing through the real planning entry
 //! point — per-parent uniqueness, in-place nested rename, and
 //! nested scenario drops with parent-path identity.
 
 use nbspec::delta_apply::plan_delta_merge_with;
-use nbspec::format::{DeltaPlan, Format, MarkdownFormat, TargetUnit};
+use nbspec::format::{DeltaPlan, MarkdownFormat, StorageFormat, TargetUnit};
 
 /// An in-process nested format for the seam's scoped-addressing
 /// proof: groups (`## `) contain items (`### `), addressed by
@@ -91,7 +91,7 @@ impl NestedFixtureFormat {
     }
 }
 
-impl Format for NestedFixtureFormat {
+impl StorageFormat for NestedFixtureFormat {
     fn format_name(&self) -> &'static str {
         "nested-fixture"
     }
@@ -116,10 +116,6 @@ impl Format for NestedFixtureFormat {
 
     fn check_delta_coherence(&self, content: &str) -> Result<(), String> {
         MarkdownFormat.check_delta_coherence(content)
-    }
-
-    fn has_delta_content(&self, content: &str) -> bool {
-        MarkdownFormat.has_delta_content(content)
     }
 
     fn reheader_unit(&self, name: &str, current_header: &str) -> String {
@@ -263,7 +259,7 @@ fn same_start_coedit_on_distinct_units_refuses() {
     // same-start exemption must not pass this through — slot
     // tracking refuses it as a co-edit.
     struct SameStartFixture;
-    impl Format for SameStartFixture {
+    impl StorageFormat for SameStartFixture {
         fn format_name(&self) -> &'static str {
             "same-start-fixture"
         }
@@ -303,10 +299,6 @@ fn same_start_coedit_on_distinct_units_refuses() {
 
         fn check_delta_coherence(&self, content: &str) -> Result<(), String> {
             MarkdownFormat.check_delta_coherence(content)
-        }
-
-        fn has_delta_content(&self, content: &str) -> bool {
-            MarkdownFormat.has_delta_content(content)
         }
 
         fn reheader_unit(&self, name: &str, current_header: &str) -> String {

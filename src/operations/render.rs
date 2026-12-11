@@ -9,7 +9,7 @@ use super::{OperationOutcome, OperationResult};
 /// Renders a change to a scratch workspace for review.
 ///
 /// Reads artifact notes from the notebook directory and writes the
-/// tree the schema `generates` paths declare, replacing any previous
+/// tree the structure bindings declare, replacing any previous
 /// render of the same change. With `diff`, the returned output is a
 /// unified diff against current merge targets — nothing else — so it
 /// pipes cleanly into review tooling; otherwise it reports the

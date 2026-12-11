@@ -5,7 +5,7 @@
 //! is unsound on Windows where `directories` resolves Roaming AppData
 //! via SHGetKnownFolderPath (no environment variable can redirect
 //! it). The shared resolution logic itself is pinned on all platforms
-//! by the explicit-seam unit tests in `tests/unit/schemata.rs`.
+//! by the explicit-seam unit tests in `tests/unit/configuration.rs`.
 //!
 //! Each scenario runs in a spawned subprocess (this same test binary,
 //! filtered to the single child test) with a fully controlled

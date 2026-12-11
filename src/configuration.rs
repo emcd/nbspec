@@ -8,8 +8,9 @@
 //! per-project directory is relocatable via the `NBSPEC_CONFIG_DIR`
 //! environment variable or the user-global
 //! `project_configuration_directory` setting; relative paths resolve
-//! against the project root. Workflow schemata live beside the project
-//! settings under `schemata/<name>/schema.toml`. Missing files yield
+//! against the project root. Named structures live beside the project
+//! settings under `structures/<name>.toml` (one file per structure,
+//! filename is the id). Missing files yield
 //! defaults; unknown keys are ignored for forward compatibility.
 //!
 //! Directory resolution is [`approots`]-backed on absolute project
@@ -118,8 +119,8 @@ pub struct ExtensionRegistration {
 /// Raw contents of one `general.toml` settings file.
 #[derive(Clone, Debug, Default, Deserialize)]
 pub struct SettingsDocument {
-    /// Workflow schema for changes that do not name one in their meta
-    /// note.
+    /// Structure name for changes that do not name one in their
+    /// meta note.
     #[serde(default)]
     pub schema: Option<String>,
 
@@ -144,39 +145,23 @@ pub struct SettingsDocument {
     #[serde(default)]
     pub archive_directory: Option<PathBuf>,
 
-    /// User-registered validator extensions, run against every
-    /// planned document before writes.
-    #[serde(default)]
-    pub validators: Vec<ExtensionRegistration>,
-
-    /// User-registered parser extensions for non-native formats.
-    #[serde(default)]
-    pub parsers: Vec<ExtensionRegistration>,
-
     /// Explicitly authorized projects whose repository-local
-    /// (`general.toml`) extension registrations may run. Honored
-    /// ONLY from user-global settings: a repository must never
-    /// self-authorize its own executables. Empty by default.
+    /// registry entries may run. Honored ONLY from user-global
+    /// settings: a repository must never self-authorize its own
+    /// executables. Empty by default.
     #[serde(default)]
     pub trusted_projects: Vec<PathBuf>,
-
-    /// Default parser format for merge planning, naming a
-    /// registered parser. Unset selects native Markdown. A name is
-    /// not a command, so either layer may set it; unknown names
-    /// refuse fail-closed.
-    #[serde(default)]
-    pub default_format: Option<String>,
 }
 
 /// Resolved configuration after layering.
 #[derive(Clone, Debug)]
 pub struct Configuration {
-    /// Workflow schema for changes that do not name one. `None`
-    /// selects the embedded default schema.
+    /// Structure name for changes that do not name one. `None`
+    /// selects the embedded default structure.
     pub schema: Option<String>,
 
-    /// Project configuration directory holding the settings file and
-    /// the `schemata/` subdirectory.
+    /// Project configuration directory holding the settings file,
+    /// the `structures/` subdirectory, and the flat registries.
     pub project_directory: PathBuf,
 
     /// Scratch directory for rendered change trees. `None` selects
@@ -190,41 +175,11 @@ pub struct Configuration {
     /// paths are repository-relative.
     pub archive_directory: PathBuf,
 
-    /// User-registered validator extensions from the trusted
-    /// (user-global) layer. Repository-local registrations live
-    /// in `project_validators` until explicitly trusted.
-    pub validators: Vec<ExtensionRegistration>,
-
-    /// Repository-local validator registrations: inert unless the
-    /// project is explicitly authorized in user-global
-    /// `trusted_projects`.
-    pub project_validators: Vec<ExtensionRegistration>,
-
-    /// User-registered parser extensions from the trusted
-    /// (user-global) layer.
-    pub parsers: Vec<ExtensionRegistration>,
-
-    /// Repository-local parser registrations: inert unless the
-    /// project is explicitly authorized in user-global
-    /// `trusted_projects`.
-    pub project_parsers: Vec<ExtensionRegistration>,
-
     /// Explicitly authorized projects whose repository-local
-    /// extension registrations and default-format selection may
-    /// run. Sourced ONLY from user-global settings: a repository
-    /// must never self-authorize. Compared by canonicalized
-    /// absolute path; empty by default.
+    /// registry entries may run. Sourced ONLY from user-global
+    /// settings: a repository must never self-authorize. Compared by
+    /// canonicalized absolute path; empty by default.
     pub trusted_projects: Vec<PathBuf>,
-
-    /// Default parser format naming a registered parser. `None`
-    /// selects native Markdown. The user-global selection always
-    /// applies; the project-layer selection applies only for
-    /// explicitly trusted projects.
-    pub default_format: Option<String>,
-
-    /// Project-layer default-format selection. Honored only when
-    /// the project is explicitly trusted.
-    pub project_default_format: Option<String>,
 }
 
 /// Legacy `directories::ProjectDirs::from("", "", "nbspec")` layout
@@ -368,22 +323,10 @@ pub fn resolve_configuration(
         scratch_directory,
         archives: project.archives.or(global.archives).unwrap_or(true),
         archive_directory,
-        // Trusted layer only. Repository-local registrations stay
-        // inert in project_* until the user-global trust grant.
-        validators: global.validators,
-        project_validators: project.validators,
-        parsers: global.parsers,
-        project_parsers: project.parsers,
         // Sourced ONLY from the user-global file: a repository
         // must never self-authorize its own executables. The
         // project-layer value is ignored entirely.
         trusted_projects: global.trusted_projects,
-        // A name is not a command: the user-global selection
-        // always applies, while a project-layer selection takes
-        // effect only for explicitly trusted projects (enforced
-        // where the registry is built).
-        default_format: global.default_format,
-        project_default_format: project.default_format,
     })
 }
 
@@ -456,6 +399,111 @@ fn global_settings_path() -> Option<PathBuf> {
         .join(PLATFORM_CONFIG_SUFFIX)
         .ok()
         .map(|root| root.path)
+}
+
+/// Returns the user-global configuration directory holding
+/// `general.toml` and the global registry files, when the platform
+/// tier resolves one.
+pub(crate) fn global_configuration_directory() -> Option<PathBuf> {
+    global_settings_path()?.parent().map(Path::to_path_buf)
+}
+
+/// Flat-file extension registries: validators and storage drivers
+/// available to structure bindings. Entries merge by name with the
+/// project layer winning; the project-layer lists are also returned
+/// separately so callers can enforce the user-global trust grant
+/// before planning anything.
+#[derive(Clone, Debug, Default)]
+pub struct RegistrySources {
+    /// Effective validator registrations, project-wins by name.
+    pub validators: Vec<ExtensionRegistration>,
+    /// Effective storage-driver registrations, project-wins by name.
+    pub parsers: Vec<ExtensionRegistration>,
+    /// Project-layer validator registrations (for the trust check).
+    pub project_validators: Vec<ExtensionRegistration>,
+    /// Project-layer storage-driver registrations (for the trust
+    /// check).
+    pub project_parsers: Vec<ExtensionRegistration>,
+}
+
+/// Loads the flat registry files (`validators.toml` and
+/// `storage-drivers.toml`) from the user-global configuration
+/// directory and the project's configuration directory. Missing
+/// files contribute nothing; malformed files refuse fail-closed.
+/// Project-layer entries override same-named user-global ones.
+///
+/// # Errors
+///
+/// Returns [`ConfigurationError::Parse`] for malformed registry
+/// files and [`ConfigurationError::Io`] for unreadable ones.
+pub fn load_registry_sources(
+    project_directory: &Path,
+) -> Result<RegistrySources, ConfigurationError> {
+    use std::collections::HashMap;
+
+    fn load_file(
+        path: &Path,
+    ) -> Result<Vec<ExtensionRegistration>, ConfigurationError> {
+        use crate::structures::StructureError;
+        if !path.is_file() {
+            return Ok(Vec::new());
+        }
+        let content = std::fs::read_to_string(path)?;
+        let entries =
+            crate::structures::parse_registry(&content).map_err(|error| {
+                match error {
+                    StructureError::Parse(error) => {
+                        ConfigurationError::Parse(error)
+                    },
+                    error => ConfigurationError::Invalid(format!(
+                        "registry {} invalid: {error}",
+                        path.display()
+                    )),
+                }
+            })?;
+        Ok(entries
+            .into_iter()
+            .map(|entry| ExtensionRegistration {
+                name: entry.name,
+                command: entry.command,
+            })
+            .collect())
+    }
+
+    fn merged(
+        global: Vec<ExtensionRegistration>,
+        project: Vec<ExtensionRegistration>,
+    ) -> Vec<ExtensionRegistration> {
+        let mut by_name: HashMap<String, ExtensionRegistration> =
+            HashMap::new();
+        for entry in global {
+            by_name.entry(entry.name.clone()).or_insert(entry);
+        }
+        for entry in project {
+            by_name.insert(entry.name.clone(), entry);
+        }
+        let mut merged: Vec<ExtensionRegistration> =
+            by_name.into_values().collect();
+        merged.sort_by(|first, second| first.name.cmp(&second.name));
+        merged
+    }
+
+    let mut global_validators = Vec::new();
+    let mut global_parsers = Vec::new();
+    if let Some(global) = global_configuration_directory() {
+        global_validators = load_file(&global.join("validators.toml"))?;
+        global_parsers = load_file(&global.join("storage-drivers.toml"))?;
+    }
+    let project_validators =
+        load_file(&project_directory.join("validators.toml"))?;
+    let project_parsers =
+        load_file(&project_directory.join("storage-drivers.toml"))?;
+    Ok(RegistrySources {
+        validators: merged(global_validators, project_validators.clone()),
+        parsers: merged(global_parsers, project_parsers.clone()),
+        project_validators,
+        project_parsers,
+    })
 }
 
 fn load_settings_document(

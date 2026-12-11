@@ -122,14 +122,14 @@ async fn mcp_server_drives_change_lifecycle() {
         "create text: {created_result}"
     );
     // Every tool returns text plus a structured payload. The
-    // create payload carries the change_id, schema, folder, and
+    // create payload carries the change_id, structure, folder, and
     // resolved notebook; clients branch on these instead of
     // scraping the success prose.
     let create_structured = created_result
         .get("structuredContent")
         .expect("create structuredContent");
     assert_eq!(create_structured["change_id"], json!(CHANGE_ID));
-    assert_eq!(create_structured["schema"], json!("nbspec-default"));
+    assert_eq!(create_structured["structure"], json!("nbspec-default"));
     assert_eq!(create_structured["folder"], json!("proposals/add-mcp-demo"));
     assert_eq!(create_structured["notebook"], json!(fixture.notebook()));
 
@@ -156,7 +156,7 @@ async fn mcp_server_drives_change_lifecycle() {
         .expect("display structuredContent");
     assert_eq!(display_structured["change_id"], json!(CHANGE_ID));
     assert_eq!(display_structured["status"], json!("draft"));
-    assert_eq!(display_structured["schema"], json!("nbspec-default"));
+    assert_eq!(display_structured["structure"], json!("nbspec-default"));
     assert_eq!(display_structured["notebook"], json!(fixture.notebook()));
     let artifacts = display_structured["artifacts"]
         .as_array()
@@ -232,7 +232,7 @@ async fn mcp_server_drives_change_lifecycle() {
     let valid_result = assert_success(&valid);
     assert!(
         first_text(valid_result).contains(
-            "Change add-mcp-demo is valid: 2 documents checked against schema nbspec-default"
+            "Change add-mcp-demo is valid: 2 documents checked against structure nbspec-default"
         ),
         "validate success text: {valid_result}"
     );
@@ -242,7 +242,7 @@ async fn mcp_server_drives_change_lifecycle() {
     assert_eq!(valid_structured["valid"], json!(true));
     assert_eq!(valid_structured["change_id"], json!(CHANGE_ID));
     assert_eq!(valid_structured["documents_checked"], json!(2));
-    assert_eq!(valid_structured["schema"], json!("nbspec-default"));
+    assert_eq!(valid_structured["structure"], json!("nbspec-default"));
 
     // render: writes the scratch tree; repository untouched.
     let rendered = harness
