@@ -128,6 +128,12 @@ optional `--notebook` parameter.
   `refactor-`).
 - Every requirement uses SHALL/MUST and carries at least one
   `#### Scenario:` (exactly four hashtags).
+- Specifications describe the world after the change; only narrative
+  remembers the world before it. Never reference a superseded
+  feature, mechanism, or name in a requirement or scenario: once
+  the delta applies, the reference dangles for every future reader.
+  Record supersession, rationale, and history in the proposal and
+  design notes instead.
 - The `openspec/` directory is a bootstrap-only artifact (managed by
   agentsmgr; slated for removal in section 6.2 of the foundation
   change). New proposals never land there; the `openspec` CLI runs
