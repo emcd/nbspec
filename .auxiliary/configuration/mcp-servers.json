@@ -25,11 +25,12 @@
       ]
     },
     "nbspec": {
-      "command": "cargo",
+      "command": "mcp-revolver",
       "args": [
-        "run",
-        "--release",
+        "-C", "/home/me/src/nbspec",
+        "--build-with", "cargo build --release",
         "--",
+        "./target/release/nbspec",
         "serve", "mcp",
         "--notebook", "nbspec"
       ]

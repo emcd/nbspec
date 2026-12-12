@@ -84,8 +84,11 @@
     "nbspec": {
       "type": "local",
       "command": [
-
-        "cargo", "run", "--release", "--",
+        "mcp-revolver",
+        "-C", "/home/me/src/nbspec",
+        "--build-with", "cargo build --release",
+        "--",
+        "./target/release/nbspec",
         "serve", "mcp",
         "--notebook", "nbspec"
       ],
