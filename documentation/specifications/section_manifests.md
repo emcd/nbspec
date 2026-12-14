@@ -1,0 +1,230 @@
+<!-- nbspec: change=add-section-manifests notebook=nbspec note=proposals/add-section-manifests/specifications/section_manifests.md hash=sha256:dfdcb3c7b483ef45d9759c50748c6221fd05b625777763b7023df91863973860 -->
+# Section manifests
+
+## ADDED Requirements
+
+### Requirement: Framework defines bindings; the default ships as product detail
+
+The framework defines artifacts, proposal parts, contracts, and storage profiles with class-id keys, storage locations and profiles, integral and differential modes, templates, and contract arguments. It does not hardcode any artifact inventory. The default structure ships as product detail (nbspec-default.toml) with proposal, specifications, designs, and reserved decisions; no tasks artifact (the work todo note is the live execution record). Persisted references resolve against known names (including `nbspec-default`); an unknown name refuses with a diagnostic naming the name. No migration machinery ships. The default is product detail and may change; breaking changes to the default are allowed.
+
+#### Scenario: Existing default records resolve by name under current rules
+
+- **WHEN** a persisted record names `nbspec-default`
+- **THEN** it resolves by the same name to the shipped product structure and uses its current rules
+
+#### Scenario: Unknown persisted structure name refuses by name
+
+- **WHEN** a persisted record names an unknown structure
+- **THEN** configuration refuses with a diagnostic naming the unknown name, before any planning
+
+### Requirement: Structures declare artifacts, proposal parts, and contracts
+
+Each structure declares an artifact inventory with dependencies, an omissible flag (default closed), storage locations and profiles, and authoring instruction. One structure definition per file; the slugified filename is the id. New files use kebab-case keys throughout: artifacts and proposal parts use class-id, storage location and profile under storage tables, integral or differential modes, optional template names, and contracts use arguments with require and accept.
+
+#### Scenario: Single binding site survives the morph
+
+- **WHEN** a change resolves an artifact's paths, dependencies, and targets
+- **THEN** exactly one declaration (the structure) governs each artifact, with no second declaration to contradict it
+
+### Requirement: Artifacts and proposal parts declare storage locations independently
+
+Artifacts declare a storage location template and an optional storage profile — never a notebook-side location. Proposal parts declare a storage location template and an optional storage profile — never a filesystem destination. Storage locations bind {proposal-id} and {artifact-id} placeholders; profiles bundle a registered driver with its arguments (profile-only; declarations never name drivers or arguments directly). Notebook locations are relative to the change directory (for example specifications/{artifact-id}.md). When translating an ideas/13 example into a structure file, omit the illustrative proposals/{proposal-id}/ prefix. Profile and contract argument values coerce numeric and boolean literals to their text form (so heading-level = 2 reads as "2"). Template references are form-checked at load (kebab-case when present; resolution deferred, no files ship). Explicit storage media must select a backend (filesystem for artifacts, notebook for parts; absent is implicit); anything else refuses. Locations (file paths) are not block addresses: locations resolve from the binding, block addresses resolve from the contract's declared sections. Placeholders validate at load; unresolved tokens, uncontained destinations, and target collisions refuse before planning.
+
+#### Scenario: Archive-only artifact needs no location
+
+- **WHEN** a structure omits the artifact storage location
+- **THEN** the document archives without persisting as a durable artifact
+
+#### Scenario: Unresolved placeholder refuses at load
+
+- **WHEN** a location template carries a token with no binding
+- **THEN** configuration refuses before any planning
+
+#### Scenario: Same interpretation in two storages
+
+- **WHEN** one content interpretation is used with different profile arguments on each side under the same driver
+- **THEN** each side resolves its own arguments under the same driver
+
+#### Scenario: Notebook locations resolve change-relative
+
+- **WHEN** a part declares a change-relative location such as specifications/{artifact-id}.md
+- **THEN** rendering resolves it under the change directory
+
+#### Scenario: Malformed template or medium refuses at load
+
+- **WHEN** a part names a non-kebab-case template or an unsupported storage medium
+- **THEN** configuration refuses before any planning
+
+### Requirement: Specifications are differential-only; plain notes refuse
+
+Specifications declare the differential mode exclusively (breaking change from any former whole-write behavior). A native differential carrying no operation declaration is an authoring error: validation reports it and merge refuses it with no target, no archive, and no retirement. A new specification is an ADDED differential against an absent target. A declared differential with no effective operations warns and skips without refusing. Integral designs with no differential sections still materialize whole as today.
+
+#### Scenario: Plain native differential refuses
+
+- **WHEN** a specifications note carries no operation declaration
+- **THEN** merge refuses with the native authoring diagnostic and writes nothing, publishes nothing, and retires nothing
+
+#### Scenario: Declared empty differential warns and skips
+
+- **WHEN** a declared differential carries sections but no effective operations
+- **THEN** planning warns, writes nothing for that document, and never falls back to whole-write
+
+#### Scenario: New specification arrives as ADDED
+
+- **WHEN** an ADDED differential targets an absent specification document
+- **THEN** its added blocks become the initial content
+
+### Requirement: Contracts declare content-interpretation bindings with validator configuration
+
+Each named content contract binds one content interpretation to validation: either an external validator plus validator-specific configuration, or structural-only (native structural checks, no subprocess, no grant needed). Every contract carries arguments with require (sections that must appear) and accept (sections that may be addressed), plus any extra validator configuration and a default severity. Any proposal-part class may be declared unpaired: with no storage location and no pairing, its entries archive as content. Unpaired entries are ordinary cases of the model, not special entities. The contract is the interpretation made checkable: no separate interpretation entity exists. Severity promotes one way only — a merge-time flag promotes advisory findings to refusals globally and never demotes a contract-level refusal. Contracts name no shipped occupant: specific interpretations, section lists, validators, and templates ship in follow-up proposals under the same interfaces as third-party extensions. Contracts are reusable across projects and live under the same per-project / per-user-global layering as structures.
+
+#### Scenario: Contract parameterizes its validator
+
+- **WHEN** a document is validated under a contract that names an external validator
+- **THEN** the validator runs with the contract's configured arguments, not hardcoded lists
+
+### Requirement: Artifacts are integral; proposal parts declare integral or differential mode
+
+Planning never sniffs content to decide how a document applies: mode is declared. Artifacts are always integral; proposal parts declare integral (carried as content, e.g. an abstract or design) or differential (applied surgically) per entry. Specifications are differential-only. Each part side pairs with at most one artifact side; notebook-side and filesystem-side destinations are distinct address spaces with containment enforced on both. Third-party differential drivers define their own declaration semantics through parse results; native declaration uses Markdown sections without imposing them on third-party drivers.
+
+#### Scenario: Empty differential warns and writes nothing
+
+- **WHEN** differential sections carry no effective operations
+- **THEN** planning warns, writes nothing, and never falls back to whole-write
+
+#### Scenario: Integral part without a target archives, never writes
+
+- **WHEN** an integral entry has no storage location binding a target
+- **THEN** planning includes the content in the archive and schedules no durable artifact write
+
+#### Scenario: Mixed change plans each document by its own mode
+
+- **WHEN** one change carries a surgical differential, an integral design document, and an empty differential
+- **THEN** the differential applies surgically, the integral document materializes whole, and the empty differential warns and writes nothing — each with its own report line and no cross-contamination
+
+### Requirement: Pairing requires one shared contract; merged output validates under the artifact side
+
+A part pairs with an artifact only when both sides reference the same contract; differing contracts refuse as a mismatched pairing before any write. Merged-output validation is owned by the artifact-side contract in all cases — including when the pairing was proposed from the differential side — because the artifact side is what persists.
+
+#### Scenario: Differing contracts refuse as mismatched pairing
+
+- **WHEN** a proposal part references a different contract than its paired artifact
+- **THEN** planning refuses with a mismatched-pairing diagnostic before any write
+
+#### Scenario: Merged output answers to the artifact contract
+
+- **WHEN** a surgical differential applies cleanly under a shared contract
+- **THEN** the merged output is validated against the artifact-side contract before writing
+
+#### Scenario: Invalid late binding refuses change-wide
+
+- **WHEN** a change has a valid plan for one target and a later binding fails to resolve during planning
+- **THEN** the whole change refuses with an unresolvable-binding diagnostic; no target is written, no archive is published, and the proposal namespace is not retired — an earlier valid state never excuses a later bad binding
+
+### Requirement: File paths resolve from bindings; block addresses resolve from contracts
+
+File paths come from exactly one source: the structure binding's declared storage locations. Block addresses come from exactly one source: the contract's declared sections. A location is not an address; neither side substitutes for the other. The artifact side is the single owner of the destination — proposal parts never name destinations, only bindings. A differential with no resolvable target writes nothing, archives nothing, and retires nothing.
+
+#### Scenario: Destination ownership is singular and explicit
+
+- **WHEN** a proposal part references a binding
+- **THEN** the artifact side alone owns the destination; the part names no destination of its own
+
+### Requirement: Built-in structural checks are distinct from external content validators
+
+Grammar, coherence, and structural checks are built in: they always run, refuse per their own codes, and are not extensions. Content validation runs out-of-process through the extension protocol under the trust grant — including checks Nbspec ships itself, which use the identical path. Strict promotion applies to advisory findings from either source; it never demotes a refusal.
+
+#### Scenario: Structural failure refuses without any extension
+
+- **WHEN** a document violates a structural rule with no extension involved
+- **THEN** planning refuses per the structural code, independent of the trust grant
+
+### Requirement: One resolution and planning gate with explicit differential discrimination
+
+The differential-vs-plain discriminator is the declared mode plus native declaration at a single gate: undeclared native differential content refuses as an authoring error, declared differentials with no effective operations warn and skip, and differential operations against an interpretation without a contract refuse fail-closed. Three extension states refuse distinctly — registered and granted proceeds, unregistered is a configuration error, registered-but-ungranted is a trust refusal — each before merge side effects, and before launch for unauthorized code.
+
+#### Scenario: Undeclared address refuses before writes
+
+- **WHEN** a differential names a section the applicable contract does not declare
+- **THEN** planning refuses with a dangling-address diagnostic and writes nothing
+
+#### Scenario: Unavailable extension refuses as configuration error
+
+- **WHEN** a structure names a storage profile or interpretation with no registered extension
+- **THEN** configuration validation errors before any planning, without attempting any launch
+
+#### Scenario: Untrusted extension refuses before launch
+
+- **WHEN** the selected extension is registered but the canonical project identity is not granted
+- **THEN** planning refuses before the extension process is launched
+
+#### Scenario: Declared blocks apply surgically through the normal merge path
+
+- **WHEN** ADDED and MODIFIED differentials target contract-declared blocks
+- **THEN** they apply against the target with byte-exactness guarantees, through the normal merge path with no target, archive, or retirement mutation outside the plan
+
+### Requirement: One execution path — every validator runs out-of-process under the grant
+
+All external validators SHALL execute through the v1 subprocess protocol. The user-global allowlist authorizes the canonical project identity; project configuration cannot grant trust to itself. For a granted project, per-project configuration is authoritative for executable selection and explicit invocation arguments. Registries list availability only. Proposal content cannot supply executable selection, invocation arguments, or effective extension configuration. Before launching any extension, preflight SHALL resolve and validate the executable, arguments, and effective parser or validator configuration for every binding and verify the project grant. The resolved configuration and grant govern the run. An unavailable registration or invalid configuration refuses as a configuration error; a missing project grant refuses as a trust error. Neither permits any launch. The allowlist stores no invocation tuples, and preflight does not compare against any stored approved arguments or configuration. Changes to trust after preflight apply to subsequent runs.
+
+#### Scenario: An available extension does not grant trust
+
+- **WHEN** an ungranted project selects an available registration in its own configuration
+- **THEN** preflight refuses before any extension launches, without target writes, archive publication, or namespace retirement.
+
+#### Scenario: Template references are checked for form, resolved later
+
+- **WHEN** a structure carries a template reference
+- **THEN** the reference must be kebab-case or configuration refuses; resolution itself is deferred with template authoring, and no present reference launches anything
+
+#### Scenario: Preflight snapshot governs the run
+
+- **WHEN** a grant verified present at preflight is removed mid-run
+- **THEN** the run continues under the snapshot; live revocation is deferred, not specified
+
+### Requirement: Structure files use a fixed TOML layout with kebab-case keys
+
+structures/ holds one file per structure (filename is the id) with [[artifacts]], [[proposal-parts]], [[contracts]], and [[storage-profiles]] tables; templates/ holds content files; validators.toml and storage-drivers.toml are flat registries. Artifacts and proposal parts use class-id keys with storage location and profile subtables, integral or differential modes, and optional template names. Contracts use arguments tables with require and accept plus any extra validator configuration. Authority for names and precedence: per-project files override user-global ones; profile-only arguments apply (declarations never carry explicit driver arguments); only the user-global allowlist grants trust to a project identity; neither a project file nor a registry can grant trust. A structure MAY declare named [[storage-profiles]], each binding a registered driver to default arguments. An artifact or proposal part MAY reference a profile through its storage declaration. Unknown profiles or artifact and part sides selecting different drivers SHALL refuse before any extension launch.
+
+#### Scenario: Layout violation refuses at load
+
+- **WHEN** a structure file breaks the fixed layout or naming rules
+- **THEN** configuration refuses before any planning
+
+#### Scenario: Unknown storage profile refuses at load
+
+- **WHEN** a storage declaration references a profile the structure does not declare
+- **THEN** configuration refuses before any planning
+
+#### Scenario: Conflicting driver selection refuses before launch
+
+- **WHEN** artifact and part sides select different drivers through their profiles
+- **THEN** planning refuses before any extension launches
+
+### Requirement: Default surgical merge needs no validator beyond structural checks
+
+The default path — surgical differentials under a structural-only contract — is accepted with no extension involved: native structural checks plus the contract's section rules suffice. A change may also combine defects; refusal composes instead of partially applying.
+
+#### Scenario: Structural-only surgical merge is accepted
+
+- **WHEN** ADDED and MODIFIED differentials target contract-declared blocks under a structural-only contract
+- **THEN** planning accepts and applies them with no validator subprocess and no trust grant involved
+
+#### Scenario: Two simultaneous defects produce one refusal and no effects
+
+- **WHEN** a single change carries both a dangling address and an ungranted extension
+- **THEN** the run fails closed with a single refusal: no target is written, no extension is launched, no archive entry is added
+
+### Requirement: Effective configuration resolves native-side under the existing grant
+
+The v1 extension wire is unchanged (protocol / op / document only). Effective parser and validator configuration — profile arguments and exactly which arguments cross into a subprocess invocation — resolves native-side and is documented under the existing per-project trust grant. No new wire payload is implied.
+
+#### Scenario: Unresolvable invocation refuses before any launch
+
+- **WHEN** effective arguments or validator configuration cannot be resolved from the declared layers for a binding
+- **THEN** the run fails closed before the first launch of the run, with every binding validated first — preflight resolves the whole effective configuration live (identity, arguments, validator config), not just names and grants, and nothing is compared against a stored tuple because none exists
+
+#### Scenario: Wire carries no configuration
+
+- **WHEN** an extension is invoked under a structure with parser and validator configuration
+- **THEN** the wire request carries only protocol, op, and document, and all configuration stays native-side or in documented invocation arguments
