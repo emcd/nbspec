@@ -1,7 +1,7 @@
-<!-- nbspec: change=add-clean-succession notebook=nbspec note=proposals/add-clean-succession/specifications/target-ownership.md hash=sha256:6bd668342edbbae541d785ab44ebb2d1949675cb8f75565af1d39d78f4b94dd5 -->
+<!-- nbspec: change=add-clean-succession notebook=nbspec note=proposals/add-clean-succession/specifications/target-ownership.md hash=sha256:f2170065a92fe01aa4c603f86a00a57be72a7435326dd7db8d18df0ab5baf6bb -->
 # target-ownership
 
-## ADDED Requirements
+## Requirements
 
 ### Requirement: Provenance ownership of merge targets
 

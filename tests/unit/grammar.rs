@@ -274,7 +274,7 @@ fn raw_block_preserves_header_and_body() {
 const TARGET_DOC: &str = "\
 # alpha
 
-## ADDED Requirements
+## Requirements
 
 ### Requirement: Alpha
 The system SHALL alpha.
@@ -371,7 +371,9 @@ fn fenced_headers_are_not_merge_state() {
     assert_eq!(delta.added.len(), 1, "fenced headers add nothing");
     assert!(delta.removed.is_empty(), "fenced REMOVED section is prose");
     assert!(!delta.presence.removed);
-    let blocks = parse_target_blocks(content);
+    let target_content =
+        content.replace("## ADDED Requirements", "## Requirements");
+    let blocks = parse_target_blocks(&target_content);
     assert_eq!(blocks.len(), 1);
     assert_eq!(blocks[0].name, "Real");
     assert!(!has_requirements_section(
@@ -381,9 +383,9 @@ fn fenced_headers_are_not_merge_state() {
 
 #[test]
 fn tilde_and_long_fences_mask() {
-    let tilde = "# T\n\n~~~\n### Requirement: Ghost\n~~~\n\n## ADDED Requirements\n\n### Requirement: Real\nText.\n";
+    let tilde = "# T\n\n~~~\n### Requirement: Ghost\n~~~\n\n## Requirements\n\n### Requirement: Real\nText.\n";
     assert_eq!(parse_target_blocks(tilde).len(), 1);
-    let long = "# T\n\n````\n```\n### Requirement: Ghost\n```\n````\n\n## ADDED Requirements\n\n### Requirement: Real\nText.\n";
+    let long = "# T\n\n````\n```\n### Requirement: Ghost\n```\n````\n\n## Requirements\n\n### Requirement: Real\nText.\n";
     assert_eq!(parse_target_blocks(long).len(), 1);
 }
 

@@ -1,7 +1,7 @@
-<!-- nbspec: change=add-namespace-retirement notebook=nbspec note=proposals/add-namespace-retirement/specifications/namespace_retirement.md hash=sha256:edff0a97ba2669cd81736ead069221dfa6eb424a77eabc68d7752b36dc5d6edc -->
+<!-- nbspec: change=add-namespace-retirement notebook=nbspec note=proposals/add-namespace-retirement/specifications/namespace_retirement.md hash=sha256:70ebdb47a4a4941d80db7693422171914d4961e8bf15f64bb3f336d709f96985 -->
 # Namespace retirement
 
-## ADDED Requirements
+## Requirements
 
 ### Requirement: Merge retires the namespace after archiving
 

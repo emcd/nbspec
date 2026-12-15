@@ -1,7 +1,7 @@
-<!-- nbspec: change=add-section-manifests notebook=nbspec note=proposals/add-section-manifests/specifications/section_manifests.md hash=sha256:dfdcb3c7b483ef45d9759c50748c6221fd05b625777763b7023df91863973860 -->
+<!-- nbspec: change=add-section-manifests notebook=nbspec note=proposals/add-section-manifests/specifications/section_manifests.md hash=sha256:875ee5977e04a153c56fd91996bee114dd85c58dde98247ae622d65ecc23d593 -->
 # Section manifests
 
-## ADDED Requirements
+## Requirements
 
 ### Requirement: Framework defines bindings; the default ships as product detail
 

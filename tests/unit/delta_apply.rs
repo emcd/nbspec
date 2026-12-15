@@ -6,7 +6,7 @@ use nbspec::delta_apply::plan_delta_merge;
 const TARGET: &str = "\
 # alpha
 
-## ADDED Requirements
+## Requirements
 
 ### Requirement: Alpha
 The system SHALL alpha.
@@ -498,8 +498,7 @@ fn removed_only_against_absent_target_skips() {
 
 #[test]
 fn purpose_difference_warns() {
-    let target =
-        "# alpha\n\n## Purpose\n\nOld why.\n\n## ADDED Requirements\n";
+    let target = "# alpha\n\n## Purpose\n\nOld why.\n\n## Requirements\n";
     let delta = "\
 # alpha
 
@@ -619,7 +618,7 @@ The system SHALL beta, revised.
 fn crlf_noop_round_trips_bytes() {
     // The reviewer's exact case: missing REMOVED on a CRLF target
     // with deliberate spacing must not rewrite a single byte.
-    let target = "# alpha\r\n\r\n## ADDED Requirements\r\n\r\n### Requirement: Alpha\r\nText.\r\n";
+    let target = "# alpha\r\n\r\n## Requirements\r\n\r\n### Requirement: Alpha\r\nText.\r\n";
     let delta =
         "# alpha\n\n## REMOVED Requirements\n\n### Requirement: Ghost\n";
     let applied =
@@ -634,7 +633,8 @@ fn crlf_noop_round_trips_bytes() {
 
 #[test]
 fn deliberate_blanks_survive_noop() {
-    let target = "# alpha\n\n\n## ADDED Requirements\n\n\n### Requirement: Alpha\nText.\n";
+    let target =
+        "# alpha\n\n\n## Requirements\n\n\n### Requirement: Alpha\nText.\n";
     let delta =
         "# alpha\n\n## REMOVED Requirements\n\n### Requirement: Ghost\n";
     let applied =
@@ -648,7 +648,7 @@ fn deliberate_blanks_survive_noop() {
 
 #[test]
 fn crlf_edits_adopt_crlf() {
-    let target = "# alpha\r\n\r\n## ADDED Requirements\r\n\r\n### Requirement: Alpha\r\nText.\r\n\r\n### Requirement: Beta\r\nOld.\r\n";
+    let target = "# alpha\r\n\r\n## Requirements\r\n\r\n### Requirement: Alpha\r\nText.\r\n\r\n### Requirement: Beta\r\nOld.\r\n";
     let delta =
         "# alpha\n\n## REMOVED Requirements\n\n### Requirement: Beta\n";
     let applied =
@@ -662,7 +662,7 @@ fn crlf_edits_adopt_crlf() {
 
 #[test]
 fn duplicate_target_names_refuse() {
-    let target = "# alpha\n\n## ADDED Requirements\n\n### Requirement: Same\nOne.\n\n### Requirement: Same\nTwo.\n";
+    let target = "# alpha\n\n## Requirements\n\n### Requirement: Same\nOne.\n\n### Requirement: Same\nTwo.\n";
     let delta = "# alpha\n\n## MODIFIED Requirements\n\n### Requirement: Same\nThree.\n";
     let message = plan(delta, Some(target)).unwrap_err();
     assert!(
@@ -683,8 +683,7 @@ fn duplicate_sections_refuse() {
 
 #[test]
 fn rename_chain_remerges_clean() {
-    let target =
-        "# alpha\n\n## ADDED Requirements\n\n### Requirement: C\nText.\n";
+    let target = "# alpha\n\n## Requirements\n\n### Requirement: C\nText.\n";
     let delta = "# alpha\n\n## RENAMED Requirements\n\n- FROM: `### Requirement: A`\n- TO: `### Requirement: B`\n\n- FROM: `### Requirement: B`\n- TO: `### Requirement: C`\n";
     let applied =
         plan_delta_merge(delta, Some(target), "alpha", false).unwrap();
@@ -706,7 +705,7 @@ fn rename_cycle_refuses() {
 #[test]
 fn delta_purpose_without_target_purpose_warns() {
     let target =
-        "# alpha\n\n## ADDED Requirements\n\n### Requirement: Alpha\nText.\n";
+        "# alpha\n\n## Requirements\n\n### Requirement: Alpha\nText.\n";
     let delta = "# alpha\n\n## Purpose\n\nWhy.\n\n## ADDED Requirements\n\n### Requirement: Alpha\nText.\n";
     let applied =
         plan_delta_merge(delta, Some(target), "alpha", false).unwrap();
@@ -727,7 +726,7 @@ fn delta_purpose_without_target_purpose_warns() {
 fn rename_targets_recorded_span_not_scan() {
     // A same-named header under a non-addressable section must not
     // capture the rename: the live block moves, the prose stays.
-    let target = "# alpha\n\n## REMOVED Requirements\n\n### Requirement: Old\nRecord.\n\n## ADDED Requirements\n\n### Requirement: Old\nLive.\n";
+    let target = "# alpha\n\n## REMOVED Requirements\n\n### Requirement: Old\nRecord.\n\n## Requirements\n\n### Requirement: Old\nLive.\n";
     let delta = "# alpha\n\n## RENAMED Requirements\n\n- FROM: `### Requirement: Old`\n- TO: `### Requirement: New`\n";
     let body = plan(delta, Some(target)).unwrap();
     assert_eq!(
@@ -745,7 +744,7 @@ fn rename_targets_recorded_span_not_scan() {
 fn fenced_added_heading_does_not_capture_insertion() {
     // A fenced example ADDED section before the live structure must
     // not capture the append; remerging the result is a silent no-op.
-    let target = "# alpha\n\n```md\n## ADDED Requirements\n\n### Requirement: Ghost\nText.\n```\n\n## ADDED Requirements\n\n### Requirement: Alpha\nText.\n";
+    let target = "# alpha\n\n```md\n## ADDED Requirements\n\n### Requirement: Ghost\nText.\n```\n\n## Requirements\n\n### Requirement: Alpha\nText.\n";
     let delta =
         "# alpha\n\n## ADDED Requirements\n\n### Requirement: Beta\nText.\n";
     let first = plan_delta_merge(delta, Some(target), "alpha", false).unwrap();
@@ -770,7 +769,7 @@ fn fenced_added_heading_does_not_capture_insertion() {
 
 #[test]
 fn tilde_fenced_added_heading_does_not_capture() {
-    let target = "# alpha\n\n~~~\n## ADDED Requirements\n~~~\n\n## ADDED Requirements\n\n### Requirement: Alpha\nText.\n";
+    let target = "# alpha\n\n~~~\n## ADDED Requirements\n~~~\n\n## Requirements\n\n### Requirement: Alpha\nText.\n";
     let delta =
         "# alpha\n\n## ADDED Requirements\n\n### Requirement: Beta\nText.\n";
     let applied =
@@ -781,7 +780,7 @@ fn tilde_fenced_added_heading_does_not_capture() {
 
 #[test]
 fn repeated_target_sections_all_apply() {
-    let target = "# alpha\n\n## ADDED Requirements\n\n### Requirement: A\nOne.\n\n## ADDED Requirements\n\n### Requirement: B\nTwo.\n";
+    let target = "# alpha\n\n## Requirements\n\n### Requirement: A\nOne.\n\n## Requirements\n\n### Requirement: B\nTwo.\n";
     let delta = "# alpha\n\n## REMOVED Requirements\n\n### Requirement: B\n";
     let body = plan(delta, Some(target)).unwrap();
     assert!(
@@ -798,8 +797,7 @@ fn repeated_target_sections_all_apply() {
 fn initial_chain_applies_transitively() {
     // A→B→C against a target holding only A ends as C: the created
     // intermediate satisfies the second link in the same fixpoint.
-    let target =
-        "# alpha\n\n## ADDED Requirements\n\n### Requirement: A\nOne.\n";
+    let target = "# alpha\n\n## Requirements\n\n### Requirement: A\nOne.\n";
     let delta = "# alpha\n\n## RENAMED Requirements\n\n- FROM: `### Requirement: A`\n- TO: `### Requirement: B`\n\n- FROM: `### Requirement: B`\n- TO: `### Requirement: C`\n";
     let body = plan(delta, Some(target)).unwrap();
     assert!(
@@ -818,7 +816,7 @@ fn initial_chain_applies_transitively() {
 
 #[test]
 fn repeated_target_modified_sections_all_apply() {
-    let target = "# alpha\n\n## MODIFIED Requirements\n\n### Requirement: A\nOne.\n\n## MODIFIED Requirements\n\n### Requirement: B\nTwo.\n";
+    let target = "# alpha\n\n## Requirements\n\n### Requirement: A\nOne.\n\n## Requirements\n\n### Requirement: B\nTwo.\n";
     let delta = "# alpha\n\n## MODIFIED Requirements\n\n### Requirement: B\nRevised.\n";
     let body = plan(delta, Some(target)).unwrap();
     assert!(
@@ -831,8 +829,7 @@ fn repeated_target_modified_sections_all_apply() {
 fn intermediate_only_chain_converges() {
     // Only the middle link exists: B→C applies, then A→B resolves
     // against the arrived C instead of erroring source-missing.
-    let target =
-        "# alpha\n\n## ADDED Requirements\n\n### Requirement: B\nTwo.\n";
+    let target = "# alpha\n\n## Requirements\n\n### Requirement: B\nTwo.\n";
     let delta = "# alpha\n\n## RENAMED Requirements\n\n- FROM: `### Requirement: A`\n- TO: `### Requirement: B`\n\n- FROM: `### Requirement: B`\n- TO: `### Requirement: C`\n";
     let body = plan(delta, Some(target)).unwrap();
     assert!(
@@ -852,7 +849,7 @@ fn intermediate_only_chain_converges() {
 #[test]
 fn true_chain_declaration_order_is_irrelevant() {
     // The same A→B→C chain listed both ways converges identically.
-    let target = "# alpha\n\n## ADDED Requirements\n\n### Requirement: A\nOne.\n\n### Requirement: B\nTwo.\n";
+    let target = "# alpha\n\n## Requirements\n\n### Requirement: A\nOne.\n\n### Requirement: B\nTwo.\n";
     let forward = "# alpha\n\n## RENAMED Requirements\n\n- FROM: `### Requirement: A`\n- TO: `### Requirement: B`\n\n- FROM: `### Requirement: B`\n- TO: `### Requirement: C`\n";
     let reverse = "# alpha\n\n## RENAMED Requirements\n\n- FROM: `### Requirement: B`\n- TO: `### Requirement: C`\n\n- FROM: `### Requirement: A`\n- TO: `### Requirement: B`\n";
     let forward_body = plan(forward, Some(target)).unwrap();
@@ -874,7 +871,7 @@ fn cr_only_targets_treat_cr_as_content() {
     // semantics): a CR-only document is a single line, so no
     // sections or blocks parse — and crucially, nothing panics on
     // misindexed spans.
-    let target = "# a\r\r## ADDED Requirements\r\r### Requirement: A\rText.\r";
+    let target = "# a\r\r## Requirements\r\r### Requirement: A\rText.\r";
     let rename = "# a\n\n## RENAMED Requirements\n\n- FROM: `### Requirement: A`\n- TO: `### Requirement: B`\n";
     let remove = "# a\n\n## REMOVED Requirements\n\n### Requirement: A\n";
     let add = "# a\n\n## ADDED Requirements\n\n### Requirement: B\nText.\n";
@@ -904,7 +901,7 @@ fn cr_only_targets_treat_cr_as_content() {
 #[test]
 fn reverse_declared_chain_converges() {
     // Same chain, opposite declaration order: identical outcome.
-    let target = "# alpha\n\n## ADDED Requirements\n\n### Requirement: A\nOne.\n\n### Requirement: B\nTwo.\n";
+    let target = "# alpha\n\n## Requirements\n\n### Requirement: A\nOne.\n\n### Requirement: B\nTwo.\n";
     let forward = "# alpha\n\n## RENAMED Requirements\n\n- FROM: `### Requirement: A`\n- TO: `### Requirement: B2`\n\n- FROM: `### Requirement: B`\n- TO: `### Requirement: C`\n";
     let reverse = "# alpha\n\n## RENAMED Requirements\n\n- FROM: `### Requirement: B`\n- TO: `### Requirement: C`\n\n- FROM: `### Requirement: A`\n- TO: `### Requirement: B2`\n";
     let forward_body = plan(forward, Some(target)).unwrap();
@@ -921,7 +918,7 @@ fn reverse_declared_chain_converges() {
 fn partially_applied_chain_completes() {
     // B→C already applied earlier (A and C present): A→B completes
     // the chain, B→C resolves already-synced.
-    let target = "# alpha\n\n## ADDED Requirements\n\n### Requirement: A\nOne.\n\n### Requirement: C\nThree.\n";
+    let target = "# alpha\n\n## Requirements\n\n### Requirement: A\nOne.\n\n### Requirement: C\nThree.\n";
     let delta = "# alpha\n\n## RENAMED Requirements\n\n- FROM: `### Requirement: A`\n- TO: `### Requirement: B`\n\n- FROM: `### Requirement: B`\n- TO: `### Requirement: C`\n";
     let body = plan(delta, Some(target)).unwrap();
     assert!(
@@ -946,7 +943,7 @@ fn append_preserves_bytes_lf_and_crlf() {
     // Exact byte assertions: deliberate blanks before a following
     // H2 and at EOF survive on both LF and CRLF, existing-section
     // and create-section paths.
-    let lf = "# alpha\n\n## ADDED Requirements\n\n### Requirement: A\nOne.\n\n\n## Designs\n\nProse.\n";
+    let lf = "# alpha\n\n## Requirements\n\n### Requirement: A\nOne.\n\n\n## Designs\n\nProse.\n";
     let delta =
         "# alpha\n\n## ADDED Requirements\n\n### Requirement: B\nTwo.\n";
     let lf_body = plan(delta, Some(lf)).unwrap();

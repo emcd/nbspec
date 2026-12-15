@@ -179,6 +179,21 @@ fn applied_preview_bodies(
                 )));
             },
         };
+        // Unsupported native shapes refuse the whole diff exactly
+        // as merge planning refuses them (declared-empty plans
+        // already omitted above): interpreting operations against
+        // a delta-operation container would twin or silently drop
+        // blocks the normalized reader cannot see.
+        if let Some(body) = target_body.as_deref()
+            && let Some(container) =
+                crate::grammar::structural_delta_container(body)
+        {
+            return Err(refused(format!(
+                "unsupported target shape: native target carries \
+                 structural delta-operation container `## {container}` \
+                 instead of `## Requirements`"
+            )));
+        }
         let fallback = target_path
             .rsplit('/')
             .next()

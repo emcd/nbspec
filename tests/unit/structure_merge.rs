@@ -84,7 +84,7 @@ fn proving_surgical_modified_through_normal_merge_path() {
     let target = root.join("documentation/specifications/beta.md");
     std::fs::create_dir_all(target.parent().unwrap()).unwrap();
     let stamped = nbspec::provenance::stamp(
-        "# beta\n\n## ADDED Requirements\n\n### Requirement: Beta\nThe system SHALL beta.\n\n#### Scenario: Betas\n- **WHEN** beta\n- **THEN** beta\n",
+        "# beta\n\n## Requirements\n\n### Requirement: Beta\nThe system SHALL beta.\n\n#### Scenario: Betas\n- **WHEN** beta\n- **THEN** beta\n",
         "add-demo",
         "nbspec",
         "proposals/add-demo/specifications/beta.md",

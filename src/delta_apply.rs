@@ -239,7 +239,7 @@ pub fn plan_delta_merge_with_plan(
                 delta_content,
                 delta,
                 title_fallback,
-                native_container(format, target_format),
+                target_is_native(target_format),
             ),
             warnings,
             diagnostics,
@@ -282,15 +282,14 @@ pub fn check_delta_coherence_with(
         .map_err(ApplyFailure::incoherent)
 }
 
-/// Whether both sides of a surgical apply are native Markdown:
-/// container normalization applies only then, preserving prior
-/// output for any external parser binding on either side.
-fn native_container(
-    format: &dyn StorageFormat,
-    target_format: &dyn StorageFormat,
-) -> bool {
-    format.format_name() == "markdown"
-        && target_format.format_name() == "markdown"
+/// Whether the target side of a surgical apply is native Markdown:
+/// container selection follows the target storage, so only a native
+/// target writes the normalized `## Requirements` container (even
+/// under an external proposal-side parser, whose fresh output the
+/// normalized reader can then reopen). External targets retain
+/// their own convention.
+fn target_is_native(target_format: &dyn StorageFormat) -> bool {
+    target_format.format_name() == "markdown"
 }
 
 /// Builds a new durable document from a delta note: the note's
@@ -303,7 +302,7 @@ fn build_new_document(
     delta_content: &str,
     delta: &DeltaPlan,
     title_fallback: &str,
-    normalize_container: bool,
+    target_native: bool,
 ) -> String {
     let frame = format.document_frame(delta_content);
     let title = frame.title.unwrap_or_else(|| format!("# {title_fallback}"));
@@ -311,7 +310,7 @@ fn build_new_document(
     if let Some(purpose) = frame.purpose {
         sections.push(format!("## Purpose\n\n{purpose}"));
     }
-    let mut added = String::from(if normalize_container {
+    let mut added = String::from(if target_native {
         "## Requirements\n"
     } else {
         "## ADDED Requirements\n"
@@ -681,7 +680,7 @@ fn apply_onto_existing(
             span_edits,
             appended,
             format,
-            native_container(format, target_format),
+            target_is_native(target_format),
         ),
         warnings: std::mem::take(warnings),
         diagnostics: std::mem::take(diagnostics),
@@ -786,7 +785,7 @@ fn recompose(
     span_edits: Vec<(usize, usize, SpanEdit)>,
     appended: Vec<Vec<String>>,
     format: &dyn StorageFormat,
-    normalize_container: bool,
+    target_native: bool,
 ) -> String {
     let eol = if target.contains("\r\n") {
         "\r\n"
@@ -825,39 +824,10 @@ fn recompose(
             eol_lines_many(appended, eol),
             eol,
             &mask,
-            normalize_container,
+            target_native,
         );
     }
-    if normalize_container {
-        normalize_requirement_container(&mut lines, format, eol);
-    }
     lines.join("\n")
-}
-
-/// Rewrites every structural legacy `## ADDED Requirements`
-/// container heading to the normalized `## Requirements` spelling.
-/// Fenced lookalikes are prose (mask-gated) and stay byte-identical;
-/// only the heading line changes. Runs on every recomposed write,
-/// so a legacy target normalizes on the next merge that writes it.
-fn normalize_requirement_container(
-    lines: &mut [String],
-    format: &dyn StorageFormat,
-    eol: &str,
-) {
-    let refs: Vec<&str> = lines.iter().map(String::as_str).collect();
-    let mask = format.structural_mask(&refs);
-    for (index, line) in lines.iter_mut().enumerate() {
-        if mask[index]
-            && line
-                .strip_prefix("##")
-                .filter(|rest| !rest.starts_with('#'))
-                .is_some_and(|rest| {
-                    rest.trim().eq_ignore_ascii_case("ADDED Requirements")
-                })
-        {
-            *line = eol_terminated("## Requirements".to_string(), eol);
-        }
-    }
 }
 
 /// Sort key for same-start edits: reheaders before replacements.
@@ -911,7 +881,7 @@ fn append_blocks(
     appended: Vec<Vec<String>>,
     eol: &str,
     mask: &[bool],
-    normalize_container: bool,
+    target_native: bool,
 ) {
     let section_at = lines.iter().enumerate().position(|(index, line)| {
         mask[index]
@@ -920,9 +890,11 @@ fn append_blocks(
                 .filter(|rest| !rest.starts_with('#'))
                 .is_some_and(|rest| {
                     let title = rest.trim();
-                    title.eq_ignore_ascii_case("ADDED Requirements")
-                        || (normalize_container
-                            && title.eq_ignore_ascii_case("Requirements"))
+                    if target_native {
+                        title.eq_ignore_ascii_case("Requirements")
+                    } else {
+                        title.eq_ignore_ascii_case("ADDED Requirements")
+                    }
                 })
     });
     let blank = blank_line(eol);
@@ -964,7 +936,7 @@ fn append_blocks(
             }
             insertion.push(format!(
                 "{}{}",
-                if normalize_container {
+                if target_native {
                     "## Requirements"
                 } else {
                     "## ADDED Requirements"

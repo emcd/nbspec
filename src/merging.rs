@@ -725,6 +725,30 @@ pub fn merge_documents_with_structure(
                 continue;
             }
         }
+        // Unsupported native target shape refuses before any
+        // operations are interpreted: a legacy delta-operation
+        // container makes the target's blocks invisible to the
+        // normalized reader, so ADDED would twin them and REMOVED
+        // would silently no-op. Detection is structural-heading
+        // only (fenced lookalikes are prose); declared-empty plans
+        // already skipped above and never reach this check.
+        if surgical
+            && target_format.format_name() == "markdown"
+            && let TargetRead::Body(content) = &target
+            && let Some(container) = crate::grammar::structural_delta_container(
+                crate::provenance::split_document(content).1,
+            )
+        {
+            refusals.push(Refusal {
+                target: target_path.to_string(),
+                reason: RefusalReason::UnsupportedTargetShape(format!(
+                    "native target carries structural delta-operation \
+                     container `## {container}` instead of \
+                     `## Requirements`"
+                )),
+            });
+            continue;
+        }
         // Application planning only runs on state-clean (or
         // force-overridden) targets. The collision overwrite derives
         // from actually overridden drift — never the raw command

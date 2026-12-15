@@ -61,14 +61,14 @@ pub struct TargetBlock {
 }
 
 /// Collects the addressable requirement blocks of a merge-target
-/// document: blocks under every `## ADDED` / `## MODIFIED
-/// Requirements` section and under the normalized `## Requirements`
-/// container durable materialization emits today. Repeated target
-/// sections all contribute (unlike delta notes, where repeats are
-/// incoherent); headers under other sections (removal records,
-/// `## Purpose` prose) are not merge state. Spans run from the
-/// requirement header through the last non-blank line before the
-/// next requirement header, section header, or end of file.
+/// document: blocks under every `## Requirements` section — the one
+/// normalized durable container. Repeated target sections all
+/// contribute (unlike delta notes, where repeats are incoherent);
+/// headers under other sections (removal records, `## Purpose`
+/// prose, delta-operation headings) are not merge state. Spans run
+/// from the requirement header through the last non-blank line
+/// before the next requirement header, section header, or end of
+/// file.
 pub fn parse_target_blocks(content: &str) -> Vec<TargetBlock> {
     let normalized = normalize_line_endings(content);
     let lines: Vec<&str> = normalized.split('\n').collect();
@@ -76,10 +76,7 @@ pub fn parse_target_blocks(content: &str) -> Vec<TargetBlock> {
     let sections = split_top_level_sections(&lines, &mask);
     let mut blocks = Vec::new();
     for section in &sections {
-        if section.title_lowercase != "added requirements"
-            && section.title_lowercase != "modified requirements"
-            && section.title_lowercase != "requirements"
-        {
+        if section.title_lowercase != "requirements" {
             continue;
         }
         let mut cursor = section.body_start;
@@ -149,6 +146,31 @@ pub struct UnpairedRename {
 pub enum UnpairedSide {
     From,
     To,
+}
+
+/// Reports the first structural delta-operation container heading
+/// (`## ADDED` / `MODIFIED` / `REMOVED` / `RENAMED Requirements`,
+/// lowercased) in a durable target body, if any. Fenced lookalikes
+/// are prose and never match. This detects unsupported legacy
+/// target shapes so planning can refuse them explicitly instead of
+/// silently reading their blocks as absent.
+pub fn structural_delta_container(content: &str) -> Option<String> {
+    let normalized = normalize_line_endings(content);
+    let lines: Vec<&str> = normalized.split('\n').collect();
+    let mask = mask_fenced_lines(&lines);
+    let sections = split_top_level_sections(&lines, &mask);
+    sections
+        .iter()
+        .find(|section| {
+            matches!(
+                section.title_lowercase.as_str(),
+                "added requirements"
+                    | "modified requirements"
+                    | "removed requirements"
+                    | "renamed requirements"
+            )
+        })
+        .map(|section| section.title_lowercase.clone())
 }
 
 /// Finds lone `FROM:`/`TO:` lines in the note's `## RENAMED

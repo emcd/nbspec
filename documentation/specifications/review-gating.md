@@ -1,7 +1,7 @@
-<!-- nbspec: change=add-comment-file notebook=nbspec note=proposals/add-comment-file/specifications/review-gating.md hash=sha256:ea5d7410712132a65d2c9534bd538e8a234855217031fd3ceac7f2a808c6d68e -->
+<!-- nbspec: change=add-comment-file notebook=nbspec note=proposals/add-comment-file/specifications/review-gating.md hash=sha256:a6e6717396ea82dcb0f40c6bcdc5404e078314049646a8b29e02bec876747d2e -->
 # review-gating
 
-## ADDED Requirements
+## Requirements
 
 ### Requirement: Verdict recording
 

@@ -345,8 +345,9 @@ fn rename_preserves_slot_body_and_sibling_scope() {
     let _spawn_guard = extension_spawn_lock();
     let root = unique_temp_root("format-rename-scoping");
     fs::create_dir_all(&root).unwrap();
-    let doc1 = "# alpha\n\n## ADDED Requirements\n\n### Requirement: Alpha\nBody one.\n\n#### Scenario: Keeps\n- **WHEN** x\n- **THEN** y\n\n### Requirement: Beta\nBody two.\n";
-    let doc2 = "# beta\n\n## ADDED Requirements\n\n### Requirement: Alpha\nOther body.\n";
+    let doc1 = "# alpha\n\n## Requirements\n\n### Requirement: Alpha\nBody one.\n\n#### Scenario: Keeps\n- **WHEN** x\n- **THEN** y\n\n### Requirement: Beta\nBody two.\n";
+    let doc2 =
+        "# beta\n\n## Requirements\n\n### Requirement: Alpha\nOther body.\n";
     seed_target(&root, "alpha", doc1);
     seed_target(&root, "beta", doc2);
     let renaming = "# alpha\n\n## RENAMED Requirements\n\n- FROM: `### Requirement: Alpha`\n- TO: `### Requirement: Alpha2`\n";
@@ -583,7 +584,7 @@ fn adjacent_units_with_blank_seam_and_unterminated_tail_merge_cleanly() {
     seed_target(
         &root,
         "alpha",
-        "# alpha\n\n## ADDED Requirements\n\n### Requirement: Gone\nOld.\n\n### Requirement: AlsoGone\nOld too.",
+        "# alpha\n\n## Requirements\n\n### Requirement: Gone\nOld.\n\n### Requirement: AlsoGone\nOld too.",
     );
     let report = merge_documents(
         &[document(
@@ -813,7 +814,7 @@ fn registered_parser_adjacent_spans_merge_cleanly() {
     seed_target(
         &root,
         "alpha",
-        "# alpha\n\n## ADDED Requirements\n\n### Requirement: Gone\nOld.\n\n### Requirement: AlsoGone\nOld too.",
+        "# alpha\n\n## Requirements\n\n### Requirement: Gone\nOld.\n\n### Requirement: AlsoGone\nOld too.",
     );
     let script = root.join("parse.sh");
     std::fs::write(

@@ -170,7 +170,7 @@ fn validator_findings_are_advisory_with_identity() {
     let _spawn_guard = extension_spawn_lock();
     let root = unique_temp_root("format-validator-advisory");
     fs::create_dir_all(&root).unwrap();
-    seed_target(&root, "alpha", "# alpha\n\n## ADDED Requirements\n");
+    seed_target(&root, "alpha", "# alpha\n\n## Requirements\n");
     let response = serde_json::json!({"protocol": "nbspec-ext/1", "findings": [{"code": "VET", "message": "vet flags Alpha", "requirement": "Alpha"}]}).to_string();
     let script = write_fixture(&root, "vet.sh", &response);
     // Only the bound contract's validator runs, under the
@@ -206,7 +206,7 @@ fn validator_findings_promote_under_strict() {
     let _spawn_guard = extension_spawn_lock();
     let root = unique_temp_root("format-validator-strict");
     fs::create_dir_all(&root).unwrap();
-    seed_target(&root, "alpha", "# alpha\n\n## ADDED Requirements\n");
+    seed_target(&root, "alpha", "# alpha\n\n## Requirements\n");
     let response = serde_json::json!({"protocol": "nbspec-ext/1", "findings": [{"code": "VET", "message": "vet flags this", "requirement": null, "scenario": null}]}).to_string();
     let script = write_fixture(&root, "vet.sh", &response);
     let error = merge_with_vet(
@@ -240,7 +240,7 @@ fn validator_execution_failure_refuses_fail_closed() {
     let _spawn_guard = extension_spawn_lock();
     let root = unique_temp_root("format-validator-failclosed");
     fs::create_dir_all(&root).unwrap();
-    seed_target(&root, "alpha", "# alpha\n\n## ADDED Requirements\n");
+    seed_target(&root, "alpha", "# alpha\n\n## Requirements\n");
     // Unstartable program and force mode: still refuses. The
     // contract binds vet and the grant holds, so the failure is the
     // execution itself, fail-closed.
@@ -279,7 +279,7 @@ fn validator_arguments_reach_subprocess() {
     let _spawn_guard = extension_spawn_lock();
     let root = unique_temp_root("format-validator-args");
     fs::create_dir_all(&root).unwrap();
-    seed_target(&root, "alpha", "# alpha\n\n## ADDED Requirements\n");
+    seed_target(&root, "alpha", "# alpha\n\n## Requirements\n");
     let marker = root.join("vet-argv");
     let script_path = root.join("vet.sh");
     fs::write(
@@ -341,7 +341,7 @@ fn unbound_registered_validator_never_runs() {
     let _spawn_guard = extension_spawn_lock();
     let root = unique_temp_root("format-validator-unbound");
     fs::create_dir_all(&root).unwrap();
-    seed_target(&root, "alpha", "# alpha\n\n## ADDED Requirements\n");
+    seed_target(&root, "alpha", "# alpha\n\n## Requirements\n");
     let response = serde_json::json!({"protocol": "nbspec-ext/1", "findings": [{"code": "VET", "message": "vet flags Alpha", "requirement": "Alpha"}]}).to_string();
     let script = write_fixture(&root, "vet.sh", &response);
     let structure = nbspec::structures::default_structure();
@@ -380,7 +380,7 @@ fn contract_refusal_severity_refuses_without_strict() {
     let _spawn_guard = extension_spawn_lock();
     let root = unique_temp_root("format-validator-severity");
     fs::create_dir_all(&root).unwrap();
-    seed_target(&root, "alpha", "# alpha\n\n## ADDED Requirements\n");
+    seed_target(&root, "alpha", "# alpha\n\n## Requirements\n");
     let response = serde_json::json!({"protocol": "nbspec-ext/1", "findings": [{"code": "VET", "message": "vet flags Alpha", "requirement": "Alpha"}]}).to_string();
     let script = write_fixture(&root, "vet.sh", &response);
     let mut structure = vet_structure();
@@ -423,7 +423,7 @@ fn contract_refusal_severity_refuses_without_strict() {
     let body =
         fs::read_to_string(root.join("documentation/specifications/alpha.md"))
             .unwrap();
-    assert!(body.contains("## ADDED Requirements"), "nothing written");
+    assert!(body.contains("## Requirements"), "nothing written");
     fs::remove_dir_all(&root).unwrap();
 }
 

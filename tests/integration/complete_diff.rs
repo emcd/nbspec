@@ -102,30 +102,15 @@ fn author_change(
     std::fs::write(change_directory.join(spec_path), spec).unwrap();
 }
 
-fn approve_and_merge(fixture: &Fixture, change_id: &str) {
-    let reviewed = nbspec(
-        fixture,
-        &[
-            "review",
-            change_id,
-            "--verdict",
-            "approve",
-            "--reviewer",
-            "itest",
-        ],
-    );
-    assert!(reviewed.status.success(), "{}", stderr_of(&reviewed));
-    let merged = nbspec(fixture, &["merge", change_id]);
-    assert!(merged.status.success(), "{}", stderr_of(&merged));
-}
-
 #[test]
 fn modified_delta_shows_applied_surgical_hunk() {
     let fixture = Fixture::new();
     // Plant a legacy-form durable target (pre-normalization corpus
     // shape) with valid provenance from a prior change, as if moved
-    // in by git rename: the successor MODIFIED must read THIS
-    // baseline, preview surgically, and normalize on write.
+    // in by git rename. The successor MODIFIED must refuse the
+    // unsupported shape in preview and merge until the file is
+    // corrected directly (heading + re-stamp), after which the same
+    // delta reads that baseline and applies surgically.
     let materialized_path = fixture
         .project_root()
         .join("documentation/specifications/user-auth.md");
@@ -136,7 +121,7 @@ fn modified_delta_shows_applied_surgical_hunk() {
         fixture.notebook(),
         "proposals/add-first/specifications/user-auth.md",
     );
-    std::fs::write(&materialized_path, stamped).unwrap();
+    std::fs::write(&materialized_path, &stamped).unwrap();
 
     author_change(
         &fixture,
@@ -144,17 +129,61 @@ fn modified_delta_shows_applied_surgical_hunk() {
         "specifications/user-auth.md",
         "\n# user-auth\n\n## MODIFIED Requirements\n\n### Requirement: User authentication\nThe system SHALL authenticate users before granting access, incrementally.\n\n#### Scenario: Valid login\n- **WHEN** a user submits correct credentials\n- **THEN** a session begins\n",
     );
+    let refused_preview =
+        nbspec(&fixture, &["render", "add-demo-next", "--diff"]);
+    assert!(!refused_preview.status.success());
+    assert!(stdout_of(&refused_preview).is_empty(), "no partial diff");
+    assert!(
+        stderr_of(&refused_preview).contains("unsupported target shape"),
+        "{}",
+        stderr_of(&refused_preview)
+    );
+    let reviewed = nbspec(
+        &fixture,
+        &[
+            "review",
+            "add-demo-next",
+            "--verdict",
+            "approve",
+            "--reviewer",
+            "itest",
+        ],
+    );
+    assert!(reviewed.status.success(), "{}", stderr_of(&reviewed));
+    let refused_merge = nbspec(&fixture, &["merge", "add-demo-next"]);
+    assert!(!refused_merge.status.success());
+    let refusal_report =
+        format!("{}{}", stdout_of(&refused_merge), stderr_of(&refused_merge));
+    assert!(
+        refusal_report.contains("unsupported target shape"),
+        "merge refuses the legacy shape: {refusal_report}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&materialized_path).unwrap(),
+        stamped,
+        "refused merge writes nothing"
+    );
+
+    // Correct the data directly: normalized container heading with
+    // provenance re-stamped over the corrected body (header tokens
+    // preserved), exactly the supported migration for legacy files.
+    let (header, body) = nbspec::provenance::split_document(&stamped);
+    let header = header.expect("planted provenance");
+    let corrected_body =
+        body.replace("## ADDED Requirements", "## Requirements");
+    let corrected = nbspec::provenance::stamp(
+        &corrected_body,
+        &header.change_id,
+        &header.notebook,
+        &header.note,
+    );
+    std::fs::write(&materialized_path, &corrected).unwrap();
+
+    // Now the same successor previews surgically and merges clean,
+    // reading the corrected baseline.
     let diffed = nbspec(&fixture, &["render", "add-demo-next", "--diff"]);
     assert!(diffed.status.success(), "{}", stderr_of(&diffed));
     let diff = stdout_of(&diffed);
-    assert!(
-        diff.contains("-## ADDED Requirements"),
-        "legacy baseline heading removed: {diff}"
-    );
-    assert!(
-        diff.contains("+## Requirements"),
-        "normalized heading added: {diff}"
-    );
     assert!(
         diff.contains(
             "-The system SHALL authenticate users before granting access."
@@ -171,13 +200,14 @@ fn modified_delta_shows_applied_surgical_hunk() {
         !diff.contains("-### Requirement: User authentication"),
         "applied hunk is surgical, not wholesale replacement: {diff}"
     );
-    approve_and_merge(&fixture, "add-demo-next");
+    let merged = nbspec(&fixture, &["merge", "add-demo-next"]);
+    assert!(merged.status.success(), "{}", stderr_of(&merged));
     let updated = std::fs::read_to_string(&materialized_path).unwrap();
     assert!(updated.contains("incrementally."));
     assert!(updated.contains("## Requirements\n"));
     assert!(
         !updated.contains("## ADDED Requirements"),
-        "legacy container normalized on write: {updated}"
+        "container remains normalized: {updated}"
     );
 }
 
@@ -372,4 +402,99 @@ fn root_level_counterpart_refuses_twin_creation() {
         !fixture.project_root().join("my-spec.md").exists(),
         "no twin target created at root"
     );
+}
+
+#[test]
+fn legacy_shape_refuses_added_and_removed_without_effects() {
+    let fixture = Fixture::new();
+    // Legacy stamped target, as in the MODIFIED fixture: ADDED must
+    // not twin hidden blocks and REMOVED must not silently report
+    // already-removed — both refuse the unsupported shape, even
+    // under --force, with no target/archive/retirement effects.
+    let materialized_path = fixture
+        .project_root()
+        .join("documentation/specifications/user-auth.md");
+    std::fs::create_dir_all(materialized_path.parent().unwrap()).unwrap();
+    let stamped = nbspec::provenance::stamp(
+        SPECIFICATION,
+        "add-first",
+        fixture.notebook(),
+        "proposals/add-first/specifications/user-auth.md",
+    );
+    std::fs::write(&materialized_path, &stamped).unwrap();
+
+    let cases: [(&str, &str, bool); 2] = [
+        (
+            "add-legacy-add",
+            "# user-auth\n\n## ADDED Requirements\n\n### Requirement: Fresh\nThe system SHALL be fresh.\n",
+            true,
+        ),
+        (
+            "add-legacy-remove",
+            "# user-auth\n\n## REMOVED Requirements\n\n### Requirement: User authentication\n",
+            false,
+        ),
+    ];
+    for (change_id, spec, force) in cases {
+        author_change(
+            &fixture,
+            change_id,
+            "specifications/user-auth.md",
+            spec,
+        );
+        let preview = nbspec(&fixture, &["render", change_id, "--diff"]);
+        assert!(!preview.status.success(), "{change_id} preview must refuse");
+        assert!(
+            stdout_of(&preview).is_empty(),
+            "{change_id} preview emits no partial diff"
+        );
+        assert!(
+            stderr_of(&preview).contains("unsupported target shape"),
+            "{change_id} preview names the shape: {}",
+            stderr_of(&preview)
+        );
+        let reviewed = nbspec(
+            &fixture,
+            &[
+                "review",
+                change_id,
+                "--verdict",
+                "approve",
+                "--reviewer",
+                "itest",
+            ],
+        );
+        assert!(reviewed.status.success(), "{}", stderr_of(&reviewed));
+        let mut merge_args = vec!["merge", change_id];
+        if force {
+            merge_args.push("--force");
+        }
+        let merged = nbspec(&fixture, &merge_args);
+        assert!(!merged.status.success(), "{change_id} merge must refuse");
+        let report = format!("{}{}", stdout_of(&merged), stderr_of(&merged));
+        assert!(
+            report.contains("unsupported target shape"),
+            "{change_id} merge names the shape: {report}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&materialized_path).unwrap(),
+            stamped,
+            "{change_id} refusal writes nothing"
+        );
+        assert!(
+            !fixture
+                .project_root()
+                .join(format!("documentation/archives/{change_id}.tar.zst"))
+                .exists(),
+            "{change_id} refusal publishes no archive"
+        );
+        assert!(
+            fixture
+                .notebook_path()
+                .join("proposals")
+                .join(change_id)
+                .is_dir(),
+            "{change_id} refusal retains the namespace"
+        );
+    }
 }

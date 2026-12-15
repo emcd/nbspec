@@ -122,6 +122,17 @@ pub enum RefusalReason {
         /// Owning change named by the counterpart's provenance.
         owner: String,
     },
+    /// A native Markdown target still carries a structural
+    /// delta-operation container (`## ADDED Requirements` and
+    /// kin) instead of the normalized `## Requirements` container.
+    /// Its blocks are not addressable merge state; interpreting
+    /// the delta against the invisible blocks could twin ADDED
+    /// content or silently no-op REMOVED removals. Detection is
+    /// structural-heading-only (fenced lookalikes are prose) and
+    /// never reads the legacy blocks as state. Correct the
+    /// container and re-stamp provenance to proceed. Never
+    /// force-overridable.
+    UnsupportedTargetShape(String),
 }
 
 impl std::fmt::Display for RefusalReason {
@@ -222,6 +233,12 @@ impl std::fmt::Display for RefusalReason {
                  override)"
                 )
             },
+            RefusalReason::UnsupportedTargetShape(shape) => write!(
+                formatter,
+                "unsupported target shape: {shape} (--force does not \
+                 override; correct the container to `## Requirements` \
+                 and re-stamp provenance)"
+            ),
             RefusalReason::ContractFindings {
                 contract,
                 diagnostics,

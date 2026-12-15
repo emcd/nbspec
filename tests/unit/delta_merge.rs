@@ -56,7 +56,7 @@ fn seed_target(root: &Path, name: &str, change: &str, body: &str) {
 const BASE_SPEC: &str = "\
 # alpha
 
-## ADDED Requirements
+## Requirements
 
 ### Requirement: Alpha
 The system SHALL alpha.
@@ -501,7 +501,7 @@ fn unmanaged_blockless_heading_refuses_even_with_force() {
     fs::create_dir_all(&root).unwrap();
     let path = target_of(&root, "alpha");
     fs::create_dir_all(path.parent().unwrap()).unwrap();
-    fs::write(&path, "# alpha\n\n## ADDED Requirements\n").unwrap();
+    fs::write(&path, "# alpha\n\n## Requirements\n").unwrap();
     let delta = "\
 # alpha
 

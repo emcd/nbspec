@@ -57,7 +57,7 @@ fn seed_target(root: &Path, name: &str, change: &str, body: &str) {
 const BASE_SPEC: &str = "\
 # alpha
 
-## ADDED Requirements
+## Requirements
 
 ### Requirement: Alpha
 The system SHALL alpha.
@@ -319,8 +319,7 @@ The system SHALL alpha loudly.
 fn document_level_diagnostic_carries_target_path() {
     let root = unique_temp_root("delta-doc-diagnostic");
     fs::create_dir_all(&root).unwrap();
-    let target =
-        "# alpha\n\n## Purpose\n\nOld why.\n\n## ADDED Requirements\n";
+    let target = "# alpha\n\n## Purpose\n\nOld why.\n\n## Requirements\n";
     seed_target(&root, "alpha", "add-prior", target);
     let delta = "\
 # alpha
