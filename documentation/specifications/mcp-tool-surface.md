@@ -1,7 +1,7 @@
-<!-- nbspec: change=add-complete-proposal-diff notebook=nbspec note=proposals/add-complete-proposal-diff/specifications/mcp-tool-surface.md hash=sha256:3d9905b6d2a1885494ce34e1bb055729bd4a8a806d39be5e31ebb316e74eeb9b -->
+<!-- nbspec: change=normalize-spec-materialization notebook=nbspec note=proposals/normalize-spec-materialization/specifications/mcp-tool-surface.md hash=sha256:8c94c8283a9ab37aea8bc1359562f656508f75db3811a9762187f98ba820f8a4 -->
 # mcp-tool-surface
 
-## ADDED Requirements
+## Requirements
 
 ### Requirement: Tool surface parity with the CLI
 The system SHALL expose one MCP tool per CLI verb: `create`,
@@ -112,7 +112,7 @@ machine-parseable structured payload for every tool call.
 
 ### Requirement: Complete-change diff from `render`
 
-For `nbspec render --diff` and the MCP `render` tool with `diff: true`, the system SHALL emit a single git-format unified diff covering every document of the change. A document with a merge target SHALL diff against the current target body with provenance headers stripped, and SHALL be omitted when unchanged. A document without a merge target SHALL appear as a new file at `proposals/<change-id>/<tree path>`. When the change has a work note, a tasks document reconstructed from it exactly as `export` reconstructs `tasks.md` SHALL appear as `proposals/<change-id>/tasks.md`. Before returning a complete diff, the system SHALL check all emitted paths, including the synthesized tasks document, for collisions; duplicate paths SHALL produce a diagnostic naming the path, with no partial diff returned. For a differential part, the comparison uses the rendered differential text; it does not apply operations or predict the resulting target body. Documents SHALL be emitted in rendered order with the tasks document last. Diff mode SHALL compose and return its output without creating, replacing, or refreshing a scratch tree, even when the configured scratch directory is inside the repository; ordinary tree rendering is unchanged. The operation SHALL NOT modify the repository working tree.
+For `nbspec render --diff` and the MCP `render` tool with `diff: true`, the system SHALL emit a single git-format unified diff covering every document of the change. A document with a merge target SHALL diff against the current target body with provenance headers stripped, and SHALL be omitted when unchanged. A document without a merge target SHALL appear as a new file at `proposals/<change-id>/<tree path>`. When the change has a work note, a tasks document reconstructed from it exactly as `export` reconstructs `tasks.md` SHALL appear as `proposals/<change-id>/tasks.md`. Before returning a complete diff, the system SHALL check all emitted paths, including the synthesized tasks document, for collisions; duplicate paths SHALL produce a diagnostic naming the path, with no partial diff returned. For a native differential part, the diff SHALL compare the applied result — the target body after applying the delta's operations under the same confined target read, coherence, contract-address, and no-overwrite apply rules as native merge planning (built fresh against an absent target) — against the current target body. It does not enforce review, provenance ownership/drift, or strict policy, and SHALL NOT launch parsers or validators; a differential part requiring an external parser SHALL refuse the whole diff with an explicit diagnostic and no partial output. A differential document merge would skip against an absent target SHALL be omitted, and a delta that cannot apply coherently SHALL refuse likewise. Integral parts keep comparing rendered content against current targets. Documents SHALL be emitted in rendered order with the tasks document last. Diff mode SHALL compose and return its output without creating, replacing, or refreshing a scratch tree, even when the configured scratch directory is inside the repository; ordinary tree rendering is unchanged. The operation SHALL NOT modify the repository working tree.
 
 #### Scenario: One command shows the complete change
 
@@ -128,9 +128,21 @@ For `nbspec render --diff` and the MCP `render` tool with `diff: true`, the syst
 #### Scenario: Changed targets diff and unchanged targets are omitted
 
 - **WHEN** a specification merge target exists with different body text and a design merge target already matches its rendered document
-- **THEN** the specification section shows the change against the current target body with provenance headers stripped
-- **AND** the comparison uses the rendered differential text: no differential operation is applied and the resulting merged body is not shown
+- **THEN** the specification section shows the applied result against the current target body with provenance headers stripped
+- **AND** the applied result reflects the delta's operations — a MODIFIED block replaces only its own requirement text, ADDED blocks appear in place, REMOVED blocks are gone — rather than the raw delta note
 - **AND** the design section is absent from the diff
+
+#### Scenario: Incoherent differential refuses the diff
+
+- **WHEN** a differential delta cannot apply coherently (for example a `MODIFIED` requirement with no matching target block, or incoherent delta sections)
+- **THEN** the diff refuses with a diagnostic naming the failure
+- **AND** no partial diff is returned
+
+#### Scenario: External-parser differential refuses the diff
+
+- **WHEN** a differential part's storage requires invoking an external parser or validator to apply
+- **THEN** the diff refuses with a diagnostic naming that requirement
+- **AND** no partial diff is returned and nothing is launched
 
 #### Scenario: Absent work note omits the tasks document
 

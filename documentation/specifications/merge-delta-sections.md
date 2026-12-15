@@ -1,7 +1,7 @@
-<!-- nbspec: change=add-scenario-drop-warning notebook=nbspec note=proposals/add-scenario-drop-warning/specifications/merge_delta_sections.md hash=sha256:3b37fb913a3c811c520734344e3a1c3b6f57a8da432893b192532220f9ec408c -->
+<!-- nbspec: change=normalize-spec-materialization notebook=nbspec note=proposals/normalize-spec-materialization/specifications/merge-delta-sections.md hash=sha256:0d10e9ea93959ab3d8494ef891dda1cb4e22f379083cfc624348b00d842873d2 -->
 # Merge delta sections
 
-## ADDED Requirements
+## Requirements
 
 ### Requirement: Delta operations apply against the target block map
 
@@ -12,17 +12,38 @@ operations in order `RENAMED → REMOVED → MODIFIED → ADDED`,
 matching requirement names exactly: `REMOVED` deletes the named
 block, `MODIFIED` replaces it with the delta block, `RENAMED`
 re-headers it in place preserving position, `ADDED` appends new
-blocks under the target's `## ADDED Requirements` section.
+blocks under the target's `## Requirements` section.
 Notes carrying only an `ADDED Requirements` section apply the same
 way (new blocks append, identical blocks no-op, differing blocks
 refuse) — there is no whole-write exemption.
 Recomposition SHALL preserve the target title, non-requirement
 prose, and existing block order. Untouched lines round-trip
 byte-identical, including line-ending style and deliberate blank
-spacing; inserted lines adopt the target's EOL. Headers inside
+spacing; inserted lines adopt the target's EOL. The only lines exempt from byte-identical round-trip are the normalized structural container heading and lines changed by delta operations. Headers inside
 fenced code blocks (backtick/tilde runs of 3+, length-matched
 closing) are prose, never merge state. Drifted targets refuse;
 `--force` applies onto the drifted body anyway.
+
+Native Markdown differential materialization SHALL use
+`## Requirements` for its structural requirement container; it
+accepts a legacy structural `## ADDED Requirements` container and
+normalizes it to `## Requirements` on the next write. Integral
+materialization and third-party storage conventions are unchanged.
+When a legacy target carries more than one structural container,
+appends go to the first container and every legacy structural
+container heading is normalized. A skipped operation (merge warns
+and writes nothing for the document) SHALL NOT normalize or
+otherwise rewrite its target. Materialization filenames for
+durable specifications SHALL be kebab-case: document-note stems
+are lowercased with underscores replaced by hyphens (timestamp
+stems already derive kebab-case slugs from H1 titles).
+Normalization never retargets an existing durable file by itself:
+when the derived kebab-case target is absent but its
+underscore-stem counterpart exists carrying a provenance header,
+merge SHALL refuse with a diagnostic naming the counterpart and
+its owning change instead of creating a second target from ADDED
+content. The supported migration is an explicit git rename of the
+durable file (provenance headers unchanged) and re-run.
 
 #### Scenario: REMOVED deletes the named block
 
@@ -53,8 +74,26 @@ closing) are prose, never merge state. Drifted targets refuse;
 - **WHEN** the target body no longer matches its provenance hash
 - **THEN** merge refuses with `Drifted` even though the delta
   sections are well-formed
-- **AND** `--force` applies the delta operations onto the drifted
-  body
+- **AND** `--force` applies the delta
+  operations onto the drifted body
+
+#### Scenario: Legacy container normalizes on write
+
+- **WHEN** a hash-valid target carries `## ADDED Requirements` and a delta modifies one block
+- **THEN** the written target carries `## Requirements` and the modified block
+- **AND** every other line is byte-identical to the previous target body
+
+#### Scenario: Fenced container lookalike stays prose
+
+- **WHEN** the target's fenced example contains a `## ADDED Requirements` line and its structural container uses the legacy heading
+- **THEN** normalization rewrites only the structural heading
+- **AND** the fenced example is byte-identical afterwards
+
+#### Scenario: Snake_case counterpart refuses twin creation
+
+- **WHEN** the derived kebab-case target is absent, its underscore-stem counterpart exists with a provenance header naming another change, and the delta carries only ADDED blocks
+- **THEN** merge refuses naming the counterpart path and its owning change
+- **AND** no second target is created and nothing is written
 
 ### Requirement: Absent targets and name mismatches fail safe
 
