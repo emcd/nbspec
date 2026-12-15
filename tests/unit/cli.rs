@@ -1,6 +1,6 @@
 use nbspec::cli::failure_report;
 use nbspec::operations::OperationError;
-use nbspec::validation::{Diagnostic, ValidationFailure};
+use nbspec::validation::{Diagnostic, DiagnosticCode, ValidationFailure};
 
 #[test]
 fn validation_failure_reports_without_error_banner() {
@@ -12,12 +12,16 @@ fn validation_failure_reports_without_error_banner() {
                 artifact_id: "specifications".to_string(),
                 line: Some(5),
                 message: "requirement User authentication has no #### Scenario: block".to_string(),
+                code: DiagnosticCode::InvalidContentInterpretation,
+                detail: "missing-scenario".to_string(),
             },
             Diagnostic {
                 note: "proposals/add-demo/proposal.md".to_string(),
                 artifact_id: "proposal".to_string(),
                 line: None,
                 message: "required artifact has no authored content".to_string(),
+                code: DiagnosticCode::InvalidContentInterpretation,
+                detail: "required-artifact-empty".to_string(),
             },
         ],
     });

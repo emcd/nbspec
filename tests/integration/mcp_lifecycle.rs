@@ -202,7 +202,8 @@ async fn mcp_server_drives_change_lifecycle() {
         assert!(diagnostic["note"].is_string());
         assert!(diagnostic["artifact_id"].is_string());
         assert!(diagnostic["message"].is_string());
-        // `line` is null for required-artifact failures.
+        assert_eq!(diagnostic["code"], "invalid-content-interpretation");
+        assert_eq!(diagnostic["detail"], "required-artifact-empty");
         assert!(diagnostic["line"].is_null());
     }
 

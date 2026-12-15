@@ -184,7 +184,7 @@ fn ensure_object(value: Value) -> Map<String, Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::validation::Diagnostic;
+    use crate::validation::{Diagnostic, DiagnosticCode};
     use serde_json::json;
 
     #[test]
@@ -225,6 +225,8 @@ mod tests {
                     artifact_id: "proposal".to_string(),
                     line: Some(3),
                     message: "missing H1".to_string(),
+                    code: DiagnosticCode::InvalidStorageFormat,
+                    detail: "missing-h1-heading".to_string(),
                 },
                 Diagnostic {
                     note: "proposals/add-foo/specifications/x.md".to_string(),
@@ -232,6 +234,8 @@ mod tests {
                     line: None,
                     message: "required artifact has no authored content"
                         .to_string(),
+                    code: DiagnosticCode::InvalidContentInterpretation,
+                    detail: "required-artifact-empty".to_string(),
                 },
             ],
         };
@@ -257,6 +261,8 @@ mod tests {
                 "artifact_id": "proposal",
                 "line": 3,
                 "message": "missing H1",
+                "code": "invalid-storage-format",
+                "detail": "missing-h1-heading",
             })
         );
         assert_eq!(
@@ -266,6 +272,8 @@ mod tests {
                 "artifact_id": "specifications",
                 "line": null,
                 "message": "required artifact has no authored content",
+                "code": "invalid-content-interpretation",
+                "detail": "required-artifact-empty",
             })
         );
     }
@@ -279,6 +287,8 @@ mod tests {
                 artifact_id: "proposal".to_string(),
                 line: Some(3),
                 message: "missing H1".to_string(),
+                code: DiagnosticCode::InvalidStorageFormat,
+                detail: "missing-h1-heading".to_string(),
             }],
         };
         let result = validation_failure_result(failure);

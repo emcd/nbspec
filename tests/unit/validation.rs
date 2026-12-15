@@ -1,6 +1,8 @@
 use nbspec::rendering::RenderedDocument;
 use nbspec::structures::default_structure;
-use nbspec::validation::{Diagnostic, ValidationFailure, validate_change};
+use nbspec::validation::{
+    Diagnostic, DiagnosticCode, ValidationFailure, validate_change,
+};
 
 const CHANGE_FOLDER: &str = "proposals/add-demo";
 
@@ -100,6 +102,13 @@ fn scaffolded_placeholder_proposal_counts_as_unauthored() {
         diagnostics[0].message,
         "required artifact has no authored content"
     );
+    assert!(
+        diagnostics.iter().all(|diagnostic| {
+            diagnostic.code == DiagnosticCode::InvalidContentInterpretation
+                && diagnostic.detail == "required-artifact-empty"
+        }),
+        "required-artifact producer pins umbrella+detail: {diagnostics:?}"
+    );
 }
 
 #[test]
@@ -124,6 +133,11 @@ The system SHALL authenticate users.
     );
     assert_eq!(diagnostics[0].line, Some(5));
     assert!(diagnostics[0].message.contains("no #### Scenario: block"));
+    assert_eq!(
+        diagnostics[0].code,
+        DiagnosticCode::InvalidContentInterpretation
+    );
+    assert_eq!(diagnostics[0].detail, "missing-scenario");
 }
 
 #[test]
@@ -147,6 +161,11 @@ fn requirement_without_normative_text_is_reported() {
     assert_eq!(diagnostics.len(), 1);
     assert_eq!(diagnostics[0].line, Some(5));
     assert!(diagnostics[0].message.contains("no normative text"));
+    assert_eq!(diagnostics[0].detail, "missing-normative-text");
+    assert_eq!(
+        diagnostics[0].code,
+        DiagnosticCode::InvalidContentInterpretation
+    );
 }
 
 #[test]
@@ -182,6 +201,11 @@ The system SHALL authenticate users again.
             .message
             .contains("duplicate requirement name")
     );
+    assert_eq!(diagnostics[0].detail, "duplicate-requirement");
+    assert_eq!(
+        diagnostics[0].code,
+        DiagnosticCode::InvalidContentInterpretation
+    );
 }
 
 #[test]
@@ -190,6 +214,8 @@ fn empty_delta_sections_are_reported() {
 # user-auth
 
 ## ADDED Requirements
+
+## MODIFIED Requirements
 
 ## REMOVED Requirements
 
@@ -207,9 +233,18 @@ fn empty_delta_sections_are_reported() {
         messages,
         vec![
             "ADDED Requirements section declares no requirements",
+            "MODIFIED Requirements section declares no requirements",
             "REMOVED Requirements section names no requirements",
             "RENAMED Requirements section contains no FROM:/TO: pairs",
         ]
+    );
+    let diagnostics = validate(&documents);
+    assert!(
+        diagnostics.iter().all(|diagnostic| {
+            diagnostic.code == DiagnosticCode::InvalidContentInterpretation
+                && diagnostic.detail == "empty-section"
+        }),
+        "all four empty-section variants carry umbrella+detail: {diagnostics:?}"
     );
 }
 
@@ -227,6 +262,11 @@ Some prose that forgot the delta structure entirely.
     let diagnostics = validate(&documents);
     assert_eq!(diagnostics.len(), 1);
     assert!(diagnostics[0].message.contains("no delta sections"));
+    assert_eq!(diagnostics[0].detail, "no-delta-sections");
+    assert_eq!(
+        diagnostics[0].code,
+        DiagnosticCode::InvalidContentInterpretation
+    );
 }
 
 #[test]
@@ -249,6 +289,11 @@ The system SHALL authenticate users.
     assert_eq!(diagnostics.len(), 1);
     assert_eq!(diagnostics[0].line, Some(8));
     assert!(diagnostics[0].message.contains("no WHEN/THEN content"));
+    assert_eq!(diagnostics[0].detail, "empty-scenario");
+    assert_eq!(
+        diagnostics[0].code,
+        DiagnosticCode::InvalidContentInterpretation
+    );
 }
 
 #[test]
@@ -307,6 +352,8 @@ fn diagnostic_display_includes_note_line_and_artifact() {
         line: Some(5),
         message: "requirement User authentication has no #### Scenario: block"
             .to_string(),
+        code: DiagnosticCode::InvalidContentInterpretation,
+        detail: "missing-scenario".to_string(),
     };
     assert_eq!(
         with_line.to_string(),
@@ -318,6 +365,8 @@ fn diagnostic_display_includes_note_line_and_artifact() {
         artifact_id: "proposal".to_string(),
         line: None,
         message: "required artifact has no authored content".to_string(),
+        code: DiagnosticCode::InvalidContentInterpretation,
+        detail: "required-artifact-empty".to_string(),
     };
     assert_eq!(
         without_line.to_string(),
@@ -355,6 +404,11 @@ fn proposal_missing_why_section_is_reported() {
             .message
             .contains("missing required ## Why section")
     );
+    assert_eq!(
+        diagnostics[0].code,
+        DiagnosticCode::InvalidContentInterpretation
+    );
+    assert_eq!(diagnostics[0].detail, "missing-required-section");
 }
 
 #[test]
@@ -379,6 +433,8 @@ The system SHALL authenticate users.
     assert_eq!(diagnostics.len(), 1);
     assert_eq!(diagnostics[0].artifact_id, "specifications");
     assert!(diagnostics[0].message.contains("no H1 heading"));
+    assert_eq!(diagnostics[0].code, DiagnosticCode::InvalidStorageFormat);
+    assert_eq!(diagnostics[0].detail, "missing-h1-heading");
 }
 
 #[test]
@@ -491,6 +547,11 @@ fn empty_required_section_is_reported() {
         diagnostics[0]
             .message
             .contains("required ## Why section is empty")
+    );
+    assert_eq!(diagnostics[0].detail, "empty-required-section");
+    assert_eq!(
+        diagnostics[0].code,
+        DiagnosticCode::InvalidContentInterpretation
     );
 }
 

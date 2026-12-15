@@ -23,6 +23,19 @@ use crate::structure_layout::{
 };
 use crate::structures::{PartMode, Structure};
 
+/// Umbrella layer of a validation diagnostic, owned by the MCP
+/// tool surface: storage-format failures vs content-interpretation
+/// failures. Specific codes travel in [`Diagnostic::detail`],
+/// owned by the producing format/interpretation registries.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum DiagnosticCode {
+    /// The storage format itself is malformed for its document shape.
+    InvalidStorageFormat,
+    /// The content violates its interpretation's grammar or contract.
+    InvalidContentInterpretation,
+}
+
 /// One validation violation, anchored to a notebook note.
 ///
 /// Serialized verbatim into the MCP `validate` tool's structured
@@ -40,6 +53,12 @@ pub struct Diagnostic {
     pub line: Option<usize>,
     /// The violated rule, stated for humans and agents alike.
     pub message: String,
+    /// Umbrella layer of the failure, for structured consumers.
+    pub code: DiagnosticCode,
+    /// Registry-owned specific code from the producing layer
+    /// (format-owned under `InvalidStorageFormat`,
+    /// interpretation-owned under `InvalidContentInterpretation`).
+    pub detail: String,
 }
 
 impl fmt::Display for Diagnostic {
@@ -160,6 +179,8 @@ pub fn validate_change(
             artifact_id: artifact.class_id.clone(),
             line: None,
             message: "required artifact has no authored content".to_string(),
+            code: DiagnosticCode::InvalidContentInterpretation,
+            detail: "required-artifact-empty".to_string(),
         });
     }
     for document in documents {
@@ -208,6 +229,8 @@ pub fn validate_change(
             diagnostics.push(document_diagnostic(
                 document,
                 None,
+                DiagnosticCode::InvalidStorageFormat,
+                "missing-h1-heading",
                 "document has no H1 heading".to_string(),
             ));
         }
@@ -219,11 +242,15 @@ pub fn validate_change(
                 None => diagnostics.push(document_diagnostic(
                     document,
                     None,
+                    DiagnosticCode::InvalidContentInterpretation,
+                    "missing-required-section",
                     format!("missing required ## {section} section"),
                 )),
                 Some(false) => diagnostics.push(document_diagnostic(
                     document,
                     None,
+                    DiagnosticCode::InvalidContentInterpretation,
+                    "empty-required-section",
                     format!("required ## {section} section is empty"),
                 )),
                 Some(true) => {},
@@ -249,6 +276,8 @@ fn validate_delta_document(
         diagnostics.push(document_diagnostic(
             document,
             None,
+            DiagnosticCode::InvalidContentInterpretation,
+            "no-delta-sections",
             "no delta sections (ADDED, MODIFIED, REMOVED, or RENAMED Requirements)".to_string(),
         ));
         return;
@@ -257,6 +286,8 @@ fn validate_delta_document(
         diagnostics.push(document_diagnostic(
             document,
             None,
+            DiagnosticCode::InvalidContentInterpretation,
+            "empty-section",
             "ADDED Requirements section declares no requirements".to_string(),
         ));
     }
@@ -264,6 +295,8 @@ fn validate_delta_document(
         diagnostics.push(document_diagnostic(
             document,
             None,
+            DiagnosticCode::InvalidContentInterpretation,
+            "empty-section",
             "MODIFIED Requirements section declares no requirements"
                 .to_string(),
         ));
@@ -272,6 +305,8 @@ fn validate_delta_document(
         diagnostics.push(document_diagnostic(
             document,
             None,
+            DiagnosticCode::InvalidContentInterpretation,
+            "empty-section",
             "REMOVED Requirements section names no requirements".to_string(),
         ));
     }
@@ -279,6 +314,8 @@ fn validate_delta_document(
         diagnostics.push(document_diagnostic(
             document,
             None,
+            DiagnosticCode::InvalidContentInterpretation,
+            "empty-section",
             "RENAMED Requirements section contains no FROM:/TO: pairs"
                 .to_string(),
         ));
@@ -301,6 +338,8 @@ fn validate_requirements(
             diagnostics.push(document_diagnostic(
                 document,
                 Some(requirement.line),
+                DiagnosticCode::InvalidContentInterpretation,
+                "duplicate-requirement",
                 format!(
                     "duplicate requirement name in {section} Requirements: {}",
                     requirement.name
@@ -311,6 +350,8 @@ fn validate_requirements(
             diagnostics.push(document_diagnostic(
                 document,
                 Some(requirement.line),
+                DiagnosticCode::InvalidContentInterpretation,
+                "missing-normative-text",
                 format!(
                     "requirement {} has no normative text",
                     requirement.name
@@ -321,6 +362,8 @@ fn validate_requirements(
             diagnostics.push(document_diagnostic(
                 document,
                 Some(requirement.line),
+                DiagnosticCode::InvalidContentInterpretation,
+                "missing-scenario",
                 format!(
                     "requirement {} has no #### Scenario: block",
                     requirement.name
@@ -332,6 +375,8 @@ fn validate_requirements(
                 diagnostics.push(document_diagnostic(
                     document,
                     Some(scenario.line),
+                    DiagnosticCode::InvalidContentInterpretation,
+                    "empty-scenario",
                     format!(
                         "scenario {} has no WHEN/THEN content",
                         scenario.name
@@ -345,6 +390,8 @@ fn validate_requirements(
 fn document_diagnostic(
     document: &RenderedDocument,
     line: Option<usize>,
+    code: DiagnosticCode,
+    detail: &str,
     message: String,
 ) -> Diagnostic {
     Diagnostic {
@@ -352,5 +399,7 @@ fn document_diagnostic(
         artifact_id: document.artifact_id.clone(),
         line,
         message,
+        code,
+        detail: detail.to_string(),
     }
 }
