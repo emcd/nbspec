@@ -2,8 +2,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use nbspec::rendering::{
-    RenderedDocument, aggregate_content_hash, render_documents, review_diff,
-    write_tree,
+    RenderedDocument, aggregate_content_hash, complete_change_diff,
+    render_documents, write_tree,
 };
 use nbspec::structures::{default_structure, parse_structure};
 
@@ -188,7 +188,8 @@ fn diff_reports_new_documents_from_dev_null() {
             .unwrap();
     let project = root.join("project");
     fs::create_dir_all(&project).unwrap();
-    let diff = review_diff(&documents, &project).unwrap();
+    let diff =
+        complete_change_diff(&documents, &project, "add-demo", None).unwrap();
     assert!(diff.contains(
         "diff --git a/documentation/specifications/alpha.md \
          b/documentation/specifications/alpha.md"
@@ -196,7 +197,13 @@ fn diff_reports_new_documents_from_dev_null() {
     assert!(diff.contains("new file mode 100644"));
     assert!(diff.contains("--- /dev/null"));
     assert!(diff.contains("+# alpha"));
-    assert!(!diff.contains("proposal.md"));
+    // Target-less documents appear as new files under the change
+    // namespace prefix, proposal first in rendered order.
+    assert!(diff.starts_with(
+        "diff --git a/proposals/add-demo/proposal.md \
+         b/proposals/add-demo/proposal.md\nnew file mode 100644\n"
+    ));
+    assert!(diff.contains("+# proposal"));
     fs::remove_dir_all(&root).unwrap();
 }
 
@@ -214,7 +221,8 @@ fn diff_omits_unchanged_targets() {
         "# alpha\n\n## ADDED Requirements\n",
     )
     .unwrap();
-    let diff = review_diff(&documents, &project).unwrap();
+    let diff =
+        complete_change_diff(&documents, &project, "add-demo", None).unwrap();
     assert!(!diff.contains("alpha.md"));
     assert!(diff.contains("nested/beta.md"));
     fs::remove_dir_all(&root).unwrap();
@@ -234,12 +242,164 @@ fn diff_shows_changed_targets() {
         "# gamma\n\nOld design.\n",
     )
     .unwrap();
-    let diff = review_diff(&documents, &project).unwrap();
+    let diff =
+        complete_change_diff(&documents, &project, "add-demo", None).unwrap();
     assert!(diff.contains("a/documentation/designs/gamma.md"));
     assert!(diff.contains("-Old design."));
     assert!(diff.contains("+Design."));
     assert!(
         !diff.contains("new file mode 100644\n--- a/documentation/designs")
+    );
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn complete_diff_includes_synthesized_tasks_last() {
+    let root = unique_temp_root("rendering-diff-tasks");
+    let change = fixture_change(&root);
+    let documents =
+        render_documents(&change, "proposals/add-demo", &default_structure())
+            .unwrap();
+    let project = root.join("project");
+    fs::create_dir_all(&project).unwrap();
+    let diff = complete_change_diff(
+        &documents,
+        &project,
+        "add-demo",
+        Some("# Tasks\n\n- [ ] Do it.\n"),
+    )
+    .unwrap();
+    let proposal_at = diff.find("a/proposals/add-demo/proposal.md").unwrap();
+    let spec_at = diff
+        .find("a/documentation/specifications/alpha.md")
+        .unwrap();
+    let tasks_at = diff.find("a/proposals/add-demo/tasks.md").unwrap();
+    assert!(
+        proposal_at < spec_at,
+        "proposal section precedes spec section"
+    );
+    assert!(spec_at < tasks_at, "tasks section is emitted last");
+    assert!(diff.contains("+# Tasks"));
+    assert!(diff.contains("+- [ ] Do it."));
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn complete_diff_without_work_note_omits_tasks() {
+    let root = unique_temp_root("rendering-diff-no-tasks");
+    let change = fixture_change(&root);
+    let documents =
+        render_documents(&change, "proposals/add-demo", &default_structure())
+            .unwrap();
+    let project = root.join("project");
+    fs::create_dir_all(&project).unwrap();
+    let diff =
+        complete_change_diff(&documents, &project, "add-demo", None).unwrap();
+    assert!(!diff.contains("a/proposals/add-demo/tasks.md"));
+    assert!(diff.contains("a/proposals/add-demo/proposal.md"));
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn complete_diff_refuses_durable_prefix_collision() {
+    // A custom structure can aim a durable target at the
+    // proposals/<id>/ prefix a target-less document emits under.
+    let root = unique_temp_root("rendering-diff-collision-durable");
+    let project = root.join("project");
+    fs::create_dir_all(&project).unwrap();
+    let mut durable =
+        hash_fixture_document("specifications/alpha.md", "# alpha\n");
+    durable.target_path = Some("proposals/add-demo/proposal.md".to_string());
+    let targetless = hash_fixture_document("proposal.md", "# proposal\n");
+    let error = complete_change_diff(
+        &[durable, targetless],
+        &project,
+        "add-demo",
+        None,
+    )
+    .unwrap_err();
+    assert!(
+        error.to_string().contains("proposals/add-demo/proposal.md"),
+        "diagnostic names the duplicate path: {error}"
+    );
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn complete_diff_refuses_synthesized_tasks_collision() {
+    // A part rendering `tasks.md` collides with the synthesized
+    // tasks document at the same emitted path.
+    let root = unique_temp_root("rendering-diff-collision-tasks");
+    let project = root.join("project");
+    fs::create_dir_all(&project).unwrap();
+    let part = hash_fixture_document("tasks.md", "# tasks\n");
+    let error = complete_change_diff(
+        &[part],
+        &project,
+        "add-demo",
+        Some("# Tasks\n\n- [ ] Do it.\n"),
+    )
+    .unwrap_err();
+    assert!(
+        error.to_string().contains("proposals/add-demo/tasks.md"),
+        "diagnostic names the duplicate path: {error}"
+    );
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn complete_diff_refuses_lexical_path_alias_collision() {
+    // A durable target spelled with a redundant separator
+    // (`proposals/add-demo//tasks.md`, as a custom template with
+    // `//` resolves) is the same path as the synthesized tasks
+    // document and must refuse, naming the normalized path.
+    let root = unique_temp_root("rendering-diff-collision-alias");
+    let project = root.join("project");
+    fs::create_dir_all(&project).unwrap();
+    let mut durable =
+        hash_fixture_document("specifications/tasks.md", "# tasks\n");
+    durable.target_path = Some("proposals/add-demo//tasks.md".to_string());
+    let error = complete_change_diff(
+        &[durable],
+        &project,
+        "add-demo",
+        Some("# Tasks\n\n- [ ] Do it.\n"),
+    )
+    .unwrap_err();
+    assert!(
+        error.to_string().contains("proposals/add-demo/tasks.md"),
+        "diagnostic names the normalized duplicate path: {error}"
+    );
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn complete_diff_compares_differential_text_without_applying() {
+    // A MODIFIED differential compares as rendered text against the
+    // current target body: the old body is removed, never kept as
+    // context the way an applied merge result would keep it.
+    let root = unique_temp_root("rendering-diff-raw");
+    let project = root.join("project");
+    fs::create_dir_all(project.join("documentation/specifications")).unwrap();
+    fs::write(
+        project.join("documentation/specifications/alpha.md"),
+        "# alpha\n\nOld body.\n",
+    )
+    .unwrap();
+    let mut document = hash_fixture_document(
+        "specifications/alpha.md",
+        "# alpha\n\n## MODIFIED Requirements\n\nNew body.\n",
+    );
+    document.target_path =
+        Some("documentation/specifications/alpha.md".to_string());
+    let diff =
+        complete_change_diff(&[document], &project, "add-demo", None).unwrap();
+    assert!(diff.contains("-Old body."));
+    assert!(diff.contains("+## MODIFIED Requirements"));
+    assert!(diff.contains("+New body."));
+    assert!(
+        !diff.contains("\n Old body."),
+        "applied result would keep the old body as context: {diff}"
     );
     fs::remove_dir_all(&root).unwrap();
 }

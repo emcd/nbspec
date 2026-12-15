@@ -56,8 +56,12 @@ pub struct RenderArgs {
     /// Change identifier (notebook folder under `proposals/`).
     pub change_id: String,
 
-    /// Emits a unified diff against current merge targets rather than
-    /// the rendered file tree. Matches `nbspec render --diff`; pipes
+    /// Emits one complete-change unified diff (every rendered
+    /// document, plus synthesized tasks) rather than the rendered
+    /// file tree, and writes no scratch tree. Matches `nbspec
+    /// render --diff`; differential parts compare as rendered
+    /// differential text (operations are not applied and the
+    /// resulting target body is not predicted), and the diff pipes
     /// cleanly into review tooling such as difit.
     #[serde(default)]
     pub diff: bool,

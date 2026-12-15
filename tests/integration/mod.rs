@@ -1,4 +1,6 @@
 #[cfg(all(unix, feature = "live-nb"))]
+mod complete_diff;
+#[cfg(all(unix, feature = "live-nb"))]
 mod extension_lifecycle;
 #[cfg(all(unix, feature = "live-nb"))]
 mod harness;

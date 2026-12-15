@@ -70,7 +70,11 @@ pub enum Command {
         /// Change identifier (notebook folder under `proposals/`).
         change_id: String,
 
-        /// Emits a unified diff against current merge targets.
+        /// Emits one complete-change unified diff (every rendered
+        /// document, plus synthesized tasks) without writing any
+        /// scratch tree. Differential parts compare as rendered
+        /// differential text: operations are not applied and the
+        /// resulting target body is not predicted.
         #[arg(long)]
         diff: bool,
     },

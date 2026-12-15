@@ -606,8 +606,10 @@ const WORK_NOTE_TITLE: &str = "work";
 
 /// Reconstructs `tasks.md` from a work todo note body. The work
 /// note's checkbox title line `# [x] work` becomes the `# Tasks`
-/// heading; the items keep their checked/unchecked state.
-fn render_tasks_md(work_content: &str) -> String {
+/// heading; the items keep their checked/unchecked state. Shared
+/// with the complete-change diff, which synthesizes the same tasks
+/// document at composition time.
+pub(crate) fn render_tasks_md(work_content: &str) -> String {
     let mut body = String::new();
     let mut in_items = false;
     for line in work_content.lines() {

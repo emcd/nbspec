@@ -197,13 +197,16 @@ fn change_lifecycle_end_to_end() {
     );
     assert!(!fixture.project_root().join("documentation").exists());
 
-    // The review diff is pure git-format output for piping.
+    // The complete diff is pure git-format output for piping,
+    // opening with the target-less proposal section (full
+    // coverage and scratch-preservation checks live in
+    // `super::complete_diff`).
     let diffed = nbspec(&fixture, &["render", CHANGE_ID, "--diff"]);
-    assert!(diffed.status.success());
+    assert!(diffed.status.success(), "{}", stderr_of(&diffed));
     let diff = stdout_of(&diffed);
     assert!(diff.starts_with(
-        "diff --git a/documentation/specifications/user-auth.md \
-         b/documentation/specifications/user-auth.md"
+        "diff --git a/proposals/add-demo/proposal.md \
+         b/proposals/add-demo/proposal.md"
     ));
     assert!(diff.contains("+### Requirement: User authentication"));
 

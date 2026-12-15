@@ -294,12 +294,20 @@ async fn mcp_server_drives_change_lifecycle() {
     let diff_text = first_text(diffed_result);
     assert!(
         diff_text.starts_with(
-            "diff --git a/documentation/specifications/user-auth.md \
-             b/documentation/specifications/user-auth.md"
+            "diff --git a/proposals/add-mcp-demo/proposal.md \
+             b/proposals/add-mcp-demo/proposal.md"
         ),
         "diff text head: {diff_text}"
     );
+    assert!(diff_text.contains(
+        "diff --git a/documentation/specifications/user-auth.md \
+         b/documentation/specifications/user-auth.md"
+    ));
     assert!(diff_text.contains("+### Requirement: User authentication"));
+    assert!(diff_text.contains(
+        "diff --git a/proposals/add-mcp-demo/tasks.md \
+         b/proposals/add-mcp-demo/tasks.md"
+    ));
     let diff_structured = diffed_result
         .get("structuredContent")
         .expect("render diff structuredContent");

@@ -40,6 +40,9 @@ pub enum RenderError {
         path: String,
         sources: String,
     },
+
+    #[error("duplicate emitted diff path {path} from {sources}")]
+    DuplicateEmittedPath { path: String, sources: String },
 }
 
 impl RenderError {
@@ -462,61 +465,161 @@ pub fn write_tree(
     Ok(())
 }
 
-/// Builds a unified diff between a change's durable documents (those
-/// with merge targets) and the current contents of their repository
-/// targets, in `git diff` format suitable for external review
-/// tooling. Target provenance headers are stripped before comparing,
-/// so the diff shows document changes rather than header churn.
-/// Unchanged targets are omitted; absent targets diff from
-/// `/dev/null`.
+/// One emitted patch section of a complete-change diff: the final
+/// path reviewers key on, the baseline text (`None` diffs from
+/// `/dev/null`), the rendered content, and the source label used in
+/// collision diagnostics.
+struct EmittedSection {
+    path: String,
+    old: Option<String>,
+    new_content: String,
+    source: String,
+}
+
+/// Builds one complete-change unified diff covering every rendered
+/// document of a change, in `git diff` format suitable for external
+/// review tooling. Target-bearing documents diff against the current
+/// target body with provenance headers stripped (unchanged targets
+/// omitted; absent targets diff from `/dev/null`). Target-less
+/// documents appear as new files under `proposals/<change-id>/`. The
+/// optional synthesized tasks content (the caller reconstructs it
+/// from the work note) appears last as
+/// `proposals/<change-id>/tasks.md`. For a differential part the
+/// comparison uses the rendered differential text verbatim; no
+/// operation is applied and no resulting target body is predicted.
+///
+/// Every emitted path — targets, prefixed target-less paths, and the
+/// synthesized tasks document — must be unambiguous. A duplicate
+/// refuses with [`RenderError::DuplicateEmittedPath`] naming the
+/// path, and no partial diff is returned. This is a
+/// diff-composition rule only: the rendered set (and therefore the
+/// aggregate hash) and merge planning are untouched.
 ///
 /// # Errors
 ///
 /// Returns [`RenderError::Io`] when an existing target cannot be
-/// read.
-pub fn review_diff(
+/// read, and [`RenderError::DuplicateEmittedPath`] on an emitted
+/// path collision.
+pub fn complete_change_diff(
     documents: &[RenderedDocument],
     project_root: &Path,
+    change_id: &str,
+    tasks_content: Option<&str>,
 ) -> Result<String, RenderError> {
-    let mut output = String::new();
+    let mut sections: Vec<EmittedSection> = Vec::new();
     for document in documents {
-        let Some(target_path) = &document.target_path else {
-            continue;
-        };
-        let absolute = project_root.join(Path::new(target_path));
-        let current = if absolute.is_file() {
-            let raw = std::fs::read_to_string(&absolute)
-                .map_err(|error| RenderError::io(&absolute, error))?;
-            let (_, body) = crate::provenance::split_document(&raw);
-            Some(body.to_string())
-        } else {
-            None
-        };
-        if current.as_deref() == Some(document.content.as_str()) {
-            continue;
+        match &document.target_path {
+            Some(target_path) => {
+                let absolute = project_root.join(Path::new(target_path));
+                let current = if absolute.is_file() {
+                    let raw = std::fs::read_to_string(&absolute)
+                        .map_err(|error| RenderError::io(&absolute, error))?;
+                    let (_, body) = crate::provenance::split_document(&raw);
+                    Some(body.to_string())
+                } else {
+                    None
+                };
+                if current.as_deref() == Some(document.content.as_str()) {
+                    continue;
+                }
+                sections.push(EmittedSection {
+                    path: target_path.clone(),
+                    old: current,
+                    new_content: document.content.clone(),
+                    source: document.source_note.clone(),
+                });
+            },
+            None => sections.push(EmittedSection {
+                path: format!("proposals/{change_id}/{}", document.tree_path),
+                old: None,
+                new_content: document.content.clone(),
+                source: document.source_note.clone(),
+            }),
         }
+    }
+    if let Some(tasks) = tasks_content {
+        sections.push(EmittedSection {
+            path: format!("proposals/{change_id}/tasks.md"),
+            old: None,
+            new_content: tasks.to_string(),
+            source: format!("proposals/{change_id}/work.todo.md"),
+        });
+    }
+    check_emitted_collisions(&sections)?;
+    let mut output = String::new();
+    for section in &sections {
         output.push_str(&format!(
-            "diff --git a/{target_path} b/{target_path}\n"
+            "diff --git a/{path} b/{path}\n",
+            path = section.path
         ));
-        let (old_content, old_header) = match &current {
-            Some(content) => (content.as_str(), format!("a/{target_path}")),
+        let (old_content, old_header) = match &section.old {
+            Some(content) => (content.as_str(), format!("a/{}", section.path)),
             None => {
                 output.push_str("new file mode 100644\n");
                 ("", "/dev/null".to_string())
             },
         };
-        let text_diff = similar::TextDiff::from_lines(
-            old_content,
-            document.content.as_str(),
-        );
+        let text_diff =
+            similar::TextDiff::from_lines(old_content, &section.new_content);
         output.push_str(&format!(
             "{}",
             text_diff
                 .unified_diff()
-                .header(&old_header, &format!("b/{target_path}"))
+                .header(&old_header, &format!("b/{}", section.path))
         ));
     }
     Ok(output)
+}
+
+/// Refuses when two emitted sections share a final diff path.
+/// Identity is lexical component equality, so redundant separators
+/// or dot segments (`proposals/x//tasks.md` versus
+/// `proposals/x/tasks.md`) collide exactly like identical
+/// spellings. The first duplicate in emission order is reported —
+/// naming the normalized path, with every colliding source — so
+/// the diagnostic is deterministic.
+fn check_emitted_collisions(
+    sections: &[EmittedSection],
+) -> Result<(), RenderError> {
+    use std::collections::HashSet;
+    let mut seen: HashSet<String> = HashSet::new();
+    for section in sections {
+        let key = lexical_path_key(&section.path);
+        if !seen.insert(key.clone()) {
+            let sources: Vec<&str> = sections
+                .iter()
+                .filter(|candidate| lexical_path_key(&candidate.path) == key)
+                .map(|candidate| candidate.source.as_str())
+                .collect();
+            return Err(RenderError::DuplicateEmittedPath {
+                path: key,
+                sources: sources.join(", "),
+            });
+        }
+    }
+    Ok(())
+}
+
+/// Lexical identity key for an emitted diff path: split on `/`,
+/// drop empty and `.` components, and resolve `..` against the
+/// preceding component when one exists. Paths are logical
+/// forward-slash strings, so no filesystem access is needed (or
+/// permitted) to compare them.
+fn lexical_path_key(path: &str) -> String {
+    let mut components: Vec<&str> = Vec::new();
+    for component in path.split('/') {
+        match component {
+            "" | "." => {},
+            ".." => match components.last() {
+                Some(&last) if last != ".." => {
+                    components.pop();
+                },
+                _ => components.push(component),
+            },
+            other => components.push(other),
+        }
+    }
+    components.join("/")
 }
 
 /// Collects Markdown files under a directory recursively, as sorted

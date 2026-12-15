@@ -148,9 +148,11 @@ Treat Nbspec proposals like code: `nbspec display <change-id> [--full]`
 is the review surface (notebook content with state, work progress, and
 per-artifact readiness). For filesystem-tooling reviewers,
 `nbspec render <change-id>` emits a deterministic scratch tree and
-`nbspec render <change-id> --diff` emits a unified diff between the
-rendered change and its current merge targets — both are suitable
-for tools like `difit` (the rendered output lives in a scratch
-workspace and does not land in git history, so `git show` does not
-apply). Authors amend the change via notebook edits; merge happens
+`nbspec render <change-id> --diff` emits a complete change diff
+without writing a scratch tree — it includes proposal content and
+synthesized work tasks when present, and differential parts are
+compared as rendered text (the diff does not apply their
+operations). Both are suitable for tools like `difit` (the rendered
+output lives in a scratch workspace and does not land in git
+history, so `git show` does not apply). Authors amend the change via notebook edits; merge happens
 via the project's documented workflow.
