@@ -100,6 +100,10 @@ pub struct MergeReport {
     /// the gate-state description so merge output reports the
     /// override loudly.
     pub review_gate_overridden: Option<String>,
+    /// Work-gate refusal cause overridden by `--force`, when the
+    /// work note could not establish completion (unchecked items,
+    /// malformed or ambiguous capture) but force proceeded anyway.
+    pub work_gate_overridden: Option<String>,
     /// Clean successions performed by this merge. Never silent:
     /// merge output announces each, naming both changes.
     pub successions: Vec<Succession>,
@@ -182,6 +186,7 @@ pub fn merge_documents(
         change_id,
         notebook,
         review_gate_state,
+        None,
         force,
         strict,
         extensions,
@@ -215,6 +220,7 @@ pub fn merge_documents_with_structure(
     change_id: &str,
     notebook: &str,
     review_gate_state: Option<&str>,
+    work_gate_state: Option<&str>,
     force: bool,
     strict: bool,
     extensions: &ExtensionRegistry,
@@ -231,6 +237,16 @@ pub fn merge_documents_with_structure(
             refusals.push(Refusal {
                 target: change_id.to_string(),
                 reason: RefusalReason::ReviewGate(state.to_string()),
+            });
+        }
+    }
+    if let Some(state) = work_gate_state {
+        if force {
+            report.work_gate_overridden = Some(state.to_string());
+        } else {
+            refusals.push(Refusal {
+                target: change_id.to_string(),
+                reason: RefusalReason::WorkGate(state.to_string()),
             });
         }
     }

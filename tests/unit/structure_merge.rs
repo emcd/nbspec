@@ -373,6 +373,7 @@ fn differing_side_drivers_refuse_before_any_launch() {
         "add-demo",
         "nbspec",
         None,
+        None,
         false,
         false,
         &empty_extensions(),

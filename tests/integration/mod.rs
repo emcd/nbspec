@@ -20,3 +20,5 @@ mod mcp_lifecycle;
 mod retirement;
 #[cfg(all(unix, feature = "live-nb"))]
 mod strict_lifecycle;
+#[cfg(all(unix, feature = "live-nb"))]
+mod work_gate;

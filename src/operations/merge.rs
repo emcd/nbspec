@@ -31,7 +31,7 @@ use super::context::{
     ChangeContext, load_change_context, project_root, read_metadata,
     resolve_notebook_name,
 };
-use super::helpers::read_work_note;
+use super::helpers::{WorkCapture, capture_work_note, work_gate_state};
 use super::{OperationError, OperationOutcome, OperationResult};
 
 /// Transfers a change's durable artifacts into the repository.
@@ -99,6 +99,7 @@ pub async fn merge(
     if !configuration.archives {
         let context = load_change_context(client, notebook, change_id).await?;
         refuse_dead_status(read_metadata(&context.change_directory)?.status)?;
+        let work_capture = capture_work_note(&context.change_directory, None)?;
         let (mut output, mut structured) = materialize(
             &context,
             change_id,
@@ -106,6 +107,7 @@ pub async fn merge(
             strict,
             &extensions,
             None,
+            &work_capture,
         )?;
         let retention_warning = "warning: archives disabled; the namespace is left in place as \
             the only record; retirement skipped\n";
@@ -172,7 +174,16 @@ pub async fn merge(
         },
         other => other,
     })?;
-    let rebuilt = build_full_archive_bytes(&context, change_id, &snapshot)?;
+    // One deterministic work capture feeds both the gate (in
+    // materialize) and the archive's work entry below, so the two
+    // can never disagree on which bytes were gated.
+    let work_capture = capture_work_note(&change_directory, Some(&snapshot))?;
+    let rebuilt = build_full_archive_bytes(
+        &context,
+        change_id,
+        &snapshot,
+        &work_capture,
+    )?;
 
     if let Some(existing) = tarball_bytes.as_ref() {
         if *existing == rebuilt {
@@ -226,6 +237,7 @@ pub async fn merge(
         strict,
         &extensions,
         Some(&snapshot),
+        &work_capture,
     )?;
 
     // Private test seam for the deterministic post-materialization
@@ -327,14 +339,40 @@ pub async fn merge(
             tarball_relative.display()
         ));
     }
-    let retired = retire_namespace(
+    let retired = match retire_namespace(
         client,
         &notebook_name,
         &folder,
         &expected_head,
         &tarball_relative,
     )
-    .await?;
+    .await
+    {
+        Ok(retired) => retired,
+        Err(error) => {
+            // Publication succeeded under a work-gate override but
+            // retirement failed: the override must stay visible in
+            // this run's failure report (the resumed run deliberately
+            // does not re-evaluate policy, so it cannot re-report it).
+            if let Some(cause) = structured
+                .get("work_gate_overridden")
+                .and_then(Value::as_str)
+            {
+                return Err(OperationError::RetirementFailed {
+                    phases: format!(
+                        "materialization complete; archive published \
+                         at {}; WORK GATE OVERRIDDEN (--force): {cause}",
+                        tarball_relative.display()
+                    ),
+                    guidance: format!(
+                        "{error}; the work-gate override remains in \
+                         effect for the resumed run"
+                    ),
+                });
+            }
+            return Err(error);
+        },
+    };
     output.push_str(&retired);
     output.push_str(&format!(
         "Merged change {change_id} and retired its namespace.",
@@ -434,6 +472,7 @@ fn materialize(
     strict: bool,
     extensions: &ExtensionRegistry,
     snapshot: Option<&NamespaceSnapshot>,
+    work_capture: &WorkCapture,
 ) -> Result<(String, Value), OperationError> {
     if let Some(snapshot) = snapshot {
         verify_snapshot(&context.change_directory, snapshot).map_err(|error| match error {
@@ -461,12 +500,14 @@ fn materialize(
         },
         Err(error @ VerdictError::Io { .. }) => return Err(error.into()),
     };
+    let work_gate_state = work_gate_state(work_capture);
     let report = merge_documents_with_structure(
         &context.documents,
         &context.root,
         change_id,
         &context.notebook_name,
         review_gate_state.as_deref(),
+        work_gate_state.as_deref(),
         force,
         strict,
         extensions,
@@ -481,6 +522,9 @@ fn materialize(
     if let Some(state) = &report.review_gate_overridden {
         output
             .push_str(&format!("REVIEW GATE OVERRIDDEN (--force): {state}\n"));
+    }
+    if let Some(state) = &report.work_gate_overridden {
+        output.push_str(&format!("WORK GATE OVERRIDDEN (--force): {state}\n"));
     }
     for takeover in &report.drift_overrides {
         output.push_str(&format!(
@@ -564,6 +608,7 @@ fn materialize(
         "written": report.written,
         "unchanged": report.unchanged,
         "review_gate_overridden": report.review_gate_overridden,
+        "work_gate_overridden": report.work_gate_overridden,
         "successions": successions,
         "drift_overrides": drift_overrides,
         "stale_target_overrides": report.stale_target_overrides,
@@ -586,6 +631,7 @@ fn build_full_archive_bytes(
     context: &ChangeContext,
     change_id: &str,
     snapshot: &NamespaceSnapshot,
+    work_capture: &WorkCapture,
 ) -> Result<Vec<u8>, OperationError> {
     let prefix = PathBuf::from(change_id);
     let mut entries: Vec<ArchiveEntry> = context
@@ -607,10 +653,14 @@ fn build_full_archive_bytes(
         path: prefix.join(format!("{META_NOTE}.md")),
         content: meta_content,
     });
-    if let Some(work_content) = read_work_note(&context.change_directory) {
+    // The summarized work entry comes from the same capture the
+    // gate parsed — never a reread that could disagree with it.
+    // Absent/ambiguous captures contribute no summarized entry (the
+    // byte-faithful namespace copy below still carries the files).
+    if let WorkCapture::Captured { bytes, .. } = work_capture {
         entries.push(ArchiveEntry {
             path: prefix.join(format!("{WORK_NOTE}.md")),
-            content: work_content.into_bytes(),
+            content: bytes.clone(),
         });
     }
     // Verdict notes ride the archive EXPLICITLY: nothing from the

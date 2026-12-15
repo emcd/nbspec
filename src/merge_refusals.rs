@@ -49,6 +49,11 @@ pub enum RefusalReason {
     /// outstanding revise, or unparseable verdict naming the note.
     /// Policy, not integrity: `--force` overrides it, loudly.
     ReviewGate(String),
+    /// The work gate is unsatisfied: the change's work note has
+    /// unchecked items, is malformed/ambiguous, or otherwise cannot
+    /// establish completion. The payload describes the state.
+    /// Policy, not integrity: `--force` overrides it, loudly.
+    WorkGate(String),
     /// A file in the repository has provenance naming a source note
     /// in the current change, but its path no longer matches the
     /// rendered target — typically because an H1 edit on a
@@ -174,6 +179,11 @@ impl std::fmt::Display for RefusalReason {
                 "review gate unsatisfied: {state}; record an approving \
                  verdict with nbspec review, or rerun with --force to \
                  override the gate"
+            ),
+            RefusalReason::WorkGate(state) => write!(
+                formatter,
+                "work gate unsatisfied: {state}; check off the remaining \
+                 work items, or rerun with --force to override the gate"
             ),
             RefusalReason::StaleTarget {
                 source_note,

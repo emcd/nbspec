@@ -160,8 +160,8 @@ fn merge_with_parser(
     part.storage.profile = Some(profile_id);
     let trust = granted_trust(root);
     merge_documents_with_structure(
-        documents, root, "add-demo", "home", None, force, strict, extensions,
-        &structure, &trust,
+        documents, root, "add-demo", "home", None, None, force, strict,
+        extensions, &structure, &trust,
     )
 }
 
@@ -278,6 +278,7 @@ fn profile_arguments_reach_parser_subprocess() {
         &root,
         "add-demo",
         "home",
+        None,
         None,
         false,
         false,

@@ -15,6 +15,12 @@ title), so give document notes meaningful filenames or titles at
 authoring time. Custom structures may resolve note locations and
 targets differently; their bindings are authoritative.
 
+Merge refuses while work items remain unchecked (override with
+`--force`, loudly). Tasks that complete *at* merge — sign-off-shaped
+items — therefore do not belong in the work checklist: the review
+verdict is the sign-off mechanism. Record follow-ups in the
+notebook's todo system, not as parked work items.
+
 Specifications are differential-only (breaking change): every
 specifications note must declare operations (`## ADDED` /
 `MODIFIED` / `REMOVED` / `RENAMED Requirements`). A new

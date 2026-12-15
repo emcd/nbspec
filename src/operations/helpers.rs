@@ -3,7 +3,7 @@ use std::path::Path;
 use nb_api::{NbError, ShowNote};
 
 use crate::changes::note_has_authored_content;
-use crate::worknotes::WorkChecklist;
+use crate::worknotes::{WorkChecklist, parse_work_note};
 
 use super::OperationError;
 use super::context::project_root;
@@ -240,6 +240,203 @@ pub(crate) fn read_work_note(
         }
     }
     None
+}
+
+/// Deterministic work-note capture for the merge work gate: the
+/// scaffolded `work.todo.md` when present, else a unique
+/// exact-title `.todo.md` note, with ambiguity and verified
+/// absence kept distinct. Unlike [`read_work_note`] (display's
+/// forgiving reader), inventory/read failures here are hard
+/// errors, never silent absence.
+#[derive(Clone, Debug)]
+pub(crate) enum WorkCapture {
+    /// No work-note candidate exists.
+    Absent,
+    /// Multiple exact-title candidates make the work note ambiguous.
+    Ambiguous(Vec<String>),
+    /// The selected work note and its captured raw bytes.
+    Captured { relative: String, bytes: Vec<u8> },
+}
+
+/// Captures the work note for merge gating from the snapshot when
+/// one was taken (same bytes the archive is built from), else from
+/// a single filesystem read. Symlinked candidates and unreadable
+/// entries are hard errors.
+pub(crate) fn capture_work_note(
+    change_directory: &Path,
+    snapshot: Option<&crate::retirement::NamespaceSnapshot>,
+) -> Result<WorkCapture, OperationError> {
+    // A non-regular canonical occupant (directory, symlink, other)
+    // is a hard error in both capture modes: snapshot walks do not
+    // register directories, so without this probe the canonical
+    // path would read as verified absence.
+    let canonical_path = change_directory.join("work.todo.md");
+    match std::fs::symlink_metadata(&canonical_path) {
+        Ok(metadata)
+            if metadata.is_file() && !metadata.file_type().is_symlink() => {},
+        Ok(_) => {
+            return Err(OperationError::NoteRead {
+                path: canonical_path,
+                source: std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    "canonical work note is not a regular file; refusing",
+                ),
+            });
+        },
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {},
+        Err(source) => {
+            return Err(OperationError::NoteRead {
+                path: canonical_path,
+                source,
+            });
+        },
+    }
+    let inventory: Vec<(String, Vec<u8>)> = match snapshot {
+        Some(snapshot) => snapshot
+            .files
+            .iter()
+            .filter(|file| {
+                !file.relative.contains('/')
+                    && file.relative.ends_with(".todo.md")
+            })
+            .map(|file| (file.relative.clone(), file.bytes.clone()))
+            .collect(),
+        None => {
+            let entries =
+                std::fs::read_dir(change_directory).map_err(|source| {
+                    OperationError::NoteRead {
+                        path: change_directory.to_path_buf(),
+                        source,
+                    }
+                })?;
+            let mut names: Vec<String> = Vec::new();
+            for entry in entries {
+                let entry =
+                    entry.map_err(|source| OperationError::NoteRead {
+                        path: change_directory.to_path_buf(),
+                        source,
+                    })?;
+                let name = entry.file_name().to_string_lossy().into_owned();
+                if name.ends_with(".todo.md") {
+                    names.push(name);
+                }
+            }
+            names.sort();
+            let mut inventory = Vec::new();
+            for name in names {
+                let path = change_directory.join(&name);
+                let metadata =
+                    std::fs::symlink_metadata(&path).map_err(|source| {
+                        OperationError::NoteRead {
+                            path: path.clone(),
+                            source,
+                        }
+                    })?;
+                if metadata.file_type().is_symlink() {
+                    return Err(OperationError::NoteRead {
+                        path,
+                        source: std::io::Error::new(
+                            std::io::ErrorKind::InvalidInput,
+                            "work note is a symlink; refusing",
+                        ),
+                    });
+                }
+                if !metadata.is_file() {
+                    continue;
+                }
+                let bytes = std::fs::read(&path).map_err(|source| {
+                    OperationError::NoteRead {
+                        path: path.clone(),
+                        source,
+                    }
+                })?;
+                inventory.push((name, bytes));
+            }
+            inventory
+        },
+    };
+    if let Some((relative, bytes)) =
+        inventory.iter().find(|(name, _)| name == "work.todo.md")
+    {
+        return Ok(WorkCapture::Captured {
+            relative: relative.clone(),
+            bytes: bytes.clone(),
+        });
+    }
+    let candidates: Vec<&(String, Vec<u8>)> = inventory
+        .iter()
+        .filter(|(_, bytes)| is_work_title_bytes(bytes))
+        .collect();
+    match candidates.len() {
+        0 => Ok(WorkCapture::Absent),
+        1 => {
+            let (relative, bytes) = candidates[0];
+            Ok(WorkCapture::Captured {
+                relative: relative.clone(),
+                bytes: bytes.clone(),
+            })
+        },
+        _ => Ok(WorkCapture::Ambiguous(
+            candidates.iter().map(|(name, _)| name.clone()).collect(),
+        )),
+    }
+}
+
+/// Whether raw bytes carry an exact work title line, checked at
+/// the byte level (LF or CRLF) before any decoding: a fallback
+/// candidate whose body is invalid UTF-8 elsewhere is still a
+/// recognizable work note and must be selected so the gate can
+/// refuse it as malformed, never read as verified absence.
+fn is_work_title_bytes(bytes: &[u8]) -> bool {
+    bytes.split(|byte| *byte == b'\n').any(|line| {
+        let line = line.strip_suffix(b"\r").unwrap_or(line);
+        line == b"# [ ] work" || line == b"# [x] work"
+    })
+}
+
+/// The merge work-gate refusal cause for a captured work note:
+/// `None` when the gate passes (verified absence, valid empty
+/// checklist, or every item checked). Malformed recognized notes
+/// and ambiguity produce force-overridable causes naming the
+/// problem; hard I/O failures never reach here (capture errors).
+pub(crate) fn work_gate_state(capture: &WorkCapture) -> Option<String> {
+    match capture {
+        WorkCapture::Absent => None,
+        WorkCapture::Ambiguous(names) => Some(format!(
+            "ambiguous work note: multiple exact-title candidates ({})",
+            names.join(", ")
+        )),
+        WorkCapture::Captured { relative, bytes } => {
+            let text = match String::from_utf8(bytes.clone()) {
+                Ok(text) => text,
+                Err(_) => {
+                    return Some(format!(
+                        "work note {relative} is not valid UTF-8"
+                    ));
+                },
+            };
+            if !text
+                .lines()
+                .any(|line| line == "# [ ] work" || line == "# [x] work")
+            {
+                return Some(format!(
+                    "work note {relative} has no work title"
+                ));
+            }
+            match parse_work_note(&text) {
+                Err(error) => {
+                    Some(format!("work note {relative} unparseable: {error}"))
+                },
+                Ok(checklist) => {
+                    let (complete, total) = checklist.progress();
+                    let unchecked = total - complete;
+                    (unchecked > 0).then(|| {
+                        format!("{unchecked} of {total} work items unchecked")
+                    })
+                },
+            }
+        },
+    }
 }
 
 pub(crate) fn render_work_checklist(checklist: &WorkChecklist) -> String {

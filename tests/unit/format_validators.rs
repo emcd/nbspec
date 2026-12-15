@@ -159,8 +159,8 @@ fn merge_with_vet(
     let structure = vet_structure();
     let trust = granted_trust(root);
     merge_documents_with_structure(
-        documents, root, "add-demo", "home", None, force, strict, extensions,
-        &structure, &trust,
+        documents, root, "add-demo", "home", None, None, force, strict,
+        extensions, &structure, &trust,
     )
 }
 
@@ -317,6 +317,7 @@ fn validator_arguments_reach_subprocess() {
         "add-demo",
         "home",
         None,
+        None,
         false,
         false,
         &validator_registry(&script),
@@ -354,6 +355,7 @@ fn unbound_registered_validator_never_runs() {
         &root,
         "add-demo",
         "home",
+        None,
         None,
         false,
         false,
@@ -399,6 +401,7 @@ fn contract_refusal_severity_refuses_without_strict() {
         &root,
         "add-demo",
         "home",
+        None,
         None,
         false,
         false,
@@ -477,6 +480,7 @@ fn later_denied_binding_means_zero_launches_and_zero_writes() {
         &root,
         "add-demo",
         "home",
+        None,
         None,
         false,
         false,
