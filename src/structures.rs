@@ -333,7 +333,8 @@ pub enum StructureError {
 
 // ── embedded default structure ────
 
-const STRUCTURE_TOML_DEFAULT: &str = include_str!("structures/default.toml");
+const STRUCTURE_TOML_DEFAULT: &str =
+    include_str!("../data/structures/default.toml");
 
 static STRUCTURE_DEFAULT: LazyLock<Structure> = LazyLock::new(|| {
     parse_structure(STRUCTURE_TOML_DEFAULT)
