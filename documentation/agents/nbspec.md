@@ -150,9 +150,10 @@ per-artifact readiness). For filesystem-tooling reviewers,
 `nbspec render <change-id>` emits a deterministic scratch tree and
 `nbspec render <change-id> --diff` emits a complete change diff
 without writing a scratch tree — it includes proposal content and
-synthesized work tasks when present, and differential parts are
-compared as rendered text (the diff does not apply their
-operations). Both are suitable for tools like `difit` (the rendered
+synthesized work tasks when present, and native differential parts
+show the applied result (operations applied in memory; parts
+requiring an external parser refuse the diff). Both are suitable
+for tools like `difit` (the rendered
 output lives in a scratch workspace and does not land in git
 history, so `git show` does not apply). Authors amend the change via notebook edits; merge happens
 via the project's documented workflow.

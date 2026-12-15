@@ -43,6 +43,9 @@ pub enum RenderError {
 
     #[error("duplicate emitted diff path {path} from {sources}")]
     DuplicateEmittedPath { path: String, sources: String },
+
+    #[error("applied diff preview refused for {path}: {reason}")]
+    AppliedPreviewRefused { path: String, reason: String },
 }
 
 impl RenderError {
@@ -476,6 +479,16 @@ struct EmittedSection {
     source: String,
 }
 
+/// One applied-preview section's captured inputs: the confined
+/// baseline body (provenance stripped; `None` when the target was
+/// absent) and the applied result body computed from it.
+pub struct AppliedSection {
+    /// Current target body captured under confinement.
+    pub baseline: Option<String>,
+    /// Applied result body.
+    pub body: String,
+}
+
 /// Builds one complete-change unified diff covering every rendered
 /// document of a change, in `git diff` format suitable for external
 /// review tooling. Target-bearing documents diff against the current
@@ -484,9 +497,16 @@ struct EmittedSection {
 /// documents appear as new files under `proposals/<change-id>/`. The
 /// optional synthesized tasks content (the caller reconstructs it
 /// from the work note) appears last as
-/// `proposals/<change-id>/tasks.md`. For a differential part the
-/// comparison uses the rendered differential text verbatim; no
-/// operation is applied and no resulting target body is predicted.
+/// `proposals/<change-id>/tasks.md`.
+///
+/// `applied` carries caller-computed applied results for native
+/// differential documents, keyed by tree path: `Some((baseline,
+/// body))` diffs the applied result against the baseline captured
+/// caller-side under confinement (the file is never reopened here)
+/// instead of the raw delta text, and `None` (merge would skip the
+/// document) omits the section. Documents absent from the map diff
+/// their rendered content verbatim (integral parts and target-less
+/// documents).
 ///
 /// Every emitted path — targets, prefixed target-less paths, and the
 /// synthesized tasks document — must be unambiguous. A duplicate
@@ -505,27 +525,46 @@ pub fn complete_change_diff(
     project_root: &Path,
     change_id: &str,
     tasks_content: Option<&str>,
+    applied: &std::collections::HashMap<String, Option<AppliedSection>>,
 ) -> Result<String, RenderError> {
     let mut sections: Vec<EmittedSection> = Vec::new();
     for document in documents {
         match &document.target_path {
             Some(target_path) => {
-                let absolute = project_root.join(Path::new(target_path));
-                let current = if absolute.is_file() {
-                    let raw = std::fs::read_to_string(&absolute)
-                        .map_err(|error| RenderError::io(&absolute, error))?;
-                    let (_, body) = crate::provenance::split_document(&raw);
-                    Some(body.to_string())
-                } else {
-                    None
-                };
-                if current.as_deref() == Some(document.content.as_str()) {
+                // Applied sections compose solely from the caller's
+                // confined baseline capture — never a reopened read,
+                // so the diff baseline is byte-identical to the body
+                // the apply ran against.
+                let (current, new_content) =
+                    match applied.get(&document.tree_path) {
+                        Some(Some(section)) => {
+                            (section.baseline.clone(), section.body.clone())
+                        },
+                        Some(None) => continue,
+                        None => {
+                            let absolute =
+                                project_root.join(Path::new(target_path));
+                            let current = if absolute.is_file() {
+                                let raw = std::fs::read_to_string(&absolute)
+                                    .map_err(|error| {
+                                    RenderError::io(&absolute, error)
+                                })?;
+                                let (_, body) =
+                                    crate::provenance::split_document(&raw);
+                                Some(body.to_string())
+                            } else {
+                                None
+                            };
+                            (current, document.content.clone())
+                        },
+                    };
+                if current.as_deref() == Some(new_content.as_str()) {
                     continue;
                 }
                 sections.push(EmittedSection {
                     path: target_path.clone(),
                     old: current,
-                    new_content: document.content.clone(),
+                    new_content,
                     source: document.source_note.clone(),
                 });
             },
@@ -700,11 +739,25 @@ fn kebab_slug_from_h1(content: &str) -> Option<String> {
     if slug.is_empty() { None } else { Some(slug) }
 }
 
+/// Normalizes a document-note filename stem to kebab-case:
+/// lowercased, with separator runs (`-`/`_`) collapsed to single
+/// hyphens. This is a normalization of slug-shaped stems (the
+/// shapes note-creation tooling produces), not general kebab-case
+/// validation of arbitrary filenames.
+pub(crate) fn kebab_stem(stem: &str) -> String {
+    stem.to_lowercase()
+        .split(['-', '_'])
+        .filter(|segment| !segment.is_empty())
+        .collect::<Vec<_>>()
+        .join("-")
+}
+
 /// Resolves the materialization filename for a document note within
 /// a folder artifact. When the filename stem matches nb's timestamp
 /// pattern, derives a kebab-case slug from the note's H1 heading
-/// instead. Falls back to the original filename when the H1 is
-/// absent or the filename is not a timestamp.
+/// instead. Falls back to the kebab-normalized original filename
+/// when the H1 is absent or the filename is not a timestamp, so
+/// underscore-stemmed notes materialize to kebab-case targets.
 fn materialization_filename(relative: &str, content: &str) -> String {
     let path = Path::new(relative);
     let filename = path
@@ -712,15 +765,17 @@ fn materialization_filename(relative: &str, content: &str) -> String {
         .and_then(|f| f.to_str())
         .unwrap_or(relative);
     let stem = filename.strip_suffix(".md").unwrap_or(filename);
-    if looks_like_nb_timestamp(stem)
+    let materialized_stem = if looks_like_nb_timestamp(stem)
         && let Some(slug) = kebab_slug_from_h1(content)
     {
-        return match path.parent().and_then(|p| p.to_str()) {
-            Some(parent) if !parent.is_empty() => {
-                format!("{parent}/{slug}.md")
-            },
-            _ => format!("{slug}.md"),
-        };
+        slug
+    } else {
+        kebab_stem(stem)
+    };
+    match path.parent().and_then(|p| p.to_str()) {
+        Some(parent) if !parent.is_empty() => {
+            format!("{parent}/{materialized_stem}.md")
+        },
+        _ => format!("{materialized_stem}.md"),
     }
-    relative.to_string()
 }

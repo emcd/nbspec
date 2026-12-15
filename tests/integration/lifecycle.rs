@@ -455,7 +455,13 @@ fn change_lifecycle_end_to_end() {
     assert!(
         merged_content.starts_with("<!-- nbspec: change=add-demo notebook=")
     );
-    assert!(merged_content.ends_with(SPECIFICATION));
+    assert!(
+        merged_content.ends_with(
+            SPECIFICATION
+                .replace("## ADDED Requirements", "## Requirements")
+                .as_str()
+        )
+    );
     assert!(
         fixture
             .project_root()

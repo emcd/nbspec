@@ -19,6 +19,7 @@ mod mcp;
 mod merging;
 mod merging_stale;
 mod nb_diagnostics;
+mod normalization;
 mod operations;
 mod rendering;
 mod retirement;

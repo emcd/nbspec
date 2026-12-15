@@ -82,7 +82,11 @@ The system SHALL beta.
 ";
     let applied =
         plan_delta_merge(delta, Some(TARGET), "alpha", false).unwrap();
-    assert_eq!(applied.body, TARGET, "already-removed is a no-op");
+    assert_eq!(
+        applied.body,
+        TARGET.replace("## ADDED Requirements", "## Requirements"),
+        "already-removed is a no-op apart from container normalization"
+    );
     assert_eq!(applied.warnings.len(), 1, "one already-removed warning");
     assert!(
         applied.warnings[0].contains("Ghost"),
@@ -277,7 +281,11 @@ fn renamed_already_synced_is_a_noop() {
 ";
     let applied =
         plan_delta_merge(delta, Some(&target), "alpha", false).unwrap();
-    assert_eq!(applied.body, target, "synced rename changes nothing");
+    assert_eq!(
+        applied.body,
+        target.replace("## ADDED Requirements", "## Requirements"),
+        "synced rename changes nothing apart from container normalization"
+    );
     assert!(applied.warnings.is_empty());
 }
 
@@ -329,7 +337,11 @@ The system SHALL beta.
 ";
     let applied =
         plan_delta_merge(delta, Some(TARGET), "alpha", false).unwrap();
-    assert_eq!(applied.body, TARGET, "identical re-add changes nothing");
+    assert_eq!(
+        applied.body,
+        TARGET.replace("## ADDED Requirements", "## Requirements"),
+        "identical re-add changes nothing apart from container normalization"
+    );
 }
 
 #[test]
@@ -612,7 +624,11 @@ fn crlf_noop_round_trips_bytes() {
         "# alpha\n\n## REMOVED Requirements\n\n### Requirement: Ghost\n";
     let applied =
         plan_delta_merge(delta, Some(target), "alpha", false).unwrap();
-    assert_eq!(applied.body, target, "no-op preserves bytes and EOL");
+    assert_eq!(
+        applied.body,
+        target.replace("## ADDED Requirements", "## Requirements"),
+        "no-op preserves bytes and EOL apart from container normalization"
+    );
     assert_eq!(applied.warnings.len(), 1);
 }
 
@@ -623,7 +639,11 @@ fn deliberate_blanks_survive_noop() {
         "# alpha\n\n## REMOVED Requirements\n\n### Requirement: Ghost\n";
     let applied =
         plan_delta_merge(delta, Some(target), "alpha", false).unwrap();
-    assert_eq!(applied.body, target, "deliberate spacing preserved");
+    assert_eq!(
+        applied.body,
+        target.replace("## ADDED Requirements", "## Requirements"),
+        "deliberate spacing preserved apart from container normalization"
+    );
 }
 
 #[test]
@@ -668,7 +688,11 @@ fn rename_chain_remerges_clean() {
     let delta = "# alpha\n\n## RENAMED Requirements\n\n- FROM: `### Requirement: A`\n- TO: `### Requirement: B`\n\n- FROM: `### Requirement: B`\n- TO: `### Requirement: C`\n";
     let applied =
         plan_delta_merge(delta, Some(target), "alpha", false).unwrap();
-    assert_eq!(applied.body, target, "applied chain remerges silently");
+    assert_eq!(
+        applied.body,
+        target.replace("## ADDED Requirements", "## Requirements"),
+        "applied chain remerges silently apart from container normalization"
+    );
     assert!(applied.warnings.is_empty());
 }
 
@@ -731,7 +755,7 @@ fn fenced_added_heading_does_not_capture_insertion() {
     );
     let live = first
         .body
-        .find("```\n\n## ADDED Requirements")
+        .find("```\n\n## Requirements")
         .expect("live section");
     assert!(
         first.body[live..].contains("### Requirement: Beta"),
@@ -943,14 +967,12 @@ fn append_preserves_bytes_lf_and_crlf() {
     // Create-section path on a section-less target keeps EOF shape.
     let plain = "# alpha\n\n## Purpose\n\nWhy.\n";
     let created = plan(delta, Some(plain)).unwrap();
-    assert!(
-        created
-            .contains("## ADDED Requirements\n\n### Requirement: B\nTwo.\n")
-    );
+    assert!(created.contains("## Requirements\n\n### Requirement: B\nTwo.\n"));
     assert!(created.ends_with("Two.\n") && !created.ends_with("\n\n"));
     let plain_crlf = plain.replace('\n', "\r\n");
     let created_crlf = plan(delta, Some(&plain_crlf)).unwrap();
-    assert!(created_crlf.contains(
-        "## ADDED Requirements\r\n\r\n### Requirement: B\r\nTwo.\r\n"
-    ));
+    assert!(
+        created_crlf
+            .contains("## Requirements\r\n\r\n### Requirement: B\r\nTwo.\r\n")
+    );
 }

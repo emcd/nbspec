@@ -109,6 +109,19 @@ pub enum RefusalReason {
         /// Findings reported against the planned merged output.
         diagnostics: Vec<MergeDiagnostic>,
     },
+    /// The derived kebab-case target is absent, but its
+    /// underscore-stem counterpart exists carrying provenance from
+    /// another change: creating the derived target from ADDED
+    /// content would twin the durable document. Migration is an
+    /// explicit git rename of the counterpart (provenance headers
+    /// unchanged), never an automatic retarget. Never
+    /// force-overridable.
+    UnmigratedCounterpart {
+        /// Repository-relative counterpart path.
+        counterpart: String,
+        /// Owning change named by the counterpart's provenance.
+        owner: String,
+    },
 }
 
 impl std::fmt::Display for RefusalReason {
@@ -199,6 +212,16 @@ impl std::fmt::Display for RefusalReason {
                 formatter,
                 "dangling address: {message} (--force does not override)"
             ),
+            RefusalReason::UnmigratedCounterpart { counterpart, owner } => {
+                write!(
+                    formatter,
+                    "unmigrated counterpart {counterpart} (owned by change \
+                 {owner}) holds this document under its underscore-stem \
+                 name; rename it to the derived target in git and re-run \
+                 instead of creating a second target (--force does not \
+                 override)"
+                )
+            },
             RefusalReason::ContractFindings {
                 contract,
                 diagnostics,

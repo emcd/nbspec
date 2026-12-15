@@ -469,7 +469,9 @@ async fn mcp_server_drives_change_lifecycle() {
         merged_content
             .starts_with("<!-- nbspec: change=add-mcp-demo notebook=")
     );
-    assert!(merged_content.ends_with(SPECIFICATION));
+    let expected_tail =
+        SPECIFICATION.replace("## ADDED Requirements", "## Requirements");
+    assert!(merged_content.ends_with(expected_tail.as_str()));
     assert!(
         fixture
             .project_root()

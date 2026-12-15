@@ -59,10 +59,10 @@ pub struct RenderArgs {
     /// Emits one complete-change unified diff (every rendered
     /// document, plus synthesized tasks) rather than the rendered
     /// file tree, and writes no scratch tree. Matches `nbspec
-    /// render --diff`; differential parts compare as rendered
-    /// differential text (operations are not applied and the
-    /// resulting target body is not predicted), and the diff pipes
-    /// cleanly into review tooling such as difit.
+    /// render --diff`; native differential parts show the applied
+    /// result (operations applied in memory), parts requiring an
+    /// external parser refuse the diff, and the diff pipes cleanly
+    /// into review tooling such as difit.
     #[serde(default)]
     pub diff: bool,
 }

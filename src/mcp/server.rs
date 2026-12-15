@@ -266,11 +266,11 @@ impl McpServer {
                        Maps to the `nbspec render` CLI verb. The diff=true \
                        parameter emits one complete-change unified diff \
                        (every rendered document, plus synthesized tasks; \
-                       differential parts compare as rendered differential \
-                       text, without applying operations) suitable for \
-                       piping to review tooling such as difit, and writes \
-                       no scratch tree. The repository working tree is \
-                       never modified."
+                       native differential parts show the applied result, \
+                       computed in memory without launching parsers) \
+                       suitable for piping to review tooling such as \
+                       difit, and writes no scratch tree. The repository \
+                       working tree is never modified."
     )]
     async fn render(
         &self,

@@ -107,7 +107,10 @@ fn merge_writes_new_documents_with_provenance() {
             .unwrap();
     let (header, body) = provenance::split_document(&written);
     assert_eq!(header.unwrap().change_id, "add-demo");
-    assert_eq!(body, ADDED_SPEC);
+    assert_eq!(
+        body,
+        ADDED_SPEC.replace("## ADDED Requirements", "## Requirements")
+    );
     assert!(!root.join("proposal.md").exists());
     fs::remove_dir_all(&root).unwrap();
 }
@@ -236,7 +239,10 @@ fn force_overwrites_drift_with_fresh_provenance() {
     assert_eq!(report.written.len(), 1);
     let restored = fs::read_to_string(&target).unwrap();
     let (header, body) = provenance::split_document(&restored);
-    assert_eq!(body, ADDED_SPEC);
+    assert_eq!(
+        body,
+        ADDED_SPEC.replace("## ADDED Requirements", "## Requirements")
+    );
     assert!(provenance::body_matches(&header.unwrap(), body));
     fs::remove_dir_all(&root).unwrap();
 }

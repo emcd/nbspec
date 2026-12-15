@@ -81,3 +81,295 @@ fn complete_diff_covers_change_and_writes_no_scratch() {
     );
     assert!(!fixture.project_root().join("documentation").exists());
 }
+
+/// Authors a change through the CLI create verb plus direct notebook
+/// edits: proposal with Why/What Changes and one specification note.
+fn author_change(
+    fixture: &Fixture,
+    change_id: &str,
+    spec_path: &str,
+    spec: &str,
+) {
+    let created = nbspec(fixture, &["create", change_id, "--title", "Demo"]);
+    assert!(created.status.success(), "{}", stderr_of(&created));
+    let change_directory =
+        fixture.notebook_path().join("proposals").join(change_id);
+    let mut proposal =
+        std::fs::read_to_string(change_directory.join("proposal.md")).unwrap();
+    proposal
+        .push_str("\n## Why\n\nProve it.\n\n## What Changes\n\nProve it.\n");
+    std::fs::write(change_directory.join("proposal.md"), proposal).unwrap();
+    std::fs::write(change_directory.join(spec_path), spec).unwrap();
+}
+
+fn approve_and_merge(fixture: &Fixture, change_id: &str) {
+    let reviewed = nbspec(
+        fixture,
+        &[
+            "review",
+            change_id,
+            "--verdict",
+            "approve",
+            "--reviewer",
+            "itest",
+        ],
+    );
+    assert!(reviewed.status.success(), "{}", stderr_of(&reviewed));
+    let merged = nbspec(fixture, &["merge", change_id]);
+    assert!(merged.status.success(), "{}", stderr_of(&merged));
+}
+
+#[test]
+fn modified_delta_shows_applied_surgical_hunk() {
+    let fixture = Fixture::new();
+    // Plant a legacy-form durable target (pre-normalization corpus
+    // shape) with valid provenance from a prior change, as if moved
+    // in by git rename: the successor MODIFIED must read THIS
+    // baseline, preview surgically, and normalize on write.
+    let materialized_path = fixture
+        .project_root()
+        .join("documentation/specifications/user-auth.md");
+    std::fs::create_dir_all(materialized_path.parent().unwrap()).unwrap();
+    let stamped = nbspec::provenance::stamp(
+        SPECIFICATION,
+        "add-first",
+        fixture.notebook(),
+        "proposals/add-first/specifications/user-auth.md",
+    );
+    std::fs::write(&materialized_path, stamped).unwrap();
+
+    author_change(
+        &fixture,
+        "add-demo-next",
+        "specifications/user-auth.md",
+        "\n# user-auth\n\n## MODIFIED Requirements\n\n### Requirement: User authentication\nThe system SHALL authenticate users before granting access, incrementally.\n\n#### Scenario: Valid login\n- **WHEN** a user submits correct credentials\n- **THEN** a session begins\n",
+    );
+    let diffed = nbspec(&fixture, &["render", "add-demo-next", "--diff"]);
+    assert!(diffed.status.success(), "{}", stderr_of(&diffed));
+    let diff = stdout_of(&diffed);
+    assert!(
+        diff.contains("-## ADDED Requirements"),
+        "legacy baseline heading removed: {diff}"
+    );
+    assert!(
+        diff.contains("+## Requirements"),
+        "normalized heading added: {diff}"
+    );
+    assert!(
+        diff.contains(
+            "-The system SHALL authenticate users before granting access."
+        ),
+        "old normative line removed: {diff}"
+    );
+    assert!(
+        diff.contains(
+            "+The system SHALL authenticate users before granting access, incrementally."
+        ),
+        "new normative line added: {diff}"
+    );
+    assert!(
+        !diff.contains("-### Requirement: User authentication"),
+        "applied hunk is surgical, not wholesale replacement: {diff}"
+    );
+    approve_and_merge(&fixture, "add-demo-next");
+    let updated = std::fs::read_to_string(&materialized_path).unwrap();
+    assert!(updated.contains("incrementally."));
+    assert!(updated.contains("## Requirements\n"));
+    assert!(
+        !updated.contains("## ADDED Requirements"),
+        "legacy container normalized on write: {updated}"
+    );
+}
+
+#[test]
+fn snake_case_counterpart_refuses_twin_creation() {
+    let fixture = Fixture::new();
+    // Plant a provenance-carrying underscore-stem original owned by
+    // another change: the derived kebab target must not twin it.
+    let specs_dir =
+        fixture.project_root().join("documentation/specifications");
+    std::fs::create_dir_all(&specs_dir).unwrap();
+    std::fs::write(
+        specs_dir.join("my_spec.md"),
+        "<!-- nbspec: change=other-change notebook=nbspec \
+         note=proposals/other-change/specifications/my_spec.md \
+         hash=sha256:0000000000000000000000000000000000000000000000000000000000000000 -->\n\
+         # my-spec\n\n## ADDED Requirements\n\n### Requirement: X\nThe system SHALL x.\n",
+    )
+    .unwrap();
+    author_change(
+        &fixture,
+        "add-demo-next",
+        "specifications/my_spec.md",
+        "\
+# my-spec
+
+## ADDED Requirements
+
+### Requirement: Y
+The system SHALL y.
+",
+    );
+    let reviewed = nbspec(
+        &fixture,
+        &[
+            "review",
+            "add-demo-next",
+            "--verdict",
+            "approve",
+            "--reviewer",
+            "itest",
+        ],
+    );
+    assert!(reviewed.status.success(), "{}", stderr_of(&reviewed));
+    let merged = nbspec(&fixture, &["merge", "add-demo-next"]);
+    assert!(!merged.status.success(), "counterpart merge must refuse");
+    let report = format!("{}{}", stdout_of(&merged), stderr_of(&merged));
+    assert!(
+        report.contains("my_spec.md") && report.contains("other-change"),
+        "refusal names counterpart and owner: {report}"
+    );
+    assert!(
+        !specs_dir.join("my-spec.md").exists(),
+        "no twin target created"
+    );
+}
+
+#[test]
+fn external_parser_differential_refuses_applied_preview() {
+    let fixture = Fixture::new();
+    // Custom structure selecting an external storage driver for
+    // specifications on both sides: the applied preview must refuse
+    // whole-diff and launch nothing.
+    let config_dir = fixture
+        .project_root()
+        .join(".auxiliary/configuration/nbspec");
+    std::fs::create_dir_all(config_dir.join("structures")).unwrap();
+    std::fs::write(
+        config_dir.join("structures/extchain.toml"),
+        "\
+name = \"extchain\"
+version = 1
+
+[[contracts]]
+id = \"proposal-contract\"
+interpretation = \"proposal\"
+arguments.require = [\"Why\"]
+
+[[contracts]]
+id = \"spec-contract\"
+interpretation = \"delta\"
+
+[[storage-profiles]]
+id = \"ext-profile\"
+driver = \"ext-driver\"
+
+[[artifacts]]
+class-id = \"proposal\"
+source = \"proposal\"
+contract = \"proposal-contract\"
+required = true
+
+[[artifacts]]
+class-id = \"specifications\"
+source = \"specifications\"
+contract = \"spec-contract\"
+required = true
+
+[artifacts.storage]
+profile = \"ext-profile\"
+location = \"documentation/specifications/{artifact-id}.md\"
+
+[[proposal-parts]]
+class-id = \"proposal\"
+storage.location = \"proposal.md\"
+mode = \"integral\"
+contract = \"proposal-contract\"
+
+[[proposal-parts]]
+class-id = \"specifications\"
+mode = \"differential\"
+contract = \"spec-contract\"
+
+[proposal-parts.storage]
+profile = \"ext-profile\"
+location = \"specifications/{artifact-id}.md\"
+",
+    )
+    .unwrap();
+    std::fs::write(config_dir.join("general.toml"), "schema = \"extchain\"\n")
+        .unwrap();
+    author_change(
+        &fixture,
+        CHANGE_ID,
+        "specifications/user-auth.md",
+        SPECIFICATION,
+    );
+    let diffed = nbspec(&fixture, &["render", CHANGE_ID, "--diff"]);
+    assert!(
+        !diffed.status.success(),
+        "external differential must refuse"
+    );
+    assert!(stdout_of(&diffed).is_empty(), "no partial diff on refusal");
+    assert!(
+        stderr_of(&diffed).contains("external parser"),
+        "diagnostic names the refusal: {}",
+        stderr_of(&diffed)
+    );
+}
+
+#[test]
+fn root_level_counterpart_refuses_twin_creation() {
+    let fixture = Fixture::new();
+    // Root-level derived targets are legal (location template with
+    // no directory segment): a mixed delimiter/case counterpart at
+    // the repository root must refuse twin creation too.
+    let config_dir = fixture
+        .project_root()
+        .join(".auxiliary/configuration/nbspec");
+    std::fs::create_dir_all(config_dir.join("structures")).unwrap();
+    std::fs::write(
+        config_dir.join("structures/roottwin.toml"),
+        "\nname = \"roottwin\"\nversion = 1\n\n[[contracts]]\nid = \"proposal-contract\"\ninterpretation = \"proposal\"\narguments.require = [\"Why\"]\n\n[[contracts]]\nid = \"spec-contract\"\ninterpretation = \"delta\"\n\n[[artifacts]]\nclass-id = \"proposal\"\nsource = \"proposal\"\ncontract = \"proposal-contract\"\nrequired = true\n\n[[artifacts]]\nclass-id = \"specifications\"\nsource = \"specifications\"\ncontract = \"spec-contract\"\nrequired = true\nstorage.location = \"{artifact-id}.md\"\n\n[[proposal-parts]]\nclass-id = \"proposal\"\nstorage.location = \"proposal.md\"\nmode = \"integral\"\ncontract = \"proposal-contract\"\n\n[[proposal-parts]]\nclass-id = \"specifications\"\nstorage.location = \"specifications/{artifact-id}.md\"\nmode = \"differential\"\ncontract = \"spec-contract\"\n",
+    )
+    .unwrap();
+    std::fs::write(config_dir.join("general.toml"), "schema = \"roottwin\"\n")
+        .unwrap();
+    std::fs::write(
+        fixture.project_root().join("My_Spec.md"),
+        "<!-- nbspec: change=other-change notebook=nbspec note=proposals/other-change/specifications/my_spec.md hash=sha256:0000000000000000000000000000000000000000000000000000000000000000 -->\n# my-spec\n\n## ADDED Requirements\n\n### Requirement: X\nThe system SHALL x.\n",
+    )
+    .unwrap();
+    author_change(
+        &fixture,
+        "add-demo-next",
+        "specifications/my_spec.md",
+        "\n# my-spec\n\n## ADDED Requirements\n\n### Requirement: Y\nThe system SHALL y.\n",
+    );
+    let reviewed = nbspec(
+        &fixture,
+        &[
+            "review",
+            "add-demo-next",
+            "--verdict",
+            "approve",
+            "--reviewer",
+            "itest",
+        ],
+    );
+    assert!(reviewed.status.success(), "{}", stderr_of(&reviewed));
+    let merged = nbspec(&fixture, &["merge", "add-demo-next"]);
+    assert!(
+        !merged.status.success(),
+        "root counterpart merge must refuse"
+    );
+    let report = format!("{}{}", stdout_of(&merged), stderr_of(&merged));
+    assert!(
+        report.contains("My_Spec.md") && report.contains("other-change"),
+        "refusal names counterpart and owner: {report}"
+    );
+    assert!(
+        !fixture.project_root().join("my-spec.md").exists(),
+        "no twin target created at root"
+    );
+}

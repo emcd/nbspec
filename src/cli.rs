@@ -72,9 +72,9 @@ pub enum Command {
 
         /// Emits one complete-change unified diff (every rendered
         /// document, plus synthesized tasks) without writing any
-        /// scratch tree. Differential parts compare as rendered
-        /// differential text: operations are not applied and the
-        /// resulting target body is not predicted.
+        /// scratch tree. Native differential parts show the applied
+        /// result (operations applied in memory); parts requiring an
+        /// external parser refuse the diff.
         #[arg(long)]
         diff: bool,
     },

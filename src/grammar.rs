@@ -62,12 +62,13 @@ pub struct TargetBlock {
 
 /// Collects the addressable requirement blocks of a merge-target
 /// document: blocks under every `## ADDED` / `## MODIFIED
-/// Requirements` section. Repeated target sections all contribute
-/// (unlike delta notes, where repeats are incoherent); headers under
-/// other sections (removal records, `## Purpose` prose) are not
-/// merge state. Spans run from the requirement header through the
-/// last non-blank line before the next requirement header, section
-/// header, or end of file.
+/// Requirements` section and under the normalized `## Requirements`
+/// container durable materialization emits today. Repeated target
+/// sections all contribute (unlike delta notes, where repeats are
+/// incoherent); headers under other sections (removal records,
+/// `## Purpose` prose) are not merge state. Spans run from the
+/// requirement header through the last non-blank line before the
+/// next requirement header, section header, or end of file.
 pub fn parse_target_blocks(content: &str) -> Vec<TargetBlock> {
     let normalized = normalize_line_endings(content);
     let lines: Vec<&str> = normalized.split('\n').collect();
@@ -77,6 +78,7 @@ pub fn parse_target_blocks(content: &str) -> Vec<TargetBlock> {
     for section in &sections {
         if section.title_lowercase != "added requirements"
             && section.title_lowercase != "modified requirements"
+            && section.title_lowercase != "requirements"
         {
             continue;
         }

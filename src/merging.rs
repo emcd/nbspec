@@ -782,6 +782,30 @@ pub fn merge_documents_with_structure(
                 skipped: false,
             }
         };
+        // Filename rollout guard: a differential creation at the
+        // derived (kebab-normalized) target must not twin an
+        // existing underscore-stem counterpart carrying provenance
+        // from another change. Migration is an explicit git rename;
+        // merge never retargets silently. Skipped documents create
+        // nothing and never trip the guard.
+        if surgical
+            && !planned.skipped
+            && matches!(target, TargetRead::Absent)
+            && let Some((counterpart, owner)) =
+                crate::merge_targets::find_unmigrated_counterpart(
+                    project_root,
+                    target_path,
+                )?
+        {
+            refusals.push(Refusal {
+                target: target_path.to_string(),
+                reason: RefusalReason::UnmigratedCounterpart {
+                    counterpart,
+                    owner,
+                },
+            });
+            continue;
+        }
         if !planned.skipped {
             // Only the bound validator checks this output, with the
             // contract's severity. Structural-only contracts run no

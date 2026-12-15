@@ -110,6 +110,78 @@ pub(crate) fn read_target_body(
     Ok(TargetRead::Body(content))
 }
 
+/// Finds an unmigrated underscore-stem counterpart of an absent
+/// derived target: a regular file in the target directory whose
+/// stem normalizes (lowercase, `-`/`_` separator runs collapsed —
+/// the same equivalence materialization uses) to the derived
+/// stem, carries a provenance header, and is not the derived path
+/// itself. Returns `(counterpart_path, owner_change)`. Absence of
+/// the directory or of any qualifying entry is `None`; this is
+/// the fail-closed rollout guard that refuses to twin-create a
+/// kebab-case target beside its snake_case original.
+pub(crate) fn find_unmigrated_counterpart(
+    project_root: &Path,
+    target_path: &str,
+) -> Result<Option<(String, String)>, MergeError> {
+    // Root-level targets (no directory segment) scan the project
+    // root itself; the derived path naming below stays relative.
+    let (directory, file) = match target_path.rsplit_once('/') {
+        Some((directory, file)) => (directory.to_string(), file),
+        None => (String::new(), target_path),
+    };
+    let Some(stem) = file.strip_suffix(".md") else {
+        return Ok(None);
+    };
+    let wanted = crate::rendering::kebab_stem(stem);
+    let dir_absolute = if directory.is_empty() {
+        project_root.to_path_buf()
+    } else {
+        project_root.join(&directory)
+    };
+    let entries = match std::fs::read_dir(&dir_absolute) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(None);
+        },
+        Err(error) => return Err(MergeError::io(&dir_absolute, error)),
+    };
+    for entry in entries {
+        let entry =
+            entry.map_err(|error| MergeError::io(&dir_absolute, error))?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let Some(entry_stem) = name.strip_suffix(".md") else {
+            continue;
+        };
+        if entry_stem == stem
+            || crate::rendering::kebab_stem(entry_stem) != wanted
+        {
+            continue;
+        }
+        let path = entry.path();
+        // A plausible counterpart (stem-equivalent) that cannot be
+        // inspected must fail closed, never read as confident absence.
+        match std::fs::symlink_metadata(&path) {
+            Ok(metadata)
+                if metadata.is_file()
+                    && !metadata.file_type().is_symlink() => {},
+            Ok(_) => continue,
+            Err(error) => return Err(MergeError::io(&path, error)),
+        }
+        let raw = std::fs::read_to_string(&path)
+            .map_err(|error| MergeError::io(&path, error))?;
+        let (provenance, _) = crate::provenance::split_document(&raw);
+        if let Some(provenance) = provenance {
+            let counterpart = if directory.is_empty() {
+                name.clone()
+            } else {
+                format!("{directory}/{name}")
+            };
+            return Ok(Some((counterpart, provenance.change_id)));
+        }
+    }
+    Ok(None)
+}
+
 /// Classifies an already-read target body against a planned durable
 /// body: ownership, drift, and rebuilt comparison. The succession
 /// test compares the target's CURRENT content against the hash in

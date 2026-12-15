@@ -1,9 +1,10 @@
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use nbspec::rendering::{
-    RenderedDocument, aggregate_content_hash, complete_change_diff,
-    render_documents, write_tree,
+    AppliedSection, RenderedDocument, aggregate_content_hash,
+    complete_change_diff, render_documents, write_tree,
 };
 use nbspec::structures::{default_structure, parse_structure};
 
@@ -188,8 +189,14 @@ fn diff_reports_new_documents_from_dev_null() {
             .unwrap();
     let project = root.join("project");
     fs::create_dir_all(&project).unwrap();
-    let diff =
-        complete_change_diff(&documents, &project, "add-demo", None).unwrap();
+    let diff = complete_change_diff(
+        &documents,
+        &project,
+        "add-demo",
+        None,
+        &HashMap::new(),
+    )
+    .unwrap();
     assert!(diff.contains(
         "diff --git a/documentation/specifications/alpha.md \
          b/documentation/specifications/alpha.md"
@@ -221,8 +228,14 @@ fn diff_omits_unchanged_targets() {
         "# alpha\n\n## ADDED Requirements\n",
     )
     .unwrap();
-    let diff =
-        complete_change_diff(&documents, &project, "add-demo", None).unwrap();
+    let diff = complete_change_diff(
+        &documents,
+        &project,
+        "add-demo",
+        None,
+        &HashMap::new(),
+    )
+    .unwrap();
     assert!(!diff.contains("alpha.md"));
     assert!(diff.contains("nested/beta.md"));
     fs::remove_dir_all(&root).unwrap();
@@ -242,8 +255,14 @@ fn diff_shows_changed_targets() {
         "# gamma\n\nOld design.\n",
     )
     .unwrap();
-    let diff =
-        complete_change_diff(&documents, &project, "add-demo", None).unwrap();
+    let diff = complete_change_diff(
+        &documents,
+        &project,
+        "add-demo",
+        None,
+        &HashMap::new(),
+    )
+    .unwrap();
     assert!(diff.contains("a/documentation/designs/gamma.md"));
     assert!(diff.contains("-Old design."));
     assert!(diff.contains("+Design."));
@@ -267,6 +286,7 @@ fn complete_diff_includes_synthesized_tasks_last() {
         &project,
         "add-demo",
         Some("# Tasks\n\n- [ ] Do it.\n"),
+        &HashMap::new(),
     )
     .unwrap();
     let proposal_at = diff.find("a/proposals/add-demo/proposal.md").unwrap();
@@ -293,8 +313,14 @@ fn complete_diff_without_work_note_omits_tasks() {
             .unwrap();
     let project = root.join("project");
     fs::create_dir_all(&project).unwrap();
-    let diff =
-        complete_change_diff(&documents, &project, "add-demo", None).unwrap();
+    let diff = complete_change_diff(
+        &documents,
+        &project,
+        "add-demo",
+        None,
+        &HashMap::new(),
+    )
+    .unwrap();
     assert!(!diff.contains("a/proposals/add-demo/tasks.md"));
     assert!(diff.contains("a/proposals/add-demo/proposal.md"));
     fs::remove_dir_all(&root).unwrap();
@@ -316,6 +342,7 @@ fn complete_diff_refuses_durable_prefix_collision() {
         &project,
         "add-demo",
         None,
+        &HashMap::new(),
     )
     .unwrap_err();
     assert!(
@@ -338,6 +365,7 @@ fn complete_diff_refuses_synthesized_tasks_collision() {
         &project,
         "add-demo",
         Some("# Tasks\n\n- [ ] Do it.\n"),
+        &HashMap::new(),
     )
     .unwrap_err();
     assert!(
@@ -364,6 +392,7 @@ fn complete_diff_refuses_lexical_path_alias_collision() {
         &project,
         "add-demo",
         Some("# Tasks\n\n- [ ] Do it.\n"),
+        &HashMap::new(),
     )
     .unwrap_err();
     assert!(
@@ -392,8 +421,14 @@ fn complete_diff_compares_differential_text_without_applying() {
     );
     document.target_path =
         Some("documentation/specifications/alpha.md".to_string());
-    let diff =
-        complete_change_diff(&[document], &project, "add-demo", None).unwrap();
+    let diff = complete_change_diff(
+        &[document],
+        &project,
+        "add-demo",
+        None,
+        &HashMap::new(),
+    )
+    .unwrap();
     assert!(diff.contains("-Old body."));
     assert!(diff.contains("+## MODIFIED Requirements"));
     assert!(diff.contains("+New body."));
@@ -401,6 +436,100 @@ fn complete_diff_compares_differential_text_without_applying() {
         !diff.contains("\n Old body."),
         "applied result would keep the old body as context: {diff}"
     );
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn underscore_stems_materialize_to_kebab_targets() {
+    let root = unique_temp_root("rendering-kebab-stem");
+    let change = fixture_change(&root);
+    fs::write(
+        change.join("specifications/my_spec.md"),
+        "# my-spec\n\n## ADDED Requirements\n",
+    )
+    .unwrap();
+    let documents =
+        render_documents(&change, "proposals/add-demo", &default_structure())
+            .unwrap();
+    let document = documents
+        .iter()
+        .find(|document| document.tree_path.contains("my"))
+        .expect("underscore-stemmed note renders");
+    assert_eq!(document.tree_path, "specifications/my-spec.md");
+    assert_eq!(
+        document.target_path.as_deref(),
+        Some("documentation/specifications/my-spec.md")
+    );
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn complete_diff_shows_applied_surgical_hunk() {
+    let root = unique_temp_root("rendering-diff-applied");
+    let project = root.join("project");
+    fs::create_dir_all(project.join("documentation/specifications")).unwrap();
+    fs::write(
+        project.join("documentation/specifications/alpha.md"),
+        "# alpha\n\n### Requirement: Alpha\nOld.\n\n### Requirement: Beta\nBeta body.\n",
+    )
+    .unwrap();
+    let mut document = hash_fixture_document(
+        "specifications/alpha.md",
+        "# alpha\n\n## MODIFIED Requirements\n\n### Requirement: Alpha\nNew.\n",
+    );
+    document.target_path =
+        Some("documentation/specifications/alpha.md".to_string());
+    let mut applied: HashMap<String, Option<AppliedSection>> = HashMap::new();
+    applied.insert(
+        "specifications/alpha.md".to_string(),
+        Some(AppliedSection {
+            baseline: Some(
+                "# alpha\n\n### Requirement: Alpha\nOld.\n\n### Requirement: Beta\nBeta body.\n"
+                    .to_string(),
+            ),
+            body: "# alpha\n\n### Requirement: Alpha\nNew.\n\n### Requirement: Beta\nBeta body.\n"
+                .to_string(),
+        }),
+    );
+    let diff = complete_change_diff(
+        &[document],
+        &project,
+        "add-demo",
+        None,
+        &applied,
+    )
+    .unwrap();
+    assert!(diff.contains("-Old."));
+    assert!(diff.contains("+New."));
+    assert!(
+        !diff.contains("-### Requirement: Beta"),
+        "unchanged blocks stay out of the applied hunk: {diff}"
+    );
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn complete_diff_omits_skipped_applied_documents() {
+    let root = unique_temp_root("rendering-diff-applied-skip");
+    let project = root.join("project");
+    fs::create_dir_all(&project).unwrap();
+    let mut document = hash_fixture_document(
+        "specifications/alpha.md",
+        "# alpha\n\n## REMOVED Requirements\n",
+    );
+    document.target_path =
+        Some("documentation/specifications/alpha.md".to_string());
+    let mut applied: HashMap<String, Option<AppliedSection>> = HashMap::new();
+    applied.insert("specifications/alpha.md".to_string(), None);
+    let diff = complete_change_diff(
+        &[document],
+        &project,
+        "add-demo",
+        None,
+        &applied,
+    )
+    .unwrap();
+    assert!(!diff.contains("alpha.md"));
     fs::remove_dir_all(&root).unwrap();
 }
 
