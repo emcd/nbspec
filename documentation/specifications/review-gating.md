@@ -1,4 +1,4 @@
-<!-- nbspec: change=add-comment-file notebook=nbspec note=proposals/add-comment-file/specifications/review-gating.md hash=sha256:a6e6717396ea82dcb0f40c6bcdc5404e078314049646a8b29e02bec876747d2e -->
+<!-- nbspec: change=add-work-completion-merge-gate notebook=nbspec note=proposals/add-work-completion-merge-gate/specifications/review-gating.md hash=sha256:29332c49b30a67c3d23d0b994b9d67c68b0a3f7c220a04b7ad43bb1e8f4900b0 -->
 # review-gating
 
 ## Requirements
@@ -191,4 +191,52 @@ Evaluation MUST read verdict notes via resolved filesystem paths and MUST parse 
 - **WHEN** a change with verdicts is merged and archived
 - **THEN** the archive contains each `verdicts/` note alongside `meta` and `work`, sorted by archive path
 - **AND THEN** no verdict content is written into the repository tree
+
+### Requirement: Merge refuses while work items remain unchecked
+
+`nbspec merge` SHALL refuse at planning time — before any target write, archive publication, or namespace retirement — when the change's work note contains unchecked items, reporting how many of how many remain. `--force` SHALL override this refusal, and the override SHALL be announced in the merge output and recorded in the structured report; force SHALL NOT override snapshot or namespace-integrity failures. Work-note identity is deterministic: the scaffolded `work.todo.md` is the work note when present; absent it, a unique exact-title ("# [ ] work" or "# [x] work") `.todo.md` note is the work note, multiple such candidates are ambiguous, and no candidate is verified absence. A recognized work note with a bad title, invalid UTF-8, or malformed items SHALL refuse the same way (force-overridable), naming the cause. Only verified absence, a valid empty checklist, or a fully checked note SHALL NOT gate the merge. I/O, inventory, or confinement failures while locating or reading the work note SHALL be hard errors, never treated as absence and never force-overridable. The gate SHALL parse the same captured work bytes that populate the archive's work entry, from a single read. With archives disabled, a fresh merge SHALL apply this gate from that single capture before writing targets. Re-running merge after a byte-identical archive was already published SHALL resume retirement without re-gating; the original gate decision stands. This gate is independent of `--strict`.
+
+#### Scenario: Unchecked items refuse without force
+
+- **WHEN** a merge runs for a change whose work note has unchecked items and neither review-gate nor drift refusals apply
+- **THEN** the merge refuses, naming the unchecked count (for example "1 of 3 work items unchecked")
+- **AND** no target is written, no archive is published, and the namespace is not retired
+
+#### Scenario: Force overrides loudly
+
+- **WHEN** the same merge runs with `--force`
+- **THEN** the merge proceeds
+- **AND** the output announces the override and the structured report records `work_gate_overridden` with the refusal cause
+
+#### Scenario: Completed, empty, or verifiably absent work note proceeds
+
+- **WHEN** every work item is checked, the checklist is validly empty, or no work-note candidate exists (verified absence)
+- **THEN** this gate does not refuse the merge
+
+#### Scenario: Malformed or ambiguous work note refuses
+
+- **WHEN** the canonical work note has a bad title, invalid UTF-8, or malformed items — or multiple exact-title candidates make the work note ambiguous
+- **THEN** the merge refuses, naming the cause, unless `--force` is given
+- **AND** no target is written, no archive is published, and the namespace is not retired
+
+#### Scenario: Unreadable work note is a hard error
+
+- **WHEN** locating or reading the work note fails on I/O, inventory, or confinement
+- **THEN** the merge fails with that hard error — not as absence, and not overridable by `--force`
+
+#### Scenario: Archives-disabled merge still gates fresh writes
+
+- **WHEN** archiving is disabled and the work note has unchecked items
+- **THEN** the merge refuses before writing any target, exactly as with archiving enabled
+
+#### Scenario: Byte-identical published archive resumes without re-gating
+
+- **WHEN** materialization published an archive after a recorded work-gate override, retirement did not complete, and the live namespace still rebuilds that archive byte-for-byte (including the same unchecked work items)
+- **THEN** retirement resumes without re-evaluating the work gate or requiring a new force override
+
+#### Scenario: Post-publication work edits prevent retirement
+
+- **WHEN** the archived work note is edited after publication
+- **THEN** the rebuilt archive no longer matches and merge refuses retirement, including under `--force`
+- **AND** the published archive and live namespace are preserved
 
