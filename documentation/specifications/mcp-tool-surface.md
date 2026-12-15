@@ -1,4 +1,4 @@
-<!-- nbspec: change=add-mcp-surface notebook=nbspec note=proposals/add-mcp-surface/specifications/mcp-tool-surface.md hash=sha256:f2d3b4de578521c6bc99e77675bc70ee0fce83f9043067a1a8984898d3a34884 -->
+<!-- nbspec: change=add-complete-proposal-diff notebook=nbspec note=proposals/add-complete-proposal-diff/specifications/mcp-tool-surface.md hash=sha256:3d9905b6d2a1885494ce34e1bb055729bd4a8a806d39be5e31ebb316e74eeb9b -->
 # mcp-tool-surface
 
 ## ADDED Requirements
@@ -109,3 +109,43 @@ machine-parseable structured payload for every tool call.
   log scrapers keep working
 - **AND** the line field, when present, is one-indexed against
   the source note
+
+### Requirement: Complete-change diff from `render`
+
+For `nbspec render --diff` and the MCP `render` tool with `diff: true`, the system SHALL emit a single git-format unified diff covering every document of the change. A document with a merge target SHALL diff against the current target body with provenance headers stripped, and SHALL be omitted when unchanged. A document without a merge target SHALL appear as a new file at `proposals/<change-id>/<tree path>`. When the change has a work note, a tasks document reconstructed from it exactly as `export` reconstructs `tasks.md` SHALL appear as `proposals/<change-id>/tasks.md`. Before returning a complete diff, the system SHALL check all emitted paths, including the synthesized tasks document, for collisions; duplicate paths SHALL produce a diagnostic naming the path, with no partial diff returned. For a differential part, the comparison uses the rendered differential text; it does not apply operations or predict the resulting target body. Documents SHALL be emitted in rendered order with the tasks document last. Diff mode SHALL compose and return its output without creating, replacing, or refreshing a scratch tree, even when the configured scratch directory is inside the repository; ordinary tree rendering is unchanged. The operation SHALL NOT modify the repository working tree.
+
+#### Scenario: One command shows the complete change
+
+- **WHEN** an operator runs `nbspec render --diff` for a change with an authored proposal note, a design note, a specification delta, and a work note — or a client calls the MCP `render` tool with `diff: true` for the same change
+- **THEN** the output is one unified diff containing a `diff --git` section for the proposal at `proposals/<change-id>/proposal.md`, for the design and specification documents at their merge targets, and for the tasks at `proposals/<change-id>/tasks.md`
+- **AND** no exported tree or second command is needed to see the whole change
+
+#### Scenario: Target-less document appears as a new file
+
+- **WHEN** a rendered document declares no merge target
+- **THEN** its diff section shows `new file mode` from `/dev/null` at `proposals/<change-id>/<tree path>` with the document content as added lines
+
+#### Scenario: Changed targets diff and unchanged targets are omitted
+
+- **WHEN** a specification merge target exists with different body text and a design merge target already matches its rendered document
+- **THEN** the specification section shows the change against the current target body with provenance headers stripped
+- **AND** the comparison uses the rendered differential text: no differential operation is applied and the resulting merged body is not shown
+- **AND** the design section is absent from the diff
+
+#### Scenario: Absent work note omits the tasks document
+
+- **WHEN** the change has no work note
+- **THEN** no tasks document appears in the diff and the diff still covers every rendered document
+
+#### Scenario: Diff mode is output-only and the working tree is untouched
+
+- **WHEN** `render --diff` runs for a change with the scratch directory configured inside the repository and a scratch render already present there
+- **THEN** the existing scratch render is preserved and no scratch tree is created, replaced, or refreshed
+- **AND** no file under the repository root has been created, modified, or deleted by the operation
+- **AND** ordinary (non-diff) rendering still writes its scratch tree as before
+
+#### Scenario: Emitted-path collision refuses the whole diff
+
+- **WHEN** a custom structure makes a durable target path duplicate a path emitted for a target-less document or the synthesized tasks document (or a part renders `tasks.md` where the synthesized tasks document also appears)
+- **THEN** the operation fails with a diagnostic naming the duplicate path
+- **AND** no partial diff is returned
