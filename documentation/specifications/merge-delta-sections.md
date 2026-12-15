@@ -1,4 +1,4 @@
-<!-- nbspec: change=remove-legacy-container-compat notebook=nbspec note=proposals/remove-legacy-container-compat/specifications/merge-delta-sections.md hash=sha256:ca1c430f8dbd7b57a78dc7c07833da7f063c370cb30914ef062a7523adc9a91e -->
+<!-- nbspec: change=add-diagnostic-codes notebook=nbspec note=proposals/add-diagnostic-codes/specifications/merge-delta-sections.md hash=sha256:38ca882b5ca8c3a99ed832c51488a4e8b25f7accd41a69525ce66f26f8c48811 -->
 # Merge delta sections
 
 ## Requirements
@@ -343,3 +343,21 @@ in CLI text and in the structured MCP error, never prose alone.
 - **WHEN** the merge runs with `--strict`
 - **AND** the delta triggers no preflight diagnostic
 - **THEN** merge applies and reports normally with no refusal
+
+### Requirement: Delta-grammar diagnostic detail codes
+
+The delta-grammar interpretation registry owns these `detail`
+values under the `invalid-content-interpretation` umbrella:
+`no-delta-sections`, `empty-section`,
+`duplicate-requirement`, `missing-normative-text`,
+`missing-scenario`, and `empty-scenario`. Diagnostics for
+delta-structure violations SHALL carry `code` =
+`invalid-content-interpretation` and `detail` from this list.
+New detail codes join this registry only via spec delta here.
+
+#### Scenario: Grammar violation carries its registry detail
+
+- **WHEN** validation reports a requirement with no scenario block
+- **THEN** the diagnostic carries `code` =
+  `invalid-content-interpretation` and `detail` =
+  `missing-scenario`

@@ -1,4 +1,4 @@
-<!-- nbspec: change=normalize-spec-materialization notebook=nbspec note=proposals/normalize-spec-materialization/specifications/mcp-tool-surface.md hash=sha256:8c94c8283a9ab37aea8bc1359562f656508f75db3811a9762187f98ba820f8a4 -->
+<!-- nbspec: change=add-diagnostic-codes notebook=nbspec note=proposals/add-diagnostic-codes/specifications/mcp-tool-surface.md hash=sha256:27e336c878378c9c38badd883d71dfc7173ef948ae2c02e7ca4bc401693ca6f1 -->
 # mcp-tool-surface
 
 ## Requirements
@@ -91,10 +91,12 @@ process. There SHALL be no per-tool notebook override.
   what the server is using
 
 ### Requirement: Tool return type is text plus structured data
+
 The system SHALL return both a human-readable text block and a
 machine-parseable structured payload for every tool call.
 
 #### Scenario: Validate returns diagnostics as structured data
+
 - **WHEN** a client calls `validate` and the change has
   violations
 - **THEN** the response includes a `diagnostics` array where
@@ -102,13 +104,24 @@ machine-parseable structured payload for every tool call.
   with fields `note` (notebook note path), `artifact_id`
   (schema artifact), `line` (one-indexed within the note,
   `null` for required-artifact and document-level failures),
-  and `message` (the violated rule, stated for humans and
-  agents alike)
-- **AND** the same data appears in the text block, formatted
+  `message` (the violated rule, stated for humans and
+  agents alike), and `code` (exactly one of two umbrella values:
+  `invalid-storage-format` for storage-format failures or
+  `invalid-content-interpretation` for content-interpretation
+  failures), and `detail` (the specific machine-readable code
+  from the producing layer's registry — format-owned codes under
+  the storage umbrella, interpretation-owned codes under the
+  interpretation umbrella), so clients can branch on `code` and
+  refine on `detail` without parsing `message`
+- **AND** the same human-readable data (`note`, `artifact_id`, `line`, `message`) appears in the text block, formatted
   exactly as `failure_report` produces it today, so existing
   log scrapers keep working
 - **AND** the line field, when present, is one-indexed against
   the source note
+- **AND** the code registries are federated: this surface owns only the two umbrella values, detail codes are owned by the producing format/interpretation registries, and extension parser/validator findings carry their own codes outside both umbrellas
+- **AND** `code` and `detail` appear only in structured data: the
+  text block carries neither interpolation and is byte-identical
+  to the pre-code rendering
 
 ### Requirement: Complete-change diff from `render`
 

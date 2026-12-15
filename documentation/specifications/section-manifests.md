@@ -1,4 +1,4 @@
-<!-- nbspec: change=add-section-manifests notebook=nbspec note=proposals/add-section-manifests/specifications/section_manifests.md hash=sha256:875ee5977e04a153c56fd91996bee114dd85c58dde98247ae622d65ecc23d593 -->
+<!-- nbspec: change=add-diagnostic-codes notebook=nbspec note=proposals/add-diagnostic-codes/specifications/section-manifests.md hash=sha256:e7ca0850a3f3961dea92b64982169ecef406f5e4759767366a4612f2cbbc399e -->
 # Section manifests
 
 ## Requirements
@@ -228,3 +228,22 @@ The v1 extension wire is unchanged (protocol / op / document only). Effective pa
 
 - **WHEN** an extension is invoked under a structure with parser and validator configuration
 - **THEN** the wire request carries only protocol, op, and document, and all configuration stays native-side or in documented invocation arguments
+
+### Requirement: Contract diagnostic detail codes
+
+The contract registry owns these `detail` values, emitted under
+the `invalid-content-interpretation` umbrella because contracts
+declare them: `required-artifact-empty`,
+`missing-required-section`, and `empty-required-section`.
+Diagnostics for contract-declared structural failures SHALL carry
+`code` = `invalid-content-interpretation` and `detail` from
+this list. New detail codes join this registry only via spec
+delta here.
+
+#### Scenario: Missing required section carries its registry detail
+
+- **WHEN** validation reports a contract-declared required section
+  absent from an authored document
+- **THEN** the diagnostic carries `code` =
+  `invalid-content-interpretation` and `detail` =
+  `missing-required-section`
