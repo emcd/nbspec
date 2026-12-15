@@ -207,6 +207,14 @@ Authoring uses ordinary `nb` tooling: edit
 `proposals/<change-id>/specifications/`, and check off work items with
 `nb tasks do`.
 
+Two naming conventions are load-bearing. Root artifact notes resolve
+by full filename, so their H1 titles are *not* selector-critical —
+human-readable titles are safe there. Document notes under
+`specifications/` and `designs/` instead materialize to targets
+derived from their filenames (timestamp filenames from `nb add`
+materialize to a kebab-case slug of the H1 title), so give document
+notes meaningful filenames or titles at authoring time.
+
 Specifications are differential-only (breaking change): every
 specifications note must declare operations (`## ADDED` /
 `MODIFIED` / `REMOVED` / `RENAMED Requirements`). A new
