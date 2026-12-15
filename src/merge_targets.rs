@@ -440,9 +440,15 @@ pub(crate) fn inspect_confined_target(
         let metadata = match std::fs::symlink_metadata(&absolute) {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                 // Remainder is absent. Ancestors so far were real dirs.
-                return Ok(ConfinedTarget::Absent {
-                    absolute: project_root.join(relative_path),
-                });
+                // Build the absent absolute from the confined Normal
+                // components only, never by re-joining the raw
+                // relative path (which could reintroduce separators
+                // or dot components the walk filtered out).
+                let mut absent = absolute.clone();
+                for name in &components[index + 1..] {
+                    absent.push(name);
+                }
+                return Ok(ConfinedTarget::Absent { absolute: absent });
             },
             Err(error) => return Err(MergeError::io(&absolute, error)),
             Ok(metadata) => metadata,
@@ -517,4 +523,25 @@ pub(crate) fn symlink_refusal(path: &Path) -> MergeError {
             "symlink on durable target path; refusing to follow",
         ),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn absent_target_absolute_uses_confined_components() {
+        let root = std::env::temp_dir().join(format!(
+            "nbspec-confined-absent-test-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        let inspected = inspect_confined_target(&root, "a/../b.md").unwrap();
+        let ConfinedTarget::Absent { absolute } = inspected else {
+            panic!("expected absent target");
+        };
+        assert_eq!(absolute, root.join("a").join("b.md"));
+        assert!(!absolute.to_string_lossy().contains(".."));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
 }
