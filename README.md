@@ -1,7 +1,7 @@
 # nbspec
 
 [![Tests Status](https://github.com/emcd/nbspec/actions/workflows/tester.yaml/badge.svg?branch=master&event=push)](https://github.com/emcd/nbspec/actions/workflows/tester.yaml)
-[![Project License](https://img.shields.io/github/license/emcd/nbspec)](https://github.com/emcd/nbspec/blob/master/LICENSE)
+[![Project License](https://img.shields.io/github/license/emcd/nbspec)](https://github.com/emcd/nbspec/blob/master/LICENSE.txt)
 [![Package Version](https://img.shields.io/crates/v/nbspec)](https://crates.io/crates/nbspec/)
 [![Documentation](https://docs.rs/nbspec/badge.svg)](https://docs.rs/nbspec/)
 
