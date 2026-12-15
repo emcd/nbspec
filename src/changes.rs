@@ -104,6 +104,62 @@ pub fn has_h2_section(content: &str, section: &str) -> bool {
         .is_some()
 }
 
+/// Reports the content state of a `## <section>`: `None` when no
+/// such heading exists outside fenced code blocks and HTML comments
+/// (matched case-insensitively, at column zero), `Some(true)` when
+/// the section holds at least one authored line before the next
+/// heading of level 1 or 2 (or end of content), and `Some(false)`
+/// when the section is present but empty. Fenced lines count as
+/// authored content; blank lines, subheadings alone, and HTML
+/// comments do not.
+pub fn h2_section_content(content: &str, section: &str) -> Option<bool> {
+    let mut ctx = MdContext::Normal;
+    let mut found = false;
+    for line in content.lines() {
+        match classify_line(&mut ctx, line) {
+            LineVisibility::InFence => {
+                if found && !line.trim().is_empty() {
+                    return Some(true);
+                }
+            },
+            LineVisibility::Hidden => {},
+            LineVisibility::Visible => {
+                if let Some(title) = parse_atx_heading(line, 2) {
+                    if title.eq_ignore_ascii_case(section) {
+                        if found {
+                            return Some(false);
+                        }
+                        found = true;
+                    } else if found {
+                        return Some(false);
+                    }
+                    continue;
+                }
+                if parse_atx_heading(line, 1).is_some() {
+                    if found {
+                        return Some(false);
+                    }
+                    continue;
+                }
+                if found && is_authored_line(line) {
+                    return Some(true);
+                }
+            },
+        }
+    }
+    if found { Some(false) } else { None }
+}
+
+/// Whether a line counts as authored content: non-blank, not a
+/// heading, and not a single-line HTML comment. Mirrors the
+/// scaffold test in [`note_has_authored_content`].
+fn is_authored_line(line: &str) -> bool {
+    let trimmed = line.trim();
+    !trimmed.is_empty()
+        && !trimmed.starts_with('#')
+        && !(trimmed.starts_with("<!--") && trimmed.ends_with("-->"))
+}
+
 /// Markdown context state for heading scanning.
 #[derive(Clone, Copy)]
 enum MdContext {
@@ -164,6 +220,72 @@ fn parse_atx_heading(line: &str, target_level: usize) -> Option<String> {
     Some(after.trim_start_matches([' ', '\t']).trim().to_string())
 }
 
+/// How a line relates to the Markdown context machine: visible in
+/// normal flow, inside a fenced code block, or hidden (HTML
+/// comment lines and fence delimiters in normal flow classify as
+/// fence lines once they open a block).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LineVisibility {
+    Visible,
+    InFence,
+    Hidden,
+}
+
+/// Advances the context machine over one line and reports its
+/// visibility. Fence delimiter lines are `InFence`; a stray closing
+/// delimiter in normal flow opens a block, preserving the scanner
+/// behavior heading detection has always had.
+fn classify_line(ctx: &mut MdContext, line: &str) -> LineVisibility {
+    match ctx {
+        MdContext::InBacktickFence(open_len) => {
+            if let FenceLine::Closing(close_len) = classify_fence(line, '`')
+                && close_len >= *open_len
+            {
+                *ctx = MdContext::Normal;
+            }
+            LineVisibility::InFence
+        },
+        MdContext::InTildeFence(open_len) => {
+            if let FenceLine::Closing(close_len) = classify_fence(line, '~')
+                && close_len >= *open_len
+            {
+                *ctx = MdContext::Normal;
+            }
+            LineVisibility::InFence
+        },
+        MdContext::InHtmlComment => {
+            if line.contains("-->") {
+                *ctx = MdContext::Normal;
+            }
+            LineVisibility::Hidden
+        },
+        MdContext::Normal => {
+            match classify_fence(line, '`') {
+                FenceLine::Opening(len) | FenceLine::Closing(len) => {
+                    *ctx = MdContext::InBacktickFence(len);
+                    return LineVisibility::InFence;
+                },
+                FenceLine::NotFence => {},
+            }
+            match classify_fence(line, '~') {
+                FenceLine::Opening(len) | FenceLine::Closing(len) => {
+                    *ctx = MdContext::InTildeFence(len);
+                    return LineVisibility::InFence;
+                },
+                FenceLine::NotFence => {},
+            }
+            let trimmed = line.trim_start();
+            if trimmed.starts_with("<!--") {
+                if !trimmed.contains("-->") {
+                    *ctx = MdContext::InHtmlComment;
+                }
+                return LineVisibility::Hidden;
+            }
+            LineVisibility::Visible
+        },
+    }
+}
+
 /// Scans content for an ATX heading at `target_level` outside fenced
 /// code blocks and HTML comments. Returns the title text of the first
 /// match for which `accept` returns true, preserving scanner state
@@ -175,56 +297,13 @@ fn scan_for_heading(
 ) -> Option<String> {
     let mut ctx = MdContext::Normal;
     for line in content.lines() {
-        match ctx {
-            MdContext::InBacktickFence(open_len) => {
-                if let FenceLine::Closing(close_len) =
-                    classify_fence(line, '`')
-                    && close_len >= open_len
-                {
-                    ctx = MdContext::Normal;
-                }
-            },
-            MdContext::InTildeFence(open_len) => {
-                if let FenceLine::Closing(close_len) =
-                    classify_fence(line, '~')
-                    && close_len >= open_len
-                {
-                    ctx = MdContext::Normal;
-                }
-            },
-            MdContext::InHtmlComment => {
-                if line.contains("-->") {
-                    ctx = MdContext::Normal;
-                }
-            },
-            MdContext::Normal => {
-                match classify_fence(line, '`') {
-                    FenceLine::Opening(len) | FenceLine::Closing(len) => {
-                        ctx = MdContext::InBacktickFence(len);
-                        continue;
-                    },
-                    FenceLine::NotFence => {},
-                }
-                match classify_fence(line, '~') {
-                    FenceLine::Opening(len) | FenceLine::Closing(len) => {
-                        ctx = MdContext::InTildeFence(len);
-                        continue;
-                    },
-                    FenceLine::NotFence => {},
-                }
-                let trimmed = line.trim_start();
-                if trimmed.starts_with("<!--") {
-                    if !trimmed.contains("-->") {
-                        ctx = MdContext::InHtmlComment;
-                    }
-                    continue;
-                }
-                if let Some(title) = parse_atx_heading(line, target_level)
-                    && accept(&title)
-                {
-                    return Some(title);
-                }
-            },
+        if classify_line(&mut ctx, line) != LineVisibility::Visible {
+            continue;
+        }
+        if let Some(title) = parse_atx_heading(line, target_level)
+            && accept(&title)
+        {
+            return Some(title);
         }
     }
     None

@@ -212,7 +212,7 @@ async fn mcp_server_drives_change_lifecycle() {
         fixture.notebook_path().join("proposals").join(CHANGE_ID);
     let mut proposal =
         std::fs::read_to_string(change_directory.join("proposal.md")).unwrap();
-    proposal.push_str("\n## Why\n\nDrive the MCP lifecycle.\n");
+    proposal.push_str("\n## Why\n\nDrive the MCP lifecycle.\n\n## What Changes\n\nDrive the MCP lifecycle.\n");
     std::fs::write(change_directory.join("proposal.md"), proposal).unwrap();
     let specification_note =
         change_directory.join("specifications/user-auth.md");

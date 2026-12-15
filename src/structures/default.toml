@@ -12,7 +12,7 @@ interpretation = "proposal"
 severity = "advisory"
 
 [contracts.arguments]
-require = ["Why"]
+require = ["Why", "What Changes"]
 
 [[contracts]]
 id = "spec-contract"

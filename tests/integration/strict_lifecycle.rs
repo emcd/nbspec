@@ -49,7 +49,7 @@ The system SHALL authenticate users.
         let dir = fixture.notebook_path().join("proposals").join(id);
         let mut proposal =
             std::fs::read_to_string(dir.join("proposal.md")).unwrap();
-        proposal.push_str("\n## Why\n\nProve scenario-drop.\n");
+        proposal.push_str("\n## Why\n\nProve scenario-drop.\n\n## What Changes\n\nProve scenario-drop.\n");
         std::fs::write(dir.join("proposal.md"), proposal).unwrap();
         std::fs::write(dir.join("specifications/user-auth.md"), spec).unwrap();
         let valid = nbspec(&fixture, &["validate", id]);

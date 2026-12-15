@@ -166,7 +166,7 @@ fn change_lifecycle_end_to_end() {
         fixture.notebook_path().join("proposals").join(CHANGE_ID);
     let mut proposal =
         std::fs::read_to_string(change_directory.join("proposal.md")).unwrap();
-    proposal.push_str("\n## Why\n\nProve the lifecycle.\n");
+    proposal.push_str("\n## Why\n\nProve the lifecycle.\n\n## What Changes\n\nProve the lifecycle.\n");
     std::fs::write(change_directory.join("proposal.md"), proposal).unwrap();
     let specification_note =
         change_directory.join("specifications/user-auth.md");
@@ -809,7 +809,7 @@ The system SHALL refresh sessions.
         let dir = fixture.notebook_path().join("proposals").join(id);
         let mut proposal =
             std::fs::read_to_string(dir.join("proposal.md")).unwrap();
-        proposal.push_str("\n## Why\n\nProve surgical merge.\n");
+        proposal.push_str("\n## Why\n\nProve surgical merge.\n\n## What Changes\n\nProve surgical merge.\n");
         std::fs::write(dir.join("proposal.md"), proposal).unwrap();
         std::fs::write(dir.join("specifications/user-auth.md"), spec).unwrap();
         let valid = nbspec(&fixture, &["validate", id]);

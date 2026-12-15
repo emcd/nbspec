@@ -14,7 +14,7 @@ use std::fmt;
 use serde::Serialize;
 
 use crate::changes::{
-    first_h1_title, has_h2_section, note_has_authored_content,
+    first_h1_title, h2_section_content, note_has_authored_content,
 };
 use crate::grammar::{Requirement, parse_delta_specification};
 use crate::rendering::RenderedDocument;
@@ -215,12 +215,18 @@ pub fn validate_change(
             .map(|contract| contract.arguments.require.clone())
             .unwrap_or_default();
         for section in &required_sections {
-            if !has_h2_section(&document.content, section) {
-                diagnostics.push(document_diagnostic(
+            match h2_section_content(&document.content, section) {
+                None => diagnostics.push(document_diagnostic(
                     document,
                     None,
                     format!("missing required ## {section} section"),
-                ));
+                )),
+                Some(false) => diagnostics.push(document_diagnostic(
+                    document,
+                    None,
+                    format!("required ## {section} section is empty"),
+                )),
+                Some(true) => {},
             }
         }
     }

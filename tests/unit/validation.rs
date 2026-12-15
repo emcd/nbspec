@@ -23,7 +23,8 @@ fn proposal_document() -> RenderedDocument {
         tree_path: "proposal.md".to_string(),
         target_path: None,
         source_note: format!("{CHANGE_FOLDER}/proposal.md"),
-        content: "# proposal\n\n## Why\n\nReasons.\n".to_string(),
+        content: "# proposal\n\n## Why\n\nReasons.\n\n## What Changes\n\nA change.\n"
+            .to_string(),
     }
 }
 
@@ -383,8 +384,8 @@ The system SHALL authenticate users.
 #[test]
 fn required_sections_matched_case_insensitively() {
     let mut proposal = proposal_document();
-    proposal.content =
-        "# proposal\n\n## why\n\nLowercase heading.\n".to_string();
+    proposal.content = "# proposal\n\n## why\n\nLowercase heading.\n\n## What Changes\n\nA change.\n"
+        .to_string();
     let documents = vec![
         proposal,
         specification_document("user-auth", VALID_SPECIFICATION),
@@ -429,6 +430,10 @@ fn section_inside_fenced_code_block_does_not_satisfy_required_section() {
 ```
 
 Reasons outside any section.
+
+## What Changes
+
+A change.
 "
     .to_string();
     let documents = vec![
@@ -457,6 +462,10 @@ Background.
 ## Why
 
 Reasons.
+
+## What Changes
+
+A change.
 "
     .to_string();
     let documents = vec![
@@ -464,6 +473,62 @@ Reasons.
         specification_document("user-auth", VALID_SPECIFICATION),
     ];
     assert_eq!(validate(&documents), Vec::new());
+}
+
+#[test]
+fn empty_required_section_is_reported() {
+    let mut proposal = proposal_document();
+    proposal.content =
+        "# proposal\n\n## Why\n\n## What Changes\n\nA change.\n".to_string();
+    let documents = vec![
+        proposal,
+        specification_document("user-auth", VALID_SPECIFICATION),
+    ];
+    let diagnostics = validate(&documents);
+    assert_eq!(diagnostics.len(), 1);
+    assert_eq!(diagnostics[0].artifact_id, "proposal");
+    assert!(
+        diagnostics[0]
+            .message
+            .contains("required ## Why section is empty")
+    );
+}
+
+#[test]
+fn required_section_with_only_subheading_is_empty() {
+    let mut proposal = proposal_document();
+    proposal.content =
+        "# proposal\n\n## Why\n\n### Detail\n\n## What Changes\n\nA change.\n"
+            .to_string();
+    let documents = vec![
+        proposal,
+        specification_document("user-auth", VALID_SPECIFICATION),
+    ];
+    let diagnostics = validate(&documents);
+    assert_eq!(diagnostics.len(), 1);
+    assert!(
+        diagnostics[0]
+            .message
+            .contains("required ## Why section is empty")
+    );
+}
+
+#[test]
+fn required_section_at_end_of_document_is_empty() {
+    let mut proposal = proposal_document();
+    proposal.content =
+        "# proposal\n\n## What Changes\n\nA change.\n\n## Why\n".to_string();
+    let documents = vec![
+        proposal,
+        specification_document("user-auth", VALID_SPECIFICATION),
+    ];
+    let diagnostics = validate(&documents);
+    assert_eq!(diagnostics.len(), 1);
+    assert!(
+        diagnostics[0]
+            .message
+            .contains("required ## Why section is empty")
+    );
 }
 
 #[test]
