@@ -1,4 +1,4 @@
-<!-- nbspec: change=normalize-spec-materialization notebook=nbspec note=proposals/normalize-spec-materialization/specifications/merge-delta-sections.md hash=sha256:0d10e9ea93959ab3d8494ef891dda1cb4e22f379083cfc624348b00d842873d2 -->
+<!-- nbspec: change=remove-legacy-container-compat notebook=nbspec note=proposals/remove-legacy-container-compat/specifications/merge-delta-sections.md hash=sha256:ca1c430f8dbd7b57a78dc7c07833da7f063c370cb30914ef062a7523adc9a91e -->
 # Merge delta sections
 
 ## Requirements
@@ -19,21 +19,31 @@ refuse) — there is no whole-write exemption.
 Recomposition SHALL preserve the target title, non-requirement
 prose, and existing block order. Untouched lines round-trip
 byte-identical, including line-ending style and deliberate blank
-spacing; inserted lines adopt the target's EOL. The only lines exempt from byte-identical round-trip are the normalized structural container heading and lines changed by delta operations. Headers inside
+spacing; inserted lines adopt the target's EOL. Headers inside
 fenced code blocks (backtick/tilde runs of 3+, length-matched
 closing) are prose, never merge state. Drifted targets refuse;
 `--force` applies onto the drifted body anyway.
 
 Native Markdown differential materialization SHALL use
-`## Requirements` for its structural requirement container; it
-accepts a legacy structural `## ADDED Requirements` container and
-normalizes it to `## Requirements` on the next write. Integral
-materialization and third-party storage conventions are unchanged.
-When a legacy target carries more than one structural container,
-appends go to the first container and every legacy structural
-container heading is normalized. A skipped operation (merge warns
-and writes nothing for the document) SHALL NOT normalize or
-otherwise rewrite its target. Materialization filenames for
+`## Requirements` for its structural requirement container, and
+durable targets are read under that container only. Container
+selection for creation and append follows the target storage:
+native Markdown targets always write `## Requirements`, even when
+the proposal side uses an external parser; external target storage
+retains its convention. Integral materialization and third-party
+storage conventions are unchanged. When an effective differential
+targets a native Markdown body with a structural delta-operation
+container, planning SHALL refuse with a diagnostic naming the
+unsupported target shape before interpreting any operations. It
+SHALL NOT write a target, publish an archive, or retire the
+change; force does not waive this refusal. Applied preview SHALL
+refuse the whole diff on the same target shape. Fenced lookalikes
+remain prose, and declared-empty plans keep their existing
+warn-and-skip behavior. When a target
+carries more than one structural `## Requirements` container, all
+contribute their blocks and appends go to the first container. A
+skipped operation (merge warns and writes nothing for the document)
+SHALL NOT rewrite its target. Materialization filenames for
 durable specifications SHALL be kebab-case: document-note stems
 are lowercased with underscores replaced by hyphens (timestamp
 stems already derive kebab-case slugs from H1 titles).
@@ -77,23 +87,16 @@ durable file (provenance headers unchanged) and re-run.
 - **AND** `--force` applies the delta
   operations onto the drifted body
 
-#### Scenario: Legacy container normalizes on write
+#### Scenario: Legacy delta container refuses operations
 
-- **WHEN** a hash-valid target carries `## ADDED Requirements` and a delta modifies one block
-- **THEN** the written target carries `## Requirements` and the modified block
-- **AND** every other line is byte-identical to the previous target body
-
-#### Scenario: Fenced container lookalike stays prose
-
-- **WHEN** the target's fenced example contains a `## ADDED Requirements` line and its structural container uses the legacy heading
-- **THEN** normalization rewrites only the structural heading
-- **AND** the fenced example is byte-identical afterwards
-
-#### Scenario: Snake_case counterpart refuses twin creation
-
-- **WHEN** the derived kebab-case target is absent, its underscore-stem counterpart exists with a provenance header naming another change, and the delta carries only ADDED blocks
-- **THEN** merge refuses naming the counterpart path and its owning change
-- **AND** no second target is created and nothing is written
+- **WHEN** a target carries `## ADDED Requirements` as its
+  container heading and an effective delta adds, modifies, or
+  removes one of its blocks
+- **THEN** merge refuses with a diagnostic naming the unsupported
+  target shape, before interpreting any operations
+- **AND** no target is written, no archive is published, and the
+  namespace is not retired (force does not waive the refusal)
+- **AND** applied preview refuses the whole diff on the same shape
 
 ### Requirement: Absent targets and name mismatches fail safe
 
