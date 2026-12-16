@@ -33,6 +33,7 @@ interpretation = \"demo\"
 
 [[artifacts]]
 class-id = \"specifications\"
+instruction = \"Write demo guidance.\"
 storage.location = \"documentation/specifications/{artifact-id}.md\"
 contract = \"demo-contract\"
 
@@ -381,6 +382,7 @@ heading-level = \"2\"
 
 [[artifacts]]
 class-id = \"specifications\"
+instruction = \"Write demo guidance.\"
 source = \"specifications\"
 contract = \"doc-contract\"
 
@@ -512,7 +514,7 @@ fn resolve_invocation_sorts_arguments_after_base_command() {
 
 #[test]
 fn unpaired_delta_part_refuses_at_load() {
-    let bad = "name = \"demo\"\nversion = 1\n\n[[contracts]]\nid = \"doc-contract\"\ninterpretation = \"doc\"\n\n[[artifacts]]\nclass-id = \"specifications\"\nsource = \"specifications\"\ncontract = \"doc-contract\"\nstorage.location = \"documentation/specifications/{artifact-id}.md\"\n\n[[proposal-parts]]\nclass-id = \"specifications\"\nstorage.location = \"specifications/{artifact-id}.md\"\nmode = \"differential\"\ncontract = \"doc-contract\"\n\n[[proposal-parts]]\nclass-id = \"orphan-delta\"\nstorage.location = \"orphans/{artifact-id}.md\"\nmode = \"differential\"\ncontract = \"doc-contract\"\n";
+    let bad = "name = \"demo\"\nversion = 1\n\n[[contracts]]\nid = \"doc-contract\"\ninterpretation = \"doc\"\n\n[[artifacts]]\nclass-id = \"specifications\"\ninstruction = \"Write demo guidance.\"\nsource = \"specifications\"\ncontract = \"doc-contract\"\nstorage.location = \"documentation/specifications/{artifact-id}.md\"\n\n[[proposal-parts]]\nclass-id = \"specifications\"\nstorage.location = \"specifications/{artifact-id}.md\"\nmode = \"differential\"\ncontract = \"doc-contract\"\n\n[[proposal-parts]]\nclass-id = \"orphan-delta\"\nstorage.location = \"orphans/{artifact-id}.md\"\nmode = \"differential\"\ncontract = \"doc-contract\"\n";
     assert!(matches!(
         parse_structure(&bad.replace("\\n", "\n")),
         Err(StructureError::Invalid(_))
@@ -521,7 +523,7 @@ fn unpaired_delta_part_refuses_at_load() {
 
 #[test]
 fn unpaired_whole_part_is_allowed() {
-    let ok = "name = \"demo\"\nversion = 1\n\n[[contracts]]\nid = \"doc-contract\"\ninterpretation = \"doc\"\n\n[[artifacts]]\nclass-id = \"specifications\"\nsource = \"specifications\"\ncontract = \"doc-contract\"\nstorage.location = \"documentation/specifications/{artifact-id}.md\"\n\n[[proposal-parts]]\nclass-id = \"specifications\"\nstorage.location = \"specifications/{artifact-id}.md\"\nmode = \"differential\"\ncontract = \"doc-contract\"\n\n[[proposal-parts]]\nclass-id = \"abstract\"\nstorage.location = \"abstract.md\"\nmode = \"integral\"\ncontract = \"doc-contract\"\n";
+    let ok = "name = \"demo\"\nversion = 1\n\n[[contracts]]\nid = \"doc-contract\"\ninterpretation = \"doc\"\n\n[[artifacts]]\nclass-id = \"specifications\"\ninstruction = \"Write demo guidance.\"\nsource = \"specifications\"\ncontract = \"doc-contract\"\nstorage.location = \"documentation/specifications/{artifact-id}.md\"\n\n[[proposal-parts]]\nclass-id = \"specifications\"\nstorage.location = \"specifications/{artifact-id}.md\"\nmode = \"differential\"\ncontract = \"doc-contract\"\n\n[[proposal-parts]]\nclass-id = \"abstract\"\nstorage.location = \"abstract.md\"\nmode = \"integral\"\ncontract = \"doc-contract\"\n";
     let structure = parse_structure(&ok.replace("\\n", "\n")).unwrap();
     assert!(
         nbspec::structure_layout::namespace_notes(&structure, "demo")
@@ -558,17 +560,18 @@ fn structure_selector_with_path_characters_refuses() {
 fn at_most_one_artifact_may_source_a_part() {
     let mut doubled = profiled_structure_toml();
     doubled.push_str(
-        "\n[[artifacts]]\nclass-id = \"specifications-duplicate\"\nsource = \"specifications\"\ncontract = \"doc-contract\"\nstorage.location = \"documentation/other/{artifact-id}.md\"\n",
+        "\n[[artifacts]]\nclass-id = \"specifications-duplicate\"\ninstruction = \"Write demo guidance.\"\nsource = \"specifications\"\ncontract = \"doc-contract\"\nstorage.location = \"documentation/other/{artifact-id}.md\"\n",
     );
-    assert!(matches!(
-        parse_structure(&doubled),
-        Err(StructureError::Invalid(_))
-    ));
+    let error = parse_structure(&doubled).unwrap_err();
+    assert!(
+        error.to_string().contains("sourced by"),
+        "duplicate source must be the refusal cause: {error}"
+    );
 }
 
 #[test]
 fn paired_delta_without_location_refuses_at_load() {
-    let locationless = "name = \"demo\"\nversion = 1\n\n[[contracts]]\nid = \"doc-contract\"\ninterpretation = \"doc\"\n\n[[artifacts]]\nclass-id = \"specifications\"\nsource = \"specifications\"\ncontract = \"doc-contract\"\n\n[[proposal-parts]]\nclass-id = \"specifications\"\nstorage.location = \"specifications/{artifact-id}.md\"\nmode = \"differential\"\ncontract = \"doc-contract\"\n";
+    let locationless = "name = \"demo\"\nversion = 1\n\n[[contracts]]\nid = \"doc-contract\"\ninterpretation = \"doc\"\n\n[[artifacts]]\nclass-id = \"specifications\"\ninstruction = \"Write demo guidance.\"\nsource = \"specifications\"\ncontract = \"doc-contract\"\n\n[[proposal-parts]]\nclass-id = \"specifications\"\nstorage.location = \"specifications/{artifact-id}.md\"\nmode = \"differential\"\ncontract = \"doc-contract\"\n";
     assert!(matches!(
         parse_structure(&locationless.replace("\\n", "\n")),
         Err(StructureError::Invalid(_))
@@ -589,7 +592,7 @@ fn unsupported_template_tokens_refuse_at_load() {
         // three share one directory-plus-suffix rule.
         "specifications/spec-{artifact-id}.md",
     ] {
-        let content = "name = \"demo\"\nversion = 1\n\n[[contracts]]\nid = \"doc-contract\"\ninterpretation = \"doc\"\n\n[[artifacts]]\nclass-id = \"specifications\"\nsource = \"specifications\"\ncontract = \"doc-contract\"\nstorage.location = \"documentation/specifications/{artifact-id}.md\"\n\n[[proposal-parts]]\nclass-id = \"specifications\"\nstorage.location = \"".to_string()
+        let content = "name = \"demo\"\nversion = 1\n\n[[contracts]]\nid = \"doc-contract\"\ninterpretation = \"doc\"\n\n[[artifacts]]\nclass-id = \"specifications\"\ninstruction = \"Write demo guidance.\"\nsource = \"specifications\"\ncontract = \"doc-contract\"\nstorage.location = \"documentation/specifications/{artifact-id}.md\"\n\n[[proposal-parts]]\nclass-id = \"specifications\"\nstorage.location = \"".to_string()
             + template
             + "\"\nmode = \"differential\"\ncontract = \"doc-contract\"\n";
         assert!(
@@ -645,7 +648,7 @@ fn malformed_selector_refuses_before_any_read() {
 fn namespace_paths_bind_proposal_id() {
     use nbspec::structure_layout::{namespace_folders, namespace_notes};
     let structure = parse_structure(
-        "name = \"demo\"\nversion = 1\n\n[[contracts]]\nid = \"doc-contract\"\ninterpretation = \"doc\"\n\n[[artifacts]]\nclass-id = \"specifications\"\nsource = \"specifications\"\ncontract = \"doc-contract\"\nstorage.location = \"documentation/specifications/{artifact-id}.md\"\n\n[[proposal-parts]]\nclass-id = \"specifications\"\nstorage.location = \"changes/{proposal-id}/specs/{artifact-id}.md\"\nmode = \"differential\"\ncontract = \"doc-contract\"\n",
+        "name = \"demo\"\nversion = 1\n\n[[contracts]]\nid = \"doc-contract\"\ninterpretation = \"doc\"\n\n[[artifacts]]\nclass-id = \"specifications\"\ninstruction = \"Write demo guidance.\"\nsource = \"specifications\"\ncontract = \"doc-contract\"\nstorage.location = \"documentation/specifications/{artifact-id}.md\"\n\n[[proposal-parts]]\nclass-id = \"specifications\"\nstorage.location = \"changes/{proposal-id}/specs/{artifact-id}.md\"\nmode = \"differential\"\ncontract = \"doc-contract\"\n",
     )
     .unwrap();
     assert_eq!(
@@ -664,7 +667,7 @@ fn durable_prefix_allowed_but_notebook_prefix_refuses() {
     // prefix is harmless there; notebook enumeration needs one
     // shared directory-plus-suffix rule, so the same prefix refuses
     // on the proposal side.
-    let durable_ok = "name = \"demo\"\nversion = 1\n\n[[contracts]]\nid = \"doc-contract\"\ninterpretation = \"doc\"\n\n[[artifacts]]\nclass-id = \"specifications\"\nsource = \"specifications\"\ncontract = \"doc-contract\"\nstorage.location = \"documentation/specifications/spec-{artifact-id}.md\"\n\n[[proposal-parts]]\nclass-id = \"specifications\"\nstorage.location = \"specifications/{artifact-id}.md\"\nmode = \"differential\"\ncontract = \"doc-contract\"\n";
+    let durable_ok = "name = \"demo\"\nversion = 1\n\n[[contracts]]\nid = \"doc-contract\"\ninterpretation = \"doc\"\n\n[[artifacts]]\nclass-id = \"specifications\"\ninstruction = \"Write demo guidance.\"\nsource = \"specifications\"\ncontract = \"doc-contract\"\nstorage.location = \"documentation/specifications/spec-{artifact-id}.md\"\n\n[[proposal-parts]]\nclass-id = \"specifications\"\nstorage.location = \"specifications/{artifact-id}.md\"\nmode = \"differential\"\ncontract = \"doc-contract\"\n";
     assert!(
         parse_structure(durable_ok).is_ok(),
         "durable filename prefixes substitute without enumeration"
@@ -686,7 +689,7 @@ fn durable_prefix_allowed_but_notebook_prefix_refuses() {
 fn namespaced_template_resolves_target_through_shared_rule() {
     use nbspec::structure_binding::resolve_artifact_target;
     let structure = parse_structure(
-        "name = \"demo\"\nversion = 1\n\n[[contracts]]\nid = \"doc-contract\"\ninterpretation = \"doc\"\n\n[[artifacts]]\nclass-id = \"specifications\"\nsource = \"specifications\"\ncontract = \"doc-contract\"\nstorage.location = \"documentation/specs/{artifact-id}.md\"\n\n[[proposal-parts]]\nclass-id = \"specifications\"\nstorage.location = \"changes/{proposal-id}/specs/{artifact-id}.md\"\nmode = \"integral\"\ncontract = \"doc-contract\"\n",
+        "name = \"demo\"\nversion = 1\n\n[[contracts]]\nid = \"doc-contract\"\ninterpretation = \"doc\"\n\n[[artifacts]]\nclass-id = \"specifications\"\ninstruction = \"Write demo guidance.\"\nsource = \"specifications\"\ncontract = \"doc-contract\"\nstorage.location = \"documentation/specs/{artifact-id}.md\"\n\n[[proposal-parts]]\nclass-id = \"specifications\"\nstorage.location = \"changes/{proposal-id}/specs/{artifact-id}.md\"\nmode = \"integral\"\ncontract = \"doc-contract\"\n",
     )
     .unwrap();
     // Scaffold, render, and target resolution agree: the tree path
@@ -707,7 +710,7 @@ fn numeric_profile_arguments_coerce_to_strings() {
     // The ideas sketch writes `heading-level = 2` numeric; string
     // maps accept it as its text form.
     let structure = parse_structure(
-        "name = \"demo\"\nversion = 1\n\n[[contracts]]\nid = \"doc-contract\"\ninterpretation = \"doc\"\n\n[[storage-profiles]]\nid = \"headings-two\"\ndriver = \"headings\"\n\n[storage-profiles.arguments]\nunit-anchor = \"heading\"\nheading-level = 2\n\n[[artifacts]]\nclass-id = \"specifications\"\nsource = \"specifications\"\ncontract = \"doc-contract\"\nstorage.location = \"documentation/specifications/{artifact-id}.md\"\nstorage.profile = \"headings-two\"\n\n[[proposal-parts]]\nclass-id = \"specifications\"\nmode = \"differential\"\ncontract = \"doc-contract\"\nstorage.location = \"specifications/{artifact-id}.md\"\nstorage.profile = \"headings-two\"\n",
+        "name = \"demo\"\nversion = 1\n\n[[contracts]]\nid = \"doc-contract\"\ninterpretation = \"doc\"\n\n[[storage-profiles]]\nid = \"headings-two\"\ndriver = \"headings\"\n\n[storage-profiles.arguments]\nunit-anchor = \"heading\"\nheading-level = 2\n\n[[artifacts]]\nclass-id = \"specifications\"\ninstruction = \"Write demo guidance.\"\nsource = \"specifications\"\ncontract = \"doc-contract\"\nstorage.location = \"documentation/specifications/{artifact-id}.md\"\nstorage.profile = \"headings-two\"\n\n[[proposal-parts]]\nclass-id = \"specifications\"\nmode = \"differential\"\ncontract = \"doc-contract\"\nstorage.location = \"specifications/{artifact-id}.md\"\nstorage.profile = \"headings-two\"\n",
     )
     .unwrap();
     let profile = &structure.storage_profiles[0];
@@ -739,4 +742,24 @@ fn unsupported_storage_medium_refuses_at_load() {
         matches!(parse_structure(&bad), Err(StructureError::Invalid(_))),
         "unknown medium must refuse"
     );
+}
+
+#[test]
+fn paired_artifact_without_instruction_refuses_at_load() {
+    let content = minimal_structure_toml()
+        .replace("instruction = \"Write demo guidance.\"\n", "");
+    let error = parse_structure(&content).unwrap_err();
+    let message = error.to_string();
+    assert!(message.contains("specifications"), "{message}");
+    assert!(message.contains("instruction"), "{message}");
+}
+
+#[test]
+fn paired_artifact_with_blank_instruction_refuses_at_load() {
+    let content =
+        minimal_structure_toml().replace("Write demo guidance.", "   ");
+    assert!(matches!(
+        parse_structure(&content),
+        Err(StructureError::Invalid(_))
+    ));
 }

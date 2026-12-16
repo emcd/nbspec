@@ -54,15 +54,12 @@ pub enum Command {
         title: Option<String>,
     },
 
-    /// Displays a change: status summary by default, note contents
-    /// with --full.
+    /// Displays a change through a required view subcommand:
+    /// `status` reports change state, `instructions` prints the
+    /// authoring guidance for one proposal part.
     Display {
-        /// Change identifier (notebook folder under `proposals/`).
-        change_id: String,
-
-        /// Includes artifact note contents and folder listings.
-        #[arg(long)]
-        full: bool,
+        #[command(subcommand)]
+        view: DisplayView,
     },
 
     /// Renders a change to a scratch workspace for review.
@@ -217,6 +214,35 @@ pub enum Command {
     Serve {
         #[command(subcommand)]
         service: ServeService,
+    },
+}
+
+/// Views of `nbspec display`. The view is required: there is no
+/// bare display form.
+#[derive(Debug, Subcommand)]
+pub enum DisplayView {
+    /// Reports change status: meta summary, artifact readiness,
+    /// work progress, review state, and drift.
+    Status {
+        /// Includes artifact note contents and folder listings.
+        #[arg(long)]
+        include_contents: bool,
+
+        /// Proposal identifier (notebook folder under `proposals/`).
+        #[arg(value_name = "proposal-id")]
+        proposal_id: String,
+    },
+
+    /// Prints the authoring instruction declared for one proposal
+    /// part in the change's resolved structure.
+    Instructions {
+        /// Proposal identifier (notebook folder under `proposals/`).
+        #[arg(value_name = "proposal-id")]
+        proposal_id: String,
+
+        /// Proposal-part class-id to instruct on.
+        #[arg(value_name = "proposal-part-class-id")]
+        proposal_part_class_id: String,
     },
 }
 

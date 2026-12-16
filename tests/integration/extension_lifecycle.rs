@@ -93,12 +93,14 @@ validator = \"vet\"
 
 [[artifacts]]
 class-id = \"proposal\"
+instruction = \"Write demo guidance.\"
 source = \"proposal\"
 contract = \"proposal-contract\"
 required = true
 
 [[artifacts]]
 class-id = \"specifications\"
+instruction = \"Write demo guidance.\"
 source = \"specifications\"
 contract = \"spec-contract\"
 storage.location = \"documentation/specifications/{artifact-id}.md\"
@@ -143,12 +145,14 @@ driver = \"mdx\"
 
 [[artifacts]]
 class-id = \"proposal\"
+instruction = \"Write demo guidance.\"
 source = \"proposal\"
 contract = \"proposal-contract\"
 required = true
 
 [[artifacts]]
 class-id = \"specifications\"
+instruction = \"Write demo guidance.\"
 source = \"specifications\"
 contract = \"spec-contract\"
 required = true
@@ -605,12 +609,14 @@ validator = \"bad\"
 
 [[artifacts]]
 class-id = \"proposal\"
+instruction = \"Write demo guidance.\"
 source = \"proposal\"
 contract = \"proposal-contract\"
 required = true
 
 [[artifacts]]
 class-id = \"specifications\"
+instruction = \"Write demo guidance.\"
 source = \"specifications\"
 contract = \"spec-contract\"
 storage.location = \"documentation/specifications/{artifact-id}.md\"
@@ -618,6 +624,7 @@ required = true
 
 [[artifacts]]
 class-id = \"extra\"
+instruction = \"Write demo guidance.\"
 source = \"extra\"
 contract = \"extra-contract\"
 storage.location = \"documentation/extra/{artifact-id}.md\"

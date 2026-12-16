@@ -21,8 +21,8 @@ use rmcp::{
 
 use crate::mcp::errors::{operation_result, validation_result};
 use crate::mcp::params::{
-    CreateArgs, DisplayArgs, ExportArgs, ImportArgs, MergeArgs, RenderArgs,
-    ReviewArgs, ValidateArgs,
+    CreateArgs, DisplayArgs, DisplayViewArg, ExportArgs, ImportArgs,
+    MergeArgs, RenderArgs, ReviewArgs, Supplied, ValidateArgs,
 };
 
 /// Configuration provided when booting the MCP stdio service.
@@ -204,29 +204,98 @@ impl McpServer {
         operation_result(output)
     }
 
-    /// Displays a change: status summary by default, note contents
-    /// with `full` (CLI: `nbspec display [--full]`).
+    /// Displays a change through one of two views (CLI:
+    /// `nbspec display status|instructions`).
     #[tool(
         name = "display",
-        description = "Displays a change: status summary by default, note \
-                       contents with full=true. Maps to the `nbspec display` \
-                       CLI verb. Reports the meta summary, artifact \
-                       readiness against the structure requires graph, work \
-                       todo progress, and drift against current merge \
-                       targets."
+        description = "Displays a change. view=status (default) reports \
+                       the meta summary, artifact readiness against the \
+                       structure requires graph, work todo progress, and \
+                       drift; include_contents=true also includes artifact \
+                       note contents and folder listings. \
+                       view=instructions requires part_id (a proposal-part \
+                       class-id) and returns the authoring instruction \
+                       declared for that part. Maps to the `nbspec display` \
+                       CLI verb."
     )]
     async fn display(
         &self,
         Parameters(args): Parameters<DisplayArgs>,
     ) -> Result<CallToolResult, McpError> {
         let _dispatch = self.context.dispatch.lock().await;
-        let output = crate::operations::display(
-            &self.context.client,
-            Some(&self.context.notebook),
-            &args.change_id,
-            args.full,
-        )
-        .await;
+        // Presence is tracked outside the value (see Supplied):
+        // an explicitly supplied null refuses as untyped and
+        // never reads as omission.
+        let invalid = |message: &str| {
+            Err(crate::operations::OperationError::InvalidArgument(
+                message.to_string(),
+            ))
+        };
+        let view = match args.view {
+            Supplied::Absent => DisplayViewArg::Status,
+            Supplied::Null => {
+                return operation_result(invalid(
+                    "view must be status or instructions when supplied",
+                ));
+            },
+            Supplied::Value(view) => view,
+        };
+        let output = match view {
+            DisplayViewArg::Status => {
+                if !matches!(args.part_id, Supplied::Absent) {
+                    invalid("part_id is only accepted with view instructions")
+                } else {
+                    match args.include_contents {
+                        Supplied::Absent => {
+                            crate::operations::display_status(
+                                &self.context.client,
+                                Some(&self.context.notebook),
+                                &args.change_id,
+                                false,
+                            )
+                            .await
+                        },
+                        Supplied::Null => invalid(
+                            "include_contents must be a boolean when supplied",
+                        ),
+                        Supplied::Value(include_contents) => {
+                            crate::operations::display_status(
+                                &self.context.client,
+                                Some(&self.context.notebook),
+                                &args.change_id,
+                                include_contents,
+                            )
+                            .await
+                        },
+                    }
+                }
+            },
+            DisplayViewArg::Instructions => {
+                if !matches!(args.include_contents, Supplied::Absent) {
+                    invalid(
+                        "include_contents is only accepted with view status",
+                    )
+                } else {
+                    match &args.part_id {
+                        Supplied::Absent => {
+                            invalid("view instructions requires part_id")
+                        },
+                        Supplied::Null => {
+                            invalid("part_id must be a string when supplied")
+                        },
+                        Supplied::Value(part_id) => {
+                            crate::operations::display_instructions(
+                                &self.context.client,
+                                Some(&self.context.notebook),
+                                &args.change_id,
+                                part_id,
+                            )
+                            .await
+                        },
+                    }
+                }
+            },
+        };
         operation_result(output)
     }
 

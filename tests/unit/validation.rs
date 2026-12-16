@@ -608,6 +608,7 @@ arguments.require = ["Why", "Impact"]
 
 [[artifacts]]
 class-id = "proposal"
+instruction = "Write demo guidance."
 source = "proposal"
 contract = "proposal-contract"
 required = true

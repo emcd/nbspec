@@ -65,7 +65,7 @@ this file is the procedure reference, not the implementation.
 - **`work` tasks are updated as implementation progresses.** The
   work note is the live execution record. Mark each task `[x]`
   as it completes, not all at once at the end. Reviewers and the
-  operator use `nbspec display <change-id>` to check progress
+  operator use `nbspec display status <change-id>` to check progress
   during review; tasks not marked are tasks not done.
 
 - **`nbspec merge` runs only after a fresh implementation review
@@ -95,7 +95,10 @@ this file is the procedure reference, not the implementation.
 ## CLI surface
 
 - `nbspec create <change-id>` — scaffold a notebook change namespace.
-- `nbspec display <change-id> [--full]` — show change state and artifacts.
+- `nbspec display status [--include-contents] <proposal-id>` — show
+  change state and artifacts; `nbspec display instructions
+  <proposal-id> <proposal-part-class-id>` — print the authoring
+  instruction for one proposal part.
 - `nbspec merge <change-id>` — transfer durable documents with
   provenance and drift protection.
 - `nbspec render <change-id>` — deterministic scratch-tree render.
@@ -122,6 +125,25 @@ mirror the CLI flags (with the leading `--` dropped). Notebook context
 is resolved by the server from the agent's working directory plus an
 optional `--notebook` parameter.
 
+## Terminology (OpenSpec to nbspec)
+
+Terms differ between OpenSpec and nbspec; map them deliberately:
+
+| OpenSpec | Nbspec |
+|---|---|
+| change (whole proposal folder) | proposal — the collection under `proposals/<proposal-id>/` |
+| proposal (the `proposal.md` document) | summary — the introduction part (class-id `proposal` in the default structure, file `proposal.md` until the tracked rename) |
+| artifact | proposal part when authoring (what you write in the notebook); artifact when durable (the repository document class it pairs with) |
+| delta spec / delta | change entry — the differential specifications note applying operations to one durable document |
+| schema | structure |
+| tasks.md | work todo note (`work.todo.md`) |
+
+Two kinds of template also differ: a **location template** is an
+interpolant-bearing path pattern in a storage location
+(`{proposal-id}`, `{artifact-id}` placeholders), while a **content
+template** is a skeleton document an author starts from. Content
+templates ship none today; location templates derive all layout.
+
 ## Conventions
 
 - Change IDs are kebab-case, verb-led (`add-`, `update-`, `remove-`,
@@ -144,7 +166,7 @@ optional `--notebook` parameter.
 
 ## Authoring workflow
 
-Treat Nbspec proposals like code: `nbspec display <change-id> [--full]`
+Treat Nbspec proposals like code: `nbspec display status <change-id>`
 is the review surface (notebook content with state, work progress, and
 per-artifact readiness). For filesystem-tooling reviewers,
 `nbspec render <change-id>` emits a deterministic scratch tree and

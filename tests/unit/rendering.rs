@@ -798,12 +798,14 @@ interpretation = "doc"
 
 [[artifacts]]
 class-id = "alpha"
+instruction = "Write demo guidance."
 source = "alpha"
 contract = "doc-contract"
 storage.location = "documentation/shared/{artifact-id}.md"
 
 [[artifacts]]
 class-id = "beta"
+instruction = "Write demo guidance."
 source = "beta"
 contract = "doc-contract"
 storage.location = "documentation/shared/{artifact-id}.md"
@@ -883,7 +885,7 @@ fn namespaced_template_renders_and_resolves_target() {
     )
     .unwrap();
     let structure = parse_structure(
-        "name = \"demo\"\nversion = 1\n\n[[contracts]]\nid = \"doc-contract\"\ninterpretation = \"doc\"\n\n[[artifacts]]\nclass-id = \"specifications\"\nsource = \"specifications\"\ncontract = \"doc-contract\"\nstorage.location = \"documentation/specs/{artifact-id}.md\"\n\n[[proposal-parts]]\nclass-id = \"specifications\"\nstorage.location = \"changes/{proposal-id}/specs/{artifact-id}.md\"\nmode = \"integral\"\ncontract = \"doc-contract\"\n",
+        "name = \"demo\"\nversion = 1\n\n[[contracts]]\nid = \"doc-contract\"\ninterpretation = \"doc\"\n\n[[artifacts]]\nclass-id = \"specifications\"\ninstruction = \"Write demo guidance.\"\nsource = \"specifications\"\ncontract = \"doc-contract\"\nstorage.location = \"documentation/specs/{artifact-id}.md\"\n\n[[proposal-parts]]\nclass-id = \"specifications\"\nstorage.location = \"changes/{proposal-id}/specs/{artifact-id}.md\"\nmode = \"integral\"\ncontract = \"doc-contract\"\n",
     )
     .unwrap();
     let documents =

@@ -15,8 +15,8 @@
 //! `notebook` parameter on each tool would invite callers to override
 //! a value that the server has committed to ignore.
 
-use schemars::JsonSchema;
-use serde::Deserialize;
+use schemars::{JsonSchema, Schema, SchemaGenerator};
+use serde::{Deserialize, Deserializer, de};
 
 use crate::reviews::VerdictValue;
 
@@ -32,15 +32,128 @@ pub struct CreateArgs {
     pub title: Option<String>,
 }
 
+/// Display view selector for the MCP `display` tool. Mirrors the
+/// CLI `nbspec display` subcommands; omitted means `status`.
+#[derive(
+    Clone, Copy, Debug, Default, Deserialize, Eq, JsonSchema, PartialEq,
+)]
+#[serde(rename_all = "kebab-case")]
+pub enum DisplayViewArg {
+    /// Change status summary (the default view).
+    #[default]
+    Status,
+    /// Authoring instruction for one proposal part.
+    Instructions,
+}
+
 #[derive(Debug, Default, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DisplayArgs {
     /// Change identifier (notebook folder under `proposals/`).
     pub change_id: String,
 
-    /// Includes artifact note contents and folder listings.
+    /// Display view: `status` (default) or `instructions`.
     #[serde(default)]
-    pub full: bool,
+    pub view: Supplied<DisplayViewArg>,
+
+    /// Status view only: includes artifact note contents and
+    /// folder listings. Supplying it (even false or null) with the
+    /// instructions view refuses rather than being ignored.
+    #[serde(default)]
+    pub include_contents: Supplied<bool>,
+
+    /// Instructions view only: the proposal-part class-id to
+    /// instruct on. Required there; refused on the status view in
+    /// any supplied form, null included.
+    #[serde(default)]
+    pub part_id: Supplied<String>,
+}
+
+/// A tool argument that is omittable but typed when supplied.
+/// `Option<Option<T>>` cannot express this: serde reads an
+/// explicit JSON null as the outer `None`, collapsing presence
+/// into omission. `Supplied` keeps the three states apart —
+/// field absent, explicit null, or a typed value — so handlers
+/// can refuse untyped input instead of ignoring it.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum Supplied<T> {
+    /// The field was not supplied.
+    #[default]
+    Absent,
+    /// The field was supplied as JSON null.
+    Null,
+    /// The field was supplied with a typed value.
+    Value(T),
+}
+
+impl<'de, T> Deserialize<'de> for Supplied<T>
+where
+    T: Deserialize<'de>,
+{
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        struct SuppliedVisitor<T>(std::marker::PhantomData<T>);
+
+        impl<'de, T> de::Visitor<'de> for SuppliedVisitor<T>
+        where
+            T: Deserialize<'de>,
+        {
+            type Value = Supplied<T>;
+
+            fn expecting(
+                &self,
+                formatter: &mut std::fmt::Formatter<'_>,
+            ) -> std::fmt::Result {
+                formatter.write_str("a value or null")
+            }
+
+            fn visit_none<E>(self) -> Result<Self::Value, E>
+            where
+                E: de::Error,
+            {
+                Ok(Supplied::Null)
+            }
+
+            fn visit_unit<E>(self) -> Result<Self::Value, E>
+            where
+                E: de::Error,
+            {
+                Ok(Supplied::Null)
+            }
+
+            fn visit_some<D>(
+                self,
+                deserializer: D,
+            ) -> Result<Self::Value, D::Error>
+            where
+                D: Deserializer<'de>,
+            {
+                T::deserialize(deserializer).map(Supplied::Value)
+            }
+        }
+
+        deserializer
+            .deserialize_option(SuppliedVisitor(std::marker::PhantomData))
+    }
+}
+
+impl<T> JsonSchema for Supplied<T>
+where
+    T: JsonSchema,
+{
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        T::schema_name()
+    }
+
+    fn schema_id() -> std::borrow::Cow<'static, str> {
+        T::schema_id()
+    }
+
+    fn json_schema(generator: &mut SchemaGenerator) -> Schema {
+        T::json_schema(generator)
+    }
 }
 
 #[derive(Debug, Default, Deserialize, JsonSchema)]

@@ -296,12 +296,14 @@ driver = \"ext-driver\"
 
 [[artifacts]]
 class-id = \"proposal\"
+instruction = \"Write demo guidance.\"
 source = \"proposal\"
 contract = \"proposal-contract\"
 required = true
 
 [[artifacts]]
 class-id = \"specifications\"
+instruction = \"Write demo guidance.\"
 source = \"specifications\"
 contract = \"spec-contract\"
 required = true
@@ -360,7 +362,7 @@ fn root_level_counterpart_refuses_twin_creation() {
     std::fs::create_dir_all(config_dir.join("structures")).unwrap();
     std::fs::write(
         config_dir.join("structures/roottwin.toml"),
-        "\nname = \"roottwin\"\nversion = 1\n\n[[contracts]]\nid = \"proposal-contract\"\ninterpretation = \"proposal\"\narguments.require = [\"Why\"]\n\n[[contracts]]\nid = \"spec-contract\"\ninterpretation = \"delta\"\n\n[[artifacts]]\nclass-id = \"proposal\"\nsource = \"proposal\"\ncontract = \"proposal-contract\"\nrequired = true\n\n[[artifacts]]\nclass-id = \"specifications\"\nsource = \"specifications\"\ncontract = \"spec-contract\"\nrequired = true\nstorage.location = \"{artifact-id}.md\"\n\n[[proposal-parts]]\nclass-id = \"proposal\"\nstorage.location = \"proposal.md\"\nmode = \"integral\"\ncontract = \"proposal-contract\"\n\n[[proposal-parts]]\nclass-id = \"specifications\"\nstorage.location = \"specifications/{artifact-id}.md\"\nmode = \"differential\"\ncontract = \"spec-contract\"\n",
+        "\nname = \"roottwin\"\nversion = 1\n\n[[contracts]]\nid = \"proposal-contract\"\ninterpretation = \"proposal\"\narguments.require = [\"Why\"]\n\n[[contracts]]\nid = \"spec-contract\"\ninterpretation = \"delta\"\n\n[[artifacts]]\nclass-id = \"proposal\"\ninstruction = \"Write demo guidance.\"\nsource = \"proposal\"\ncontract = \"proposal-contract\"\nrequired = true\n\n[[artifacts]]\nclass-id = \"specifications\"\ninstruction = \"Write demo guidance.\"\nsource = \"specifications\"\ncontract = \"spec-contract\"\nrequired = true\nstorage.location = \"{artifact-id}.md\"\n\n[[proposal-parts]]\nclass-id = \"proposal\"\nstorage.location = \"proposal.md\"\nmode = \"integral\"\ncontract = \"proposal-contract\"\n\n[[proposal-parts]]\nclass-id = \"specifications\"\nstorage.location = \"specifications/{artifact-id}.md\"\nmode = \"differential\"\ncontract = \"spec-contract\"\n",
     )
     .unwrap();
     std::fs::write(config_dir.join("general.toml"), "schema = \"roottwin\"\n")

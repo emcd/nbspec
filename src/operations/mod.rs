@@ -40,7 +40,10 @@ pub mod validate;
 // Re-export the primary verbs so `crate::operations::create` etc. keep
 // working as before the directory split.
 pub use create::create;
+/// Pre-split library entry point: the status view under its
+/// original name, so existing Rust callers keep compiling.
 pub use display::display;
+pub use display::{display_instructions, display_status};
 pub use helpers::{
     classify_folder_listing, classify_note_content, is_nb_missing_item,
 };
@@ -128,6 +131,9 @@ pub enum OperationError {
 
     #[error(transparent)]
     Verdict(#[from] VerdictError),
+
+    #[error("invalid argument: {0}")]
+    InvalidArgument(String),
 
     #[error("cannot encode verdict payload: {0}")]
     VerdictEncode(#[from] serde_json::Error),

@@ -3,7 +3,7 @@
 use std::process::ExitCode;
 
 use clap::Parser;
-use nbspec::cli::{Cli, Command, ServeService, failure_report};
+use nbspec::cli::{Cli, Command, DisplayView, ServeService, failure_report};
 use nbspec::interchange::{self, ExportOptions, ImportOptions};
 use nbspec::mcp::{self, McpConfiguration};
 use nbspec::operations::{self, OperationError};
@@ -112,8 +112,31 @@ async fn run_change_verb(
             operations::create(&client, notebook, change_id, title.as_deref())
                 .await
         },
-        Command::Display { change_id, full } => {
-            operations::display(&client, notebook, change_id, *full).await
+        Command::Display { view } => match view {
+            DisplayView::Status {
+                include_contents,
+                proposal_id,
+            } => {
+                operations::display_status(
+                    &client,
+                    notebook,
+                    proposal_id,
+                    *include_contents,
+                )
+                .await
+            },
+            DisplayView::Instructions {
+                proposal_id,
+                proposal_part_class_id,
+            } => {
+                operations::display_instructions(
+                    &client,
+                    notebook,
+                    proposal_id,
+                    proposal_part_class_id,
+                )
+                .await
+            },
         },
         Command::Render { change_id, diff } => {
             operations::render(&client, notebook, change_id, *diff).await

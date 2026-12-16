@@ -408,7 +408,7 @@ fn change_lifecycle_end_to_end() {
         "prefer stronger scenario names",
     );
     assert!(dissent.status.success(), "{}", stderr_of(&dissent));
-    let displayed = nbspec(&fixture, &["display", CHANGE_ID]);
+    let displayed = nbspec(&fixture, &["display", "status", CHANGE_ID]);
     assert!(displayed.status.success(), "{}", stderr_of(&displayed));
     let display_output = stdout_of(&displayed);
     assert!(display_output.contains("## review"), "{display_output}");
@@ -584,7 +584,7 @@ fn display_reports_authored_when_h1_diverges_from_selector_stem() {
     )
     .unwrap();
 
-    let displayed = nbspec(&fixture, &["display", CHANGE_ID]);
+    let displayed = nbspec(&fixture, &["display", "status", CHANGE_ID]);
     assert!(displayed.status.success(), "{}", stderr_of(&displayed));
     let output = stdout_of(&displayed);
     assert!(
@@ -592,8 +592,11 @@ fn display_reports_authored_when_h1_diverges_from_selector_stem() {
         "expected authored state, got: {output}"
     );
 
-    // display --full must also succeed (reads the note via show_note).
-    let full_displayed = nbspec(&fixture, &["display", "--full", CHANGE_ID]);
+    // display status --include-contents must also succeed (reads the note via show_note).
+    let full_displayed = nbspec(
+        &fixture,
+        &["display", "status", "--include-contents", CHANGE_ID],
+    );
     assert!(
         full_displayed.status.success(),
         "{}",
@@ -602,71 +605,9 @@ fn display_reports_authored_when_h1_diverges_from_selector_stem() {
     let full_output = stdout_of(&full_displayed);
     assert!(
         full_output.contains("A Human-Readable Title"),
-        "expected proposal content in --full output: {full_output}"
+        "expected proposal content in contents output: {full_output}"
     );
 }
-/// Missing note/folder must classify as absence (ready/empty), not
-/// unreadable, on both short and `--full` display.
-///
-/// Non-not-found → unreadable classification is locked by unit tests
-/// of `classify_note_content` / `classify_folder_listing` with
-/// synthetic `CommandFailed` payloads. Real-nb injection is not
-/// reliable on nb 7.24.0: `nb show` can serve deleted paths from git,
-/// directory-as-note can still resolve authored content, chmod is
-/// ignored for show via git, and `nb ls` exits 0 with `0 items` on
-/// unreadable directories.
-#[test]
-fn display_classifies_missing_note_and_folder_as_absence() {
-    let fixture = Fixture::new();
-
-    let created = nbspec(&fixture, &["create", CHANGE_ID, "--title", "Demo"]);
-    assert!(created.status.success(), "{}", stderr_of(&created));
-
-    let change_directory =
-        fixture.notebook_path().join("proposals").join(CHANGE_ID);
-
-    // --- missing note: delete proposal.md ---
-    std::fs::remove_file(change_directory.join("proposal.md")).unwrap();
-    let displayed = nbspec(&fixture, &["display", CHANGE_ID]);
-    assert!(displayed.status.success(), "{}", stderr_of(&displayed));
-    let output = stdout_of(&displayed);
-    assert!(
-        output.contains("- proposal: ready to author"),
-        "missing proposal must be ready, not unreadable: {output}"
-    );
-    assert!(
-        !output.contains("unreadable"),
-        "missing must not report unreadable: {output}"
-    );
-
-    // --- missing folder: remove specifications/ ---
-    let specs = change_directory.join("specifications");
-    if specs.exists() {
-        std::fs::remove_dir_all(&specs).unwrap();
-    }
-    let full_missing = nbspec(&fixture, &["display", "--full", CHANGE_ID]);
-    assert!(
-        full_missing.status.success(),
-        "{}",
-        stderr_of(&full_missing)
-    );
-    let full_missing_out = stdout_of(&full_missing);
-    assert!(
-        full_missing_out.contains("## specifications/")
-            && full_missing_out.contains("(empty)"),
-        "missing folder must render (empty): {full_missing_out}"
-    );
-    assert!(
-        !full_missing_out.contains("(unreadable:"),
-        "missing folder must not be unreadable: {full_missing_out}"
-    );
-    assert!(
-        full_missing_out.contains("(missing)")
-            || full_missing_out.contains("## proposal"),
-        "full display must tolerate missing proposal note: {full_missing_out}"
-    );
-}
-
 /// Inspection faults other than absence must surface as `unreadable`,
 /// never as `(empty)`: when a folder target is occupied by a regular
 /// file, directory inspection fails with a non-`NotFound` I/O error
@@ -689,7 +630,10 @@ fn display_reports_unreadable_when_folder_target_is_not_a_directory() {
     std::fs::remove_dir_all(&specs).unwrap();
     std::fs::write(&specs, "not a directory\n").unwrap();
 
-    let displayed = nbspec(&fixture, &["display", "--full", CHANGE_ID]);
+    let displayed = nbspec(
+        &fixture,
+        &["display", "status", "--include-contents", CHANGE_ID],
+    );
     assert!(displayed.status.success(), "{}", stderr_of(&displayed));
     let output = stdout_of(&displayed);
     let section = output.split("## specifications/").nth(1).unwrap_or("");

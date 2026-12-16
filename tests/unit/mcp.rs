@@ -18,7 +18,8 @@
 //! notebooks that are registered with `nb` for the test run.
 
 use nbspec::mcp::params::{
-    CreateArgs, DisplayArgs, MergeArgs, RenderArgs, ReviewArgs, ValidateArgs,
+    CreateArgs, DisplayArgs, DisplayViewArg, MergeArgs, RenderArgs,
+    ReviewArgs, Supplied, ValidateArgs,
 };
 use nbspec::mcp::server::{NotebookSource, resolve_notebook};
 use rmcp::handler::server::wrapper::Parameters;
@@ -49,10 +50,77 @@ fn create_args_rejects_unknown_field() {
 }
 
 #[test]
-fn display_args_default_full_is_false() {
+fn display_args_default_to_status_view_without_contents() {
     let args: DisplayArgs =
         serde_json::from_value(json!({"change_id": "add-foo"})).unwrap();
-    assert!(!args.full);
+    assert_eq!(args.view, Supplied::Absent);
+    assert_eq!(args.include_contents, Supplied::Absent);
+    assert_eq!(args.part_id, Supplied::Absent);
+}
+
+#[test]
+fn display_args_reject_legacy_full() {
+    let result = serde_json::from_value::<DisplayArgs>(json!({
+        "change_id": "add-foo",
+        "full": true,
+    }));
+    assert!(result.is_err(), "legacy full param must be refused");
+}
+
+#[test]
+fn display_args_instructions_inputs_preserve_presence() {
+    let args: DisplayArgs = serde_json::from_value(json!({
+        "change_id": "add-foo",
+        "view": "instructions",
+        "include_contents": false,
+        "part_id": "specifications",
+    }))
+    .unwrap();
+    assert_eq!(args.view, Supplied::Value(DisplayViewArg::Instructions));
+    assert_eq!(args.include_contents, Supplied::Value(false));
+    assert_eq!(args.part_id, Supplied::Value("specifications".to_string()));
+}
+
+#[test]
+fn display_args_explicit_nulls_are_present_untyped() {
+    let args: DisplayArgs = serde_json::from_value(json!({
+        "change_id": "add-foo",
+        "view": null,
+        "include_contents": null,
+        "part_id": null,
+    }))
+    .unwrap();
+    assert_eq!(args.view, Supplied::Null);
+    assert_eq!(args.include_contents, Supplied::Null);
+    assert_eq!(args.part_id, Supplied::Null);
+}
+
+#[test]
+fn display_args_schema_is_typed_and_hides_full() {
+    let schema = schema_for!(DisplayArgs);
+    let value = serde_json::to_value(&schema).unwrap();
+    let properties = value
+        .get("properties")
+        .and_then(serde_json::Value::as_object)
+        .expect("schema properties");
+    assert!(!properties.contains_key("full"), "{properties:?}");
+    fn permits_null(value: &serde_json::Value) -> bool {
+        match value {
+            serde_json::Value::Object(map) => {
+                map.get("type").is_some_and(|kind| kind == "null")
+                    || map.values().any(permits_null)
+            },
+            serde_json::Value::Array(items) => items.iter().any(permits_null),
+            _ => false,
+        }
+    }
+    for field in ["view", "include_contents", "part_id"] {
+        assert!(
+            !permits_null(&properties[field]),
+            "{field} schema must be typed when supplied: {}",
+            properties[field]
+        );
+    }
 }
 
 #[test]

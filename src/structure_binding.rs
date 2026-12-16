@@ -209,6 +209,22 @@ fn validate_structure(structure: &Structure) -> Result<(), StructureError> {
                 artifact.class_id
             )));
         };
+        // Every valid artifact pairs with a proposal part (the source
+        // resolved above), so guidance is load-checked here: a paired
+        // artifact without instruction would leave its part unauthorable.
+        if artifact
+            .instruction
+            .as_deref()
+            .map(str::trim)
+            .unwrap_or("")
+            .is_empty()
+        {
+            return Err(StructureError::Invalid(format!(
+                "artifact {} declares no authoring instruction; paired \
+                 artifacts must declare guidance",
+                artifact.class_id
+            )));
+        }
         // A paired differential without a durable location could never
         // apply: refusing at load beats silently archiving and
         // retiring an unapplied differential.

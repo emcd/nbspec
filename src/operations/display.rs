@@ -17,19 +17,19 @@ use super::helpers::{
 };
 use super::{OperationError, OperationOutcome, OperationResult};
 
-/// Displays a change. The short form reports the meta summary,
-/// artifact readiness against the structure `requires` graph, `work`
-/// todo progress, and drift; `full` additionally includes root
+/// Displays change status: the meta summary, artifact readiness
+/// against the structure `requires` graph, `work` todo progress,
+/// and drift; `include_contents` additionally includes root
 /// artifact note contents and per-artifact-folder listings.
 ///
 /// # Errors
 ///
 /// Returns notebook access errors and meta note parse failures.
-pub async fn display(
+pub async fn display_status(
     client: &NbClient,
     notebook: Option<&str>,
     change_id: &str,
-    full: bool,
+    include_contents: bool,
 ) -> OperationResult {
     validate_change_id(change_id)?;
     let notebook_name = super::context::resolve_notebook_name(notebook)?;
@@ -39,7 +39,7 @@ pub async fn display(
     let structure = structure_for(&metadata)?;
 
     let mut output = metadata_summary(&metadata);
-    if full {
+    if include_contents {
         for note in namespace_notes(&structure, change_id)? {
             let selector = format!("{folder}/{note}.md");
             let body = match client.show_note(&selector, notebook).await {
@@ -98,7 +98,7 @@ pub async fn display(
         }
         artifact_states.push(Value::Object(entry));
     }
-    if full {
+    if include_contents {
         for subfolder in namespace_folders(&structure, change_id)? {
             let listing = folder_listing(
                 client,
@@ -189,6 +189,92 @@ pub async fn display(
     Ok(OperationOutcome::new(output, Value::Object(structured)))
 }
 
+/// Pre-split name for the status operation, kept so the original
+/// `operations::display::display` path retains its signature and
+/// status semantics.
+pub use self::display_status as display;
+
+/// Displays the authoring instruction for one proposal part of a
+/// change, resolved live from the change's structure through the
+/// declared `source` pairing. An unpaired part (no artifact sources
+/// it) succeeds with an explicit no-instruction notice and null
+/// guidance fields; an unknown part class-id refuses.
+///
+/// # Errors
+///
+/// Returns notebook access errors, meta parse failures, and an
+/// invalid-argument refusal naming an unknown proposal part.
+pub async fn display_instructions(
+    client: &NbClient,
+    notebook: Option<&str>,
+    change_id: &str,
+    part_id: &str,
+) -> OperationResult {
+    validate_change_id(change_id)?;
+    let notebook_name = super::context::resolve_notebook_name(notebook)?;
+    let notebook = Some(notebook_name.as_str());
+    let folder = change_folder(change_id);
+    let metadata = load_metadata(client, &folder, notebook).await?;
+    let structure = structure_for(&metadata)?;
+    let Some(part) = structure
+        .proposal_parts
+        .iter()
+        .find(|part| part.class_id == part_id)
+    else {
+        let known: Vec<&str> = structure
+            .proposal_parts
+            .iter()
+            .map(|part| part.class_id.as_str())
+            .collect();
+        return Err(OperationError::InvalidArgument(format!(
+            "unknown proposal-part class-id {part_id:?}; known parts: {}",
+            known.join(", ")
+        )));
+    };
+    let paired = structure.artifacts.iter().find(|artifact| {
+        artifact.source.as_deref().unwrap_or(&artifact.class_id)
+            == part.class_id
+    });
+    let text = match paired {
+        Some(artifact) => {
+            // Declared text is returned verbatim: leading
+            // indentation can be meaningful Markdown (indented
+            // code blocks), so trimming belongs only to the
+            // load-time blank check.
+            let instruction =
+                artifact.instruction.as_deref().unwrap_or_default();
+            match artifact.description.as_deref() {
+                Some(description) => {
+                    format!("## {part_id}\n\n{description}\n\n{instruction}\n")
+                },
+                None => format!("## {part_id}\n\n{instruction}\n"),
+            }
+        },
+        None => format!(
+            "## {part_id}\n\n(no instruction declared for proposal part {part_id})\n"
+        ),
+    };
+    let structured = match paired {
+        Some(artifact) => json!({
+            "change_id": metadata.change_id,
+            "part_id": part.class_id,
+            "artifact_id": artifact.class_id,
+            "description": artifact.description,
+            "instruction": artifact.instruction,
+            "requires": artifact.requires,
+        }),
+        None => json!({
+            "change_id": metadata.change_id,
+            "part_id": part.class_id,
+            "artifact_id": null,
+            "description": null,
+            "instruction": null,
+            "requires": [],
+        }),
+    };
+    Ok(OperationOutcome::new(text, structured))
+}
+
 /// Reports the merge-target status of every durable document for
 /// `display`. Returns both a text rendering and a typed list of
 /// `(path, status)` items so the structured payload does not have to
@@ -246,8 +332,8 @@ struct DriftItem {
 
 /// Categorizes what `work_report` should render for a given change
 /// directory. The display path needs both a typed summary (for the
-/// structured payload) and a text rendering (for the existing
-/// `display --full` view); parsing the text back out is fragile.
+/// structured payload) and a text rendering (for the status
+/// view with contents); parsing the text back out is fragile.
 enum WorkSummary {
     Checklist(WorkChecklist),
     Missing,

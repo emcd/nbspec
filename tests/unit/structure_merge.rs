@@ -442,12 +442,14 @@ interpretation = \"doc\"
 
 [[artifacts]]
 class-id = \"proposal\"
+instruction = \"Write demo guidance.\"
 source = \"proposal\"
 contract = \"doc-contract\"
 required = true
 
 [[artifacts]]
 class-id = \"specifications\"
+instruction = \"Write demo guidance.\"
 source = \"specifications\"
 contract = \"doc-contract\"
 storage.location = \"documentation/specifications/{artifact-id}.md\"
