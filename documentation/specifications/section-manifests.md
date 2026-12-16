@@ -1,11 +1,11 @@
-<!-- nbspec: change=add-display-instructions notebook=nbspec note=proposals/add-display-instructions/specifications/section-manifests.md hash=sha256:6d38dc8c2bdf99812f3a2b4f938b1df0a4685322bc64dcc8984cdedd485c8c73 -->
+<!-- nbspec: change=rename-change-terminology notebook=nbspec note=proposals/rename-change-terminology/specifications/section-manifests.md hash=sha256:e0d37c27f58a1f40f03782ee9a661014914078a772395c159a893b4925def681 -->
 # Section manifests
 
 ## Requirements
 
 ### Requirement: Framework defines bindings; the default ships as product detail
 
-The framework defines artifacts, proposal parts, contracts, and storage profiles with class-id keys, storage locations and profiles, integral and differential modes, templates, and contract arguments. It does not hardcode any artifact inventory. The default structure ships as product detail (nbspec-default.toml) with proposal, specifications, designs, and reserved decisions; no tasks artifact (the work todo note is the live execution record). Persisted references resolve against known names (including `nbspec-default`); an unknown name refuses with a diagnostic naming the name. No migration machinery ships. The default is product detail and may change; breaking changes to the default are allowed.
+The framework defines artifacts, proposal parts, contracts, and storage profiles with class-id keys, storage locations and profiles, integral and differential modes, templates, and contract arguments. It does not hardcode any artifact inventory. The default structure ships as product detail (nbspec-default.toml) with summary, specifications, designs, and reserved decisions; no tasks artifact (the tasks todo note is the live execution record). Persisted references resolve against known names (including `nbspec-default`); an unknown name refuses with a diagnostic naming the name. No migration machinery ships. The default is product detail and may change; breaking changes to the default are allowed.
 
 #### Scenario: Existing default records resolve by name under current rules
 
@@ -23,12 +23,12 @@ Each structure declares an artifact inventory with dependencies, an omissible fl
 
 #### Scenario: Single binding site survives the morph
 
-- **WHEN** a change resolves an artifact's paths, dependencies, and targets
+- **WHEN** a proposal resolves an artifact's paths, dependencies, and targets
 - **THEN** exactly one declaration (the structure) governs each artifact, with no second declaration to contradict it
 
 ### Requirement: Artifacts and proposal parts declare storage locations independently
 
-Artifacts declare a storage location template and an optional storage profile — never a notebook-side location. Proposal parts declare a storage location template and an optional storage profile — never a filesystem destination. Storage locations bind {proposal-id} and {artifact-id} placeholders; profiles bundle a registered driver with its arguments (profile-only; declarations never name drivers or arguments directly). Notebook locations are relative to the change directory (for example specifications/{artifact-id}.md). When translating an ideas/13 example into a structure file, omit the illustrative proposals/{proposal-id}/ prefix. Profile and contract argument values coerce numeric and boolean literals to their text form (so heading-level = 2 reads as "2"). Template references are form-checked at load (kebab-case when present; resolution deferred, no files ship). Explicit storage media must select a backend (filesystem for artifacts, notebook for parts; absent is implicit); anything else refuses. Locations (file paths) are not block addresses: locations resolve from the binding, block addresses resolve from the contract's declared sections. Placeholders validate at load; unresolved tokens, uncontained destinations, and target collisions refuse before planning.
+Artifacts declare a storage location template and an optional storage profile — never a notebook-side location. Proposal parts declare a storage location template and an optional storage profile — never a filesystem destination. Storage locations bind {proposal-id} and {artifact-id} placeholders; profiles bundle a registered driver with its arguments (profile-only; declarations never name drivers or arguments directly). Notebook locations are relative to the proposal directory (for example specifications/{artifact-id}.md). When translating an ideas/13 example into a structure file, omit the illustrative proposals/{proposal-id}/ prefix. Profile and contract argument values coerce numeric and boolean literals to their text form (so heading-level = 2 reads as "2"). Template references are form-checked at load (kebab-case when present; resolution deferred, no files ship). Explicit storage media must select a backend (filesystem for artifacts, notebook for parts; absent is implicit); anything else refuses. Locations (file paths) are not block addresses: locations resolve from the binding, block addresses resolve from the contract's declared sections. Placeholders validate at load; unresolved tokens, uncontained destinations, and target collisions refuse before planning.
 
 #### Scenario: Archive-only artifact needs no location
 
@@ -47,8 +47,8 @@ Artifacts declare a storage location template and an optional storage profile �
 
 #### Scenario: Notebook locations resolve change-relative
 
-- **WHEN** a part declares a change-relative location such as specifications/{artifact-id}.md
-- **THEN** rendering resolves it under the change directory
+- **WHEN** a part declares a proposal-relative location such as specifications/{artifact-id}.md
+- **THEN** rendering resolves it under the proposal directory
 
 #### Scenario: Malformed template or medium refuses at load
 
@@ -118,7 +118,7 @@ A part pairs with an artifact only when both sides reference the same contract; 
 
 #### Scenario: Invalid late binding refuses change-wide
 
-- **WHEN** a change has a valid plan for one target and a later binding fails to resolve during planning
+- **WHEN** a proposal has a valid plan for one target and a later binding fails to resolve during planning
 - **THEN** the whole change refuses with an unresolvable-binding diagnostic; no target is written, no archive is published, and the proposal namespace is not retired — an earlier valid state never excuses a later bad binding
 
 ### Requirement: File paths resolve from bindings; block addresses resolve from contracts
@@ -203,7 +203,7 @@ structures/ holds one file per structure (filename is the id) with [[artifacts]]
 
 ### Requirement: Default surgical merge needs no validator beyond structural checks
 
-The default path — surgical differentials under a structural-only contract — is accepted with no extension involved: native structural checks plus the contract's section rules suffice. A change may also combine defects; refusal composes instead of partially applying.
+The default path — surgical differentials under a structural-only contract — is accepted with no extension involved: native structural checks plus the contract's section rules suffice. A proposal may also combine defects; refusal composes instead of partially applying.
 
 #### Scenario: Structural-only surgical merge is accepted
 
@@ -291,3 +291,47 @@ of a pairing.
 - **WHEN** the embedded default structure is resolved
 - **THEN** it loads without refusal, because every artifact declares
   authoring instruction
+
+### Requirement: Proposal terminology and control-plane identity
+
+Terminology SHALL use proposal for the collection under
+`proposals/<proposal-id>/` in a notebook, summary for the
+introduction part of a proposal, and change only for a single
+delta entry applying operations to one durable document. The
+control-plane note SHALL be `RECORD.md`, a JSON payload in a
+markdown fence carrying exactly the keys `proposal_id`,
+`record_version`, `structure`, `title`, `status`, `notebook`,
+`created_at`, `updated_at`, and `repository_commits`. The
+execution checklist SHALL be the tasks todo note
+(`tasks.todo.md`). Identifiers on CLI, MCP, and structured
+surface SHALL spell `proposal_id` (CLI value name
+`proposal-id`); no `change_id` surface spelling remains. Migration SHALL
+resolve the prior effective checklist under the prior gate's
+identity rules (canonical file, else the unique exact-title
+`work` fallback) and carry that note to the tasks identity
+preserving checked state; ambiguity or collision refuses the
+migration step. A root todo note still titled `work` beside
+`RECORD.md` is a mixed layout and refuses at load.
+
+#### Scenario: Scaffold writes the renamed control plane
+
+- **WHEN** a proposal is created
+- **THEN** the namespace contains `RECORD.md`, `summary.md`,
+  and `tasks.todo.md`, and no `meta.md`, `proposal.md`, or
+  `work.todo.md`
+
+#### Scenario: Structured payloads spell proposal_id
+
+- **WHEN** a client reads the display status structured payload
+- **THEN** it carries `proposal_id` and no `change_id` key
+
+#### Scenario: Fallback checklist identity carries across migration
+
+- **WHEN** a namespace's prior effective checklist is a renamed
+  root todo note titled `# [x] work` (canonical file absent)
+  and the namespace migrates
+- **THEN** that note becomes `tasks.todo.md` titled
+  `# [x] tasks` with checked state preserved, before the
+  namespace is exposed to merges; ambiguity or a collision
+  with an existing tasks note refuses the migration step
+  without deleting either note

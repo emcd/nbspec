@@ -1,4 +1,4 @@
-<!-- nbspec: change=add-bulk-validate notebook=nbspec note=proposals/add-bulk-validate/specifications/merge-delta-sections.md hash=sha256:139d6670ed0af9b3201cdc0ebc0018991e4dc62fff1a9094d51bbf0d29cf4bce -->
+<!-- nbspec: change=rename-change-terminology notebook=nbspec note=proposals/rename-change-terminology/specifications/merge-delta-sections.md hash=sha256:a284db2ec8bce4af5828b2a14f7744964e7f16309d2edf9da99887e29be12025 -->
 # Merge delta sections
 
 ## Requirements
@@ -51,7 +51,7 @@ Normalization never retargets an existing durable file by itself:
 when the derived kebab-case target is absent but its
 underscore-stem counterpart exists carrying a provenance header,
 merge SHALL refuse with a diagnostic naming the counterpart and
-its owning change instead of creating a second target from ADDED
+its owning proposal instead of creating a second target from ADDED
 content. The supported migration is an explicit git rename of the
 durable file (provenance headers unchanged) and re-run.
 
@@ -246,7 +246,7 @@ idempotent remerges.
   requirement blocks
 - **AND** merge runs with `--force`
 - **THEN** the delta operations apply onto that body
-- **AND** the written file carries the change's provenance stamp
+- **AND** the written file carries the proposal's provenance stamp
 
 #### Scenario: Duplicate target names refuse
 
@@ -317,7 +317,7 @@ in CLI text and in the structured MCP error, never prose alone.
 #### Scenario: Archives-disabled retention stays outside strict
 
 - **WHEN** the merge runs with `--strict` and `archives = false`
-- **AND** the change carries no preflight diagnostic
+- **AND** the proposal carries no preflight diagnostic
 - **THEN** merge materializes, emits the archives-disabled
   retention notice, and leaves the namespace in place
 - **AND** strict does not refuse the retention notice itself

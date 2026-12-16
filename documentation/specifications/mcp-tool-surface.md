@@ -1,4 +1,4 @@
-<!-- nbspec: change=add-bulk-validate notebook=nbspec note=proposals/add-bulk-validate/specifications/mcp-tool-surface.md hash=sha256:f4fe265e8229888a3f2b8d1f1b001a90b872155ce15f532aec69db0bc013403d -->
+<!-- nbspec: change=rename-change-terminology notebook=nbspec note=proposals/rename-change-terminology/specifications/mcp-tool-surface.md hash=sha256:18af9f295e1d212486e4a2179ee527471bc927a005a57959a51fe186de92aaa0 -->
 # mcp-tool-surface
 
 ## Requirements
@@ -91,19 +91,19 @@ parameters per MCP convention).
 - **THEN** the call refuses; `full` is neither exposed in discovery
   nor silently ignored, so the removal is observable
 
-#### Scenario: `validate` accepts `target` and `change_id` parameters
+#### Scenario: `validate` accepts `target` and `proposal_id` parameters
 - **WHEN** a client calls `validate` with `target: "proposals"`
-- **THEN** the server sweeps every change namespace and returns
+- **THEN** the server sweeps every proposal namespace and returns
   the sweep report matching ``validate proposals``
-- **AND** when `target` is "proposal" it requires `change_id`
-- **AND** supplying `change_id` with `target` "proposals",
+- **AND** when `target` is "proposal" it requires `proposal_id`
+- **AND** supplying `proposal_id` with `target` "proposals",
   "artifacts", or omitted refuses as an incompatible argument
-- **AND** explicit nulls for `target` or `change_id` refuse as
+- **AND** explicit nulls for `target` or `proposal_id` refuse as
   untyped rather than reading as omission
-- **AND** with `target` and `change_id` both omitted the call
+- **AND** with `target` and `proposal_id` both omitted the call
   sweeps both collections (scope `all`)
 - **AND** `{"change_id": "add-foo"}` alone refuses; the migration
-  is `{"target": "proposal", "change_id": "add-foo"}`
+  is `{"target": "proposal", "proposal_id": "add-foo"}`
 
 ### Requirement: Notebook resolution held per server lifetime
 The system SHALL resolve the project notebook once at server
@@ -144,7 +144,7 @@ machine-parseable structured payload for every tool call.
 
 #### Scenario: Validate returns diagnostics as structured data
 
-- **WHEN** a client calls `validate` and the change has
+- **WHEN** a client calls `validate` and the proposal has
   violations
 - **THEN** the response includes a `diagnostics` array where
   each entry is a serialized `nbspec::validation::Diagnostic`
@@ -172,18 +172,18 @@ machine-parseable structured payload for every tool call.
 
 ### Requirement: Complete-change diff from `render`
 
-For `nbspec render --diff` and the MCP `render` tool with `diff: true`, the system SHALL emit a single git-format unified diff covering every document of the change. A document with a merge target SHALL diff against the current target body with provenance headers stripped, and SHALL be omitted when unchanged. A document without a merge target SHALL appear as a new file at `proposals/<change-id>/<tree path>`. When the change has a work note, a tasks document reconstructed from it exactly as `export` reconstructs `tasks.md` SHALL appear as `proposals/<change-id>/tasks.md`. Before returning a complete diff, the system SHALL check all emitted paths, including the synthesized tasks document, for collisions; duplicate paths SHALL produce a diagnostic naming the path, with no partial diff returned. For a native differential part, the diff SHALL compare the applied result — the target body after applying the delta's operations under the same confined target read, coherence, contract-address, and no-overwrite apply rules as native merge planning (built fresh against an absent target) — against the current target body. It does not enforce review, provenance ownership/drift, or strict policy, and SHALL NOT launch parsers or validators; a differential part requiring an external parser SHALL refuse the whole diff with an explicit diagnostic and no partial output. A differential document merge would skip against an absent target SHALL be omitted, and a delta that cannot apply coherently SHALL refuse likewise. Integral parts keep comparing rendered content against current targets. Documents SHALL be emitted in rendered order with the tasks document last. Diff mode SHALL compose and return its output without creating, replacing, or refreshing a scratch tree, even when the configured scratch directory is inside the repository; ordinary tree rendering is unchanged. The operation SHALL NOT modify the repository working tree.
+For `nbspec render --diff` and the MCP `render` tool with `diff: true`, the system SHALL emit a single git-format unified diff covering every document of the proposal. A document with a merge target SHALL diff against the current target body with provenance headers stripped, and SHALL be omitted when unchanged. A document without a merge target SHALL appear as a new file at `proposals/<proposal-id>/<tree path>`. When the proposal has a tasks note, a tasks document reconstructed from it exactly as `export` reconstructs `tasks.md` SHALL appear as `proposals/<proposal-id>/tasks.md`. Before returning a complete diff, the system SHALL check all emitted paths, including the synthesized tasks document, for collisions; duplicate paths SHALL produce a diagnostic naming the path, with no partial diff returned. For a native differential part, the diff SHALL compare the applied result — the target body after applying the delta's operations under the same confined target read, coherence, contract-address, and no-overwrite apply rules as native merge planning (built fresh against an absent target) — against the current target body. It does not enforce review, provenance ownership/drift, or strict policy, and SHALL NOT launch parsers or validators; a differential part requiring an external parser SHALL refuse the whole diff with an explicit diagnostic and no partial output. A differential document merge would skip against an absent target SHALL be omitted, and a delta that cannot apply coherently SHALL refuse likewise. Integral parts keep comparing rendered content against current targets. Documents SHALL be emitted in rendered order with the tasks document last. Diff mode SHALL compose and return its output without creating, replacing, or refreshing a scratch tree, even when the configured scratch directory is inside the repository; ordinary tree rendering is unchanged. The operation SHALL NOT modify the repository working tree.
 
-#### Scenario: One command shows the complete change
+#### Scenario: One command shows the complete proposal
 
-- **WHEN** an operator runs `nbspec render --diff` for a change with an authored proposal note, a design note, a specification delta, and a work note — or a client calls the MCP `render` tool with `diff: true` for the same change
-- **THEN** the output is one unified diff containing a `diff --git` section for the proposal at `proposals/<change-id>/proposal.md`, for the design and specification documents at their merge targets, and for the tasks at `proposals/<change-id>/tasks.md`
+- **WHEN** an operator runs `nbspec render --diff` for a proposal with an authored proposal note, a design note, a specification delta, and a tasks note — or a client calls the MCP `render` tool with `diff: true` for the same change
+- **THEN** the output is one unified diff containing a `diff --git` section for the summary at `proposals/<proposal-id>/summary.md`, for the design and specification documents at their merge targets, and for the tasks at `proposals/<proposal-id>/tasks.md`
 - **AND** no exported tree or second command is needed to see the whole change
 
 #### Scenario: Target-less document appears as a new file
 
 - **WHEN** a rendered document declares no merge target
-- **THEN** its diff section shows `new file mode` from `/dev/null` at `proposals/<change-id>/<tree path>` with the document content as added lines
+- **THEN** its diff section shows `new file mode` from `/dev/null` at `proposals/<proposal-id>/<tree path>` with the document content as added lines
 
 #### Scenario: Changed targets diff and unchanged targets are omitted
 
@@ -204,14 +204,14 @@ For `nbspec render --diff` and the MCP `render` tool with `diff: true`, the syst
 - **THEN** the diff refuses with a diagnostic naming that requirement
 - **AND** no partial diff is returned and nothing is launched
 
-#### Scenario: Absent work note omits the tasks document
+#### Scenario: Absent tasks note omits the tasks document
 
-- **WHEN** the change has no work note
+- **WHEN** the proposal has no tasks note
 - **THEN** no tasks document appears in the diff and the diff still covers every rendered document
 
 #### Scenario: Diff mode is output-only and the working tree is untouched
 
-- **WHEN** `render --diff` runs for a change with the scratch directory configured inside the repository and a scratch render already present there
+- **WHEN** `render --diff` runs for a proposal with the scratch directory configured inside the repository and a scratch render already present there
 - **THEN** the existing scratch render is preserved and no scratch tree is created, replaced, or refreshed
 - **AND** no file under the repository root has been created, modified, or deleted by the operation
 - **AND** ordinary (non-diff) rendering still writes its scratch tree as before
@@ -225,18 +225,18 @@ For `nbspec render --diff` and the MCP `render` tool with `diff: true`, the syst
 ### Requirement: Display splits into status and instructions views
 The display verb SHALL require a view subcommand. The command
 ``display status [--include-contents] <proposal-id>`` SHALL report
-the change status summary (meta summary, artifact readiness, work
+the proposal status summary (RECORD summary, artifact readiness, work
 progress, review state, and drift); note contents and folder
 listings SHALL be included only when `--include-contents` is
 given. The command
 ``display instructions <proposal-id> <proposal-part-class-id>``
 SHALL print the authoring instruction declared for one proposal
-part in the change's resolved structure, resolved through the
+part in the proposal's resolved structure, resolved through the
 declared `source` pairing to the paired artifact. There SHALL be
 no bare display form and no `--full` flag; the split is breaking
 with no compatibility path. An unknown proposal-part class-id
 SHALL refuse, naming the id. The instructions structured payload
-SHALL carry `change_id`, `part_id`, `artifact_id`, `description`,
+SHALL carry `proposal_id`, `part_id`, `artifact_id`, `description`,
 `instruction`, and `requires`, where `description` and `requires`
 are values of the paired artifact declaration (`description` null
 when the artifact declares none; `requires` the declared list,
@@ -296,14 +296,14 @@ The validate verb SHALL accept a target subcommand or none.
 ``validate proposal <proposal-id>`` SHALL validate one change
 exactly as the single-change form does today, including its
 failure report, structured payload, and exit semantics.
-``validate proposals`` SHALL validate every change namespace
-under ``proposals/`` in change-id order. ``validate artifacts``
+``validate proposals`` SHALL validate every proposal namespace
+under ``proposals/`` in proposal-id order. ``validate artifacts``
 SHALL validate every durable document enumerated from the
 configured structure's artifact storage locations, in path
 order, with reads confined to the project root; a storage
 directory that does not exist contributes zero items.
 Proposal candidates SHALL be selected as direct child
-directories of ``proposals/`` whose names pass change-id
+directories of ``proposals/`` whose names pass proposal-id
 validation, before any meta load; a candidate with missing or
 malformed meta is a failed item, never absence. Artifact
 enumeration SHALL fail closed per binding: a storage location
@@ -365,7 +365,7 @@ to successfully read documents.
   diagnostics, and the command exits nonzero
 
 #### Scenario: Load failure counts as a failed item and the sweep continues
-- **WHEN** a swept change has an unparseable meta note and a
+- **WHEN** a swept proposal has an unparseable RECORD note and a
   later change is valid
 - **THEN** the first item reports error with the load failure
   text, the second item is still reported, and the totals count
@@ -385,13 +385,13 @@ to successfully read documents.
 
 #### Scenario: Empty sweep succeeds with zero totals
 - **WHEN** ``validate proposals`` runs in a notebook with no
-  change namespaces
+  proposal namespaces
 - **THEN** the totals read zero passed, zero failed, zero items
   and the command exits successfully
 
 #### Scenario: Single proposal validation keeps its payload
 - **WHEN** ``validate proposal add-foo`` runs
-- **THEN** the structured payload carries `valid`, `change_id`,
+- **THEN** the structured payload carries `valid`, `proposal_id`,
   `documents_checked`, and `structure` as the single-change form
   does today
 

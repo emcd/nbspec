@@ -1,15 +1,15 @@
-<!-- nbspec: change=add-namespace-retirement notebook=nbspec note=proposals/add-namespace-retirement/specifications/namespace_retirement.md hash=sha256:70ebdb47a4a4941d80db7693422171914d4961e8bf15f64bb3f336d709f96985 -->
+<!-- nbspec: change=rename-change-terminology notebook=nbspec note=proposals/rename-change-terminology/specifications/namespace-retirement.md hash=sha256:5c92f5ac2d2ecd1d46dd75ba4703cc65dbea05924a439e9b17edc3550d95f06b -->
 # Namespace retirement
 
 ## Requirements
 
 ### Requirement: Merge retires the namespace after archiving
 
-`merge` SHALL delete the change namespace automatically once
+`merge` SHALL delete the proposal namespace automatically once
 repository materialization and the archive step have both
 completed. When archiving is enabled, retirement SHALL NOT
 run before the archive step succeeds and SHALL NOT run at
-all when the archive step fails. The change archive
+all when the archive step fails. The proposal archive
 intentionally captures pre-retirement metadata (status as
 observed at merge). When archiving is disabled
 (`archives = false`), merge materializes but SKIPS
@@ -33,8 +33,8 @@ enabled ends with the namespace deleted.
 
 #### Scenario: Tarball holds pre-retirement metadata
 
-- **WHEN** the archive step completes for a draft change
-- **THEN** the tarball's meta snapshot shows the
+- **WHEN** the archive step completes for a draft proposal
+- **THEN** the tarball's RECORD snapshot shows the
   pre-retirement status
 - **AND** NOT any post-merge status
 
@@ -49,11 +49,14 @@ enabled ends with the namespace deleted.
 
 The tarball is the sole surviving record, so it SHALL
 contain a byte-faithful copy of every user file under
-`proposals/<change-id>/` at original relative paths beneath
+`proposals/<proposal-id>/` at original relative paths beneath
 a `namespace/` prefix, alongside the existing rendered set:
 proposal, specifications, designs, decisions, verdicts, work
 notes, attachments, and non-Markdown files alike, stored as
-raw bytes with no normalization. Notebook-managed
+raw bytes with no normalization. Summarized top-level
+entries are `RECORD.md` and `tasks.md`; the raw namespace
+copy carries `namespace/RECORD.md` and
+`namespace/tasks.todo.md`. Notebook-managed
 bookkeeping (`.gitkeep` files, `.index` files) is
 intentionally excluded. Any unreadable entry fails the
 merge closed before publication. After writing, merge SHALL
@@ -160,12 +163,12 @@ gate evaluation
 ### Requirement: Retirement deletes the namespace folder
 
 Retirement SHALL delete the namespace folder
-`proposals/<change-id>/` as one folder-level operation.
+`proposals/<proposal-id>/` as one folder-level operation.
 Retirement SHALL NOT delete notes piecemeal: note-by-note
 deletion leaves folder skeletons and parent index entries
 behind, so the deletion MUST be a transactional folder
 operation provided by nb-api (explicit dependency, recorded
-in the change impact). No `archives/` folder for this
+in the proposal impact). No `archives/` folder for this
 namespace SHALL remain in the notebook and no user file of
 this namespace SHALL survive: the on-disk tarball is the
 only surviving record. (This scopes to the retired
@@ -176,7 +179,7 @@ report SHALL name the tarball path.
 #### Scenario: Folder gone entirely
 
 - **WHEN** retirement completes
-- **THEN** `proposals/<change-id>/` no longer exists
+- **THEN** `proposals/<proposal-id>/` no longer exists
 - **AND** no user file of this namespace remains in the
   notebook
 
@@ -190,19 +193,19 @@ is the record). Merge SHALL perform no status transitions:
 the namespace dies with its observed status and the tarball
 preserves it; transitions followed by deletion would be
 theater. Merge SHALL refuse `superseded` or `abandoned`
-changes: dead changes do not merge.
+proposals: dead proposals do not merge.
 
 #### Scenario: Forced draft merge records its authorization
 
-- **WHEN** a draft change merges under a force-overridden
+- **WHEN** a draft proposal merges under a force-overridden
   review gate
 - **THEN** merge proceeds with no transition bookkeeping
 - **AND** the report carries the review-gate override notice
   as the approval record
 
-#### Scenario: Dead changes refuse
+#### Scenario: Dead proposals refuse
 
-- **WHEN** the change status is `superseded` or `abandoned`
+- **WHEN** the proposal status is `superseded` or `abandoned`
 - **THEN** merge refuses without writing or deleting anything
 
 ### Requirement: Archive identity, publication, and lookup use the configured directory
@@ -219,10 +222,24 @@ refuses — a differing pre-existing archive is shipped
 history that must never be silently overwritten. Presence
 alone never proves already-merged: lookup SHALL validate
 the archive (regular file, not a symlink; readable; valid
-tar.zst; top-level `<change-id>/` prefix; embedded meta
-snapshot naming this change id) and fail closed to
-inspection-required on anything else. With archiving
+tar.zst; top-level `<proposal-id>/` prefix; exactly one
+embedded control-plane snapshot naming this proposal id —
+either the new `RECORD.md` or the historical `meta.md`,
+each validated under its own format's field spelling) and
+fail closed to inspection-required on anything else.
+Historical-format archives remain valid for retired
+lookups only; live namespaces load only the new layout
+with no alias. A historical-format archive with a live
+namespace present SHALL refuse without effects, directing
+completion of the pending retirement under the pre-rename
+binary before migration; new-format identical-archive
+resume and its byte-identical rebuilt-tarball invariant
+are unchanged. With archiving
 disabled there is no lookup: absent means ChangeNotFound.
+No retirement completion runs from a historical-format
+archive under the new binary: with a live namespace present
+it refuses without effects as above, and byte-identical
+rebuild comparison applies only to new-format archives.
 Only the currently configured directory is consulted; a
 changed directory does not inherit old-dir tarballs.
 
@@ -238,6 +255,21 @@ changed directory does not inherit old-dir tarballs.
 - **WHEN** the expected tarball path is a symlink or
   non-file
 - **THEN** merge refuses as inspection-required
+
+#### Scenario: Historical-format retired archive still resolves
+
+- **WHEN** lookup finds a valid pre-rename archive whose
+  snapshot is `meta.md`
+- **THEN** it reports already-merged under the historical
+  format
+
+#### Scenario: Historical archive with live namespace refuses
+
+- **WHEN** a valid historical-format archive exists and the
+  live namespace is still present
+- **THEN** merge refuses without effects, directing
+  completion of the pending retirement under the pre-rename
+  binary, and deletes nothing
 
 #### Scenario: Differing pre-existing archive refuses
 
@@ -279,7 +311,7 @@ directory, never silently overwriting a shipped record.
 
 #### Scenario: Re-merge after retirement reports already-merged
 
-- **WHEN** `merge` runs against a retired change id with a
+- **WHEN** `merge` runs against a retired proposal id with a
   validated tarball
 - **THEN** it reports already-merged with the tarball path
 - **AND** it performs no writes or deletions
@@ -343,18 +375,18 @@ No notebook surface SHALL resolve a retired namespace:
 `display`, `validate`, `render`, and `export` report
 not-found for retired ids, exactly as for never-existing
 ones. The inspectable record of merged work is the
-repository (durable documents) plus the change tarball.
+repository (durable documents) plus the proposal tarball.
 Only `merge` distinguishes retired from unknown, via the
 already-merged report in the state matrix.
 
 #### Scenario: Read verbs report retired ids as not-found
 
-- **WHEN** `display` names a retired change id
+- **WHEN** `display` names a retired proposal id
 - **THEN** it reports not-found
 - **AND** does not consult the tarball
 
 #### Scenario: Merge distinguishes retired from unknown
 
-- **WHEN** `merge` names a retired change id
+- **WHEN** `merge` names a retired proposal id
 - **THEN** it reports already-merged with the tarball path
 - **AND** performs no writes or deletions
