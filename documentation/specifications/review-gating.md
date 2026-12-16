@@ -1,4 +1,4 @@
-<!-- nbspec: change=add-work-completion-merge-gate notebook=nbspec note=proposals/add-work-completion-merge-gate/specifications/review-gating.md hash=sha256:29332c49b30a67c3d23d0b994b9d67c68b0a3f7c220a04b7ad43bb1e8f4900b0 -->
+<!-- nbspec: change=add-display-instructions notebook=nbspec note=proposals/add-display-instructions/specifications/review-gating.md hash=sha256:037561d9503ea9aa43779515431918537ca1c5963fad0c3258c3d99f3330c855 -->
 # review-gating
 
 ## Requirements
@@ -168,11 +168,11 @@ Evaluation MUST read verdict notes via resolved filesystem paths and MUST parse 
 
 ### Requirement: Verdict visibility
 
-`nbspec display` MUST surface verdict status per gate AND per reviewer: for each known gate, each reviewer's latest verdict is listed separately (current approval, stale approval, or revise outstanding, with reviewer and timestamp), or absence when no verdicts exist. Supersession is an evaluation detail; the display summary shows every reviewer's latest position. Verdict notes MUST never materialize to repository documentation targets. The merge-time change archive MUST include each verdict note EXPLICITLY (archive inclusion is not automatic for change-namespace content), placed under `<change-id>/verdicts/` and sorted by archive path to preserve deterministic archive output.
+`nbspec display status` MUST surface verdict status per gate AND per reviewer: for each known gate, each reviewer's latest verdict is listed separately (current approval, stale approval, or revise outstanding, with reviewer and timestamp), or absence when no verdicts exist. Supersession is an evaluation detail; the display summary shows every reviewer's latest position. Verdict notes MUST never materialize to repository documentation targets. The merge-time change archive MUST include each verdict note EXPLICITLY (archive inclusion is not automatic for change-namespace content), placed under `<change-id>/verdicts/` and sorted by archive path to preserve deterministic archive output.
 
 #### Scenario: Display shows current approval
 
-- **WHEN** a current approving `merge` verdict exists and `nbspec display <change-id>` runs
+- **WHEN** a current approving `merge` verdict exists and `nbspec display status <change-id>` runs
 - **THEN** the output includes the gate, verdict, reviewer, and timestamp
 
 #### Scenario: Display lists each reviewer's latest position

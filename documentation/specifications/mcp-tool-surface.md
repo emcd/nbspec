@@ -1,4 +1,4 @@
-<!-- nbspec: change=add-diagnostic-codes notebook=nbspec note=proposals/add-diagnostic-codes/specifications/mcp-tool-surface.md hash=sha256:27e336c878378c9c38badd883d71dfc7173ef948ae2c02e7ca4bc401693ca6f1 -->
+<!-- nbspec: change=add-display-instructions notebook=nbspec note=proposals/add-display-instructions/specifications/mcp-tool-surface.md hash=sha256:2bd7c242f26c0b2f2a0cc624e1a7cbc0698bc2a1154428cd173de8bbdcae80a6 -->
 # mcp-tool-surface
 
 ## Requirements
@@ -57,6 +57,39 @@ parameters per MCP convention).
 - **AND** `force` SHALL NOT override unsupported-delta refusals
   (MODIFIED / REMOVED / RENAMED) or non-file occupants; those
   remain hard refusals as in the CLI
+
+#### Scenario: `display` accepts `view`, `include_contents`, and `part_id` parameters
+- **WHEN** a client calls `display` with `view: "instructions"` and
+  `part_id: "specifications"`
+- **THEN** the server returns the instructions text and structured
+  payload matching ``nbspec display instructions <proposal-id> specifications``
+- **AND** the server SHALL NOT expose a `full` parameter
+- **AND** when `view` is omitted it defaults to `"status"`, and
+  `include_contents` defaults to `false` matching
+  ``nbspec display status <proposal-id>``
+
+#### Scenario: Instructions view without `part_id` refuses
+- **WHEN** a client calls `display` with `view: "instructions"` and no
+  `part_id`
+- **THEN** the call refuses, naming the missing `part_id`, and no
+  instructions output is produced
+
+#### Scenario: `part_id` on the status view refuses
+- **WHEN** a client calls `display` with a `part_id` and `view: "status"`
+  or with `view` omitted
+- **THEN** the call refuses as an incompatible argument rather
+  than ignoring `part_id`
+
+#### Scenario: `include_contents` on the instructions view refuses
+- **WHEN** a client calls `display` with `view: "instructions"` and an
+  explicitly supplied `include_contents`, `true` or `false`
+- **THEN** the call refuses as an incompatible argument rather
+  than ignoring `include_contents`
+
+#### Scenario: Legacy `full` parameter is refused
+- **WHEN** a client calls `display` with a `full` parameter
+- **THEN** the call refuses; `full` is neither exposed in discovery
+  nor silently ignored, so the removal is observable
 
 ### Requirement: Notebook resolution held per server lifetime
 The system SHALL resolve the project notebook once at server
@@ -174,3 +207,72 @@ For `nbspec render --diff` and the MCP `render` tool with `diff: true`, the syst
 - **WHEN** a custom structure makes a durable target path duplicate a path emitted for a target-less document or the synthesized tasks document (or a part renders `tasks.md` where the synthesized tasks document also appears)
 - **THEN** the operation fails with a diagnostic naming the duplicate path
 - **AND** no partial diff is returned
+
+### Requirement: Display splits into status and instructions views
+The display verb SHALL require a view subcommand. The command
+``display status [--include-contents] <proposal-id>`` SHALL report
+the change status summary (meta summary, artifact readiness, work
+progress, review state, and drift); note contents and folder
+listings SHALL be included only when `--include-contents` is
+given. The command
+``display instructions <proposal-id> <proposal-part-class-id>``
+SHALL print the authoring instruction declared for one proposal
+part in the change's resolved structure, resolved through the
+declared `source` pairing to the paired artifact. There SHALL be
+no bare display form and no `--full` flag; the split is breaking
+with no compatibility path. An unknown proposal-part class-id
+SHALL refuse, naming the id. The instructions structured payload
+SHALL carry `change_id`, `part_id`, `artifact_id`, `description`,
+`instruction`, and `requires`, where `description` and `requires`
+are values of the paired artifact declaration (`description` null
+when the artifact declares none; `requires` the declared list,
+empty when it declares none). When the selected part has no
+paired artifact, `artifact_id` SHALL be null, `description` SHALL
+be null, `instruction` SHALL be null, and `requires` SHALL be an
+empty array, and the text output SHALL carry an explicit
+no-instruction-declared notice. The status structured payload
+SHALL keep its existing keys.
+
+#### Scenario: Status view without contents
+- **WHEN** an operator runs ``display status add-foo``
+- **THEN** the output reports status, readiness, work, review, and
+  drift without artifact note contents
+
+#### Scenario: Status view with contents
+- **WHEN** an operator runs ``display status --include-contents add-foo``
+- **THEN** the status output additionally includes artifact note
+  contents and folder listings
+
+#### Scenario: Instructions view for a paired part
+- **WHEN** an operator runs ``display instructions add-foo specifications``
+- **THEN** the text output contains the instruction declared by
+  the artifact paired with the specifications proposal part
+- **AND** the structured payload names the part, its paired
+  artifact, the artifact description, and the instruction text
+
+#### Scenario: Instructions resolve through an explicit source pairing
+- **WHEN** an artifact with class-id `specifications` declares
+  `source: spec-parts`, the proposal part class-id is `spec-parts`, and
+  an operator runs ``display instructions add-foo spec-parts``
+- **THEN** the structured payload carries `part_id` `spec-parts` and
+  `artifact_id` `specifications` with the `specifications` artifact
+  instruction
+
+#### Scenario: Instructions view refuses an unknown part
+- **WHEN** an operator runs ``display instructions add-foo bogus``
+- **THEN** the operation refuses, naming the unknown class-id
+
+#### Scenario: Instructions view for an unpaired part
+- **WHEN** an operator runs ``display instructions add-foo unpaired-part``
+  and the resolved structure declares that part with no paired
+  artifact pointing at it
+- **THEN** the operation succeeds; the structured payload carries
+  `part_id` `unpaired-part`, `artifact_id` null, `description` null,
+  `instruction` null, and `requires` an empty array
+- **AND** the text output carries a no-instruction-declared notice
+
+#### Scenario: Paired artifact without a description
+- **WHEN** the paired artifact declares no description and an
+  operator runs the instructions view for its part
+- **THEN** the structured `description` is null while the
+  instruction text is still returned

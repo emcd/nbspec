@@ -1,4 +1,4 @@
-<!-- nbspec: change=add-diagnostic-codes notebook=nbspec note=proposals/add-diagnostic-codes/specifications/section-manifests.md hash=sha256:e7ca0850a3f3961dea92b64982169ecef406f5e4759767366a4612f2cbbc399e -->
+<!-- nbspec: change=add-display-instructions notebook=nbspec note=proposals/add-display-instructions/specifications/section-manifests.md hash=sha256:6d38dc8c2bdf99812f3a2b4f938b1df0a4685322bc64dcc8984cdedd485c8c73 -->
 # Section manifests
 
 ## Requirements
@@ -247,3 +247,47 @@ delta here.
 - **THEN** the diagnostic carries `code` =
   `invalid-content-interpretation` and `detail` =
   `missing-required-section`
+
+### Requirement: Paired artifacts declare authoring instruction
+Every artifact SHALL declare a non-blank authoring instruction.
+Existing source validation is preserved unchanged: every artifact
+effective source (explicit, or its own class-id by default) SHALL
+resolve to a declared proposal part, and ambiguous pairing SHALL
+refuse. Because a valid artifact therefore always pairs with a
+proposal part, structure loading SHALL refuse any structure whose
+artifact declares no instruction or a blank (whitespace-only) one,
+naming the artifact class-id, for every operation that resolves
+the structure. A standalone proposal part with no paired artifact
+declares no instruction and is exempt: proposal parts carry no
+instruction field, so guidance attaches only on the artifact side
+of a pairing.
+
+#### Scenario: Artifact without instruction refuses load
+- **WHEN** a structure declares an artifact whose effective source
+  resolves to a proposal part and the artifact declares no instruction
+- **THEN** loading the structure fails with a refusal naming the
+  artifact class-id
+- **AND** no operation proceeds against that structure
+
+#### Scenario: Blank instruction counts as absent
+- **WHEN** an artifact declares an instruction containing only
+  whitespace
+- **THEN** loading the structure refuses as if the instruction were
+  absent
+
+#### Scenario: Standalone integral proposal part loads without guidance
+- **WHEN** a structure declares an integral proposal part with no
+  paired artifact
+- **THEN** the structure loads normally; the part carries no
+  instruction obligation
+
+#### Scenario: Unresolved artifact source still refuses
+- **WHEN** an artifact effective source names no declared proposal
+  part
+- **THEN** loading the structure refuses under the existing source
+  validation, unchanged by this requirement
+
+#### Scenario: Default structure loads
+- **WHEN** the embedded default structure is resolved
+- **THEN** it loads without refusal, because every artifact declares
+  authoring instruction
