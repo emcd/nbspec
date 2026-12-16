@@ -1,4 +1,4 @@
-<!-- nbspec: change=add-diagnostic-codes notebook=nbspec note=proposals/add-diagnostic-codes/specifications/merge-delta-sections.md hash=sha256:38ca882b5ca8c3a99ed832c51488a4e8b25f7accd41a69525ce66f26f8c48811 -->
+<!-- nbspec: change=add-bulk-validate notebook=nbspec note=proposals/add-bulk-validate/specifications/merge-delta-sections.md hash=sha256:139d6670ed0af9b3201cdc0ebc0018991e4dc62fff1a9094d51bbf0d29cf4bce -->
 # Merge delta sections
 
 ## Requirements
@@ -350,10 +350,20 @@ The delta-grammar interpretation registry owns these `detail`
 values under the `invalid-content-interpretation` umbrella:
 `no-delta-sections`, `empty-section`,
 `duplicate-requirement`, `missing-normative-text`,
-`missing-scenario`, and `empty-scenario`. Diagnostics for
-delta-structure violations SHALL carry `code` =
+`missing-scenario`, `empty-scenario`,
+`missing-requirements-container`, and `empty-document`.
+Diagnostics for delta-structure and integral target-grammar
+violations SHALL carry `code` =
 `invalid-content-interpretation` and `detail` from this list.
 New detail codes join this registry only via spec delta here.
+`empty-document` is owned for delta-grammar documents (delta
+specifications and integral target documents under the
+delta-specification interpretation) only; other interpretations
+report absent content as sweep item errors, never with this
+registry. `missing-requirements-container` applies to integral
+target documents under main-container semantics (repeated
+containers follow the standing target parser); a present
+container with zero requirements reports `empty-section`.
 
 #### Scenario: Grammar violation carries its registry detail
 
@@ -361,3 +371,25 @@ New detail codes join this registry only via spec delta here.
 - **THEN** the diagnostic carries `code` =
   `invalid-content-interpretation` and `detail` =
   `missing-scenario`
+
+#### Scenario: Empty durable document carries its registry detail
+
+- **WHEN** the artifacts sweep finds a durable document with no
+  authored content
+- **THEN** the diagnostic carries `code` =
+  `invalid-content-interpretation` and `detail` =
+  `empty-document`
+
+#### Scenario: Missing container on a target document
+
+- **WHEN** an integral target document has authored content but
+  no `## Requirements` container
+- **THEN** the diagnostic carries `code` =
+  `invalid-content-interpretation` and `detail` =
+  `missing-requirements-container`
+
+#### Scenario: Present empty container on a target document
+
+- **WHEN** an integral target document has a `## Requirements`
+  container with zero requirements
+- **THEN** the diagnostic carries `detail` = `empty-section`

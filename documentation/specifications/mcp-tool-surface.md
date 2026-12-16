@@ -1,4 +1,4 @@
-<!-- nbspec: change=add-display-instructions notebook=nbspec note=proposals/add-display-instructions/specifications/mcp-tool-surface.md hash=sha256:2bd7c242f26c0b2f2a0cc624e1a7cbc0698bc2a1154428cd173de8bbdcae80a6 -->
+<!-- nbspec: change=add-bulk-validate notebook=nbspec note=proposals/add-bulk-validate/specifications/mcp-tool-surface.md hash=sha256:f4fe265e8229888a3f2b8d1f1b001a90b872155ce15f532aec69db0bc013403d -->
 # mcp-tool-surface
 
 ## Requirements
@@ -90,6 +90,20 @@ parameters per MCP convention).
 - **WHEN** a client calls `display` with a `full` parameter
 - **THEN** the call refuses; `full` is neither exposed in discovery
   nor silently ignored, so the removal is observable
+
+#### Scenario: `validate` accepts `target` and `change_id` parameters
+- **WHEN** a client calls `validate` with `target: "proposals"`
+- **THEN** the server sweeps every change namespace and returns
+  the sweep report matching ``validate proposals``
+- **AND** when `target` is "proposal" it requires `change_id`
+- **AND** supplying `change_id` with `target` "proposals",
+  "artifacts", or omitted refuses as an incompatible argument
+- **AND** explicit nulls for `target` or `change_id` refuse as
+  untyped rather than reading as omission
+- **AND** with `target` and `change_id` both omitted the call
+  sweeps both collections (scope `all`)
+- **AND** `{"change_id": "add-foo"}` alone refuses; the migration
+  is `{"target": "proposal", "change_id": "add-foo"}`
 
 ### Requirement: Notebook resolution held per server lifetime
 The system SHALL resolve the project notebook once at server
@@ -276,3 +290,151 @@ SHALL keep its existing keys.
   operator runs the instructions view for its part
 - **THEN** the structured `description` is null while the
   instruction text is still returned
+
+### Requirement: Validate sweeps proposals and artifacts
+The validate verb SHALL accept a target subcommand or none.
+``validate proposal <proposal-id>`` SHALL validate one change
+exactly as the single-change form does today, including its
+failure report, structured payload, and exit semantics.
+``validate proposals`` SHALL validate every change namespace
+under ``proposals/`` in change-id order. ``validate artifacts``
+SHALL validate every durable document enumerated from the
+configured structure's artifact storage locations, in path
+order, with reads confined to the project root; a storage
+directory that does not exist contributes zero items.
+Proposal candidates SHALL be selected as direct child
+directories of ``proposals/`` whose names pass change-id
+validation, before any meta load; a candidate with missing or
+malformed meta is a failed item, never absence. Artifact
+enumeration SHALL fail closed per binding: a storage location
+containing ``{proposal-id}`` is unsupported for a targetless
+sweep and yields one failed enumeration entry; a directory that
+exists but cannot be listed, a match that is not a regular file
+or escapes the project root, and a file matched by more than one
+artifact binding each yield one failed enumeration entry.
+Failed enumeration entries carry kind and id (the location
+template, the ambiguous path, or ``proposals`` for the proposals
+directory), count in the totals, and never reduce a sweep to a
+successful zero: other items and, in bare mode, the other
+collection SHALL still be reported. An artifact with no storage
+location contributes zero items by definition, and failure to
+load the configured structure itself is a hard error before any
+report. Bare
+``validate`` SHALL sweep proposals and artifacts together,
+proposals first. A target is optional only where the targetless
+invocation denotes the whole collection; validate is that case.
+Each sweep item SHALL be reported valid, invalid (with
+diagnostics), or error (load, parse, or enumeration failure
+carrying its error text), and a failed item SHALL NOT stop the
+sweep. The report SHALL open with a totals line of the form
+``validate: <passed> passed, <failed> failed (<total> items)``,
+list one line per item, and include diagnostics for invalid
+items in the existing ``note:line: [artifact] message`` form,
+with artifact diagnostics naming the repository-relative path.
+The command SHALL exit successfully if and only if the failed
+count is zero; an empty sweep succeeds with zero totals. Sweep
+structured payloads SHALL carry `valid`, `scope` (`proposals`,
+`artifacts`, or `all`), `total`, `passed`, `failed`, and
+`results` entries carrying `kind`, `id`, `valid`, `diagnostics`,
+and `error` (null when the item is valid). An artifact whose
+contract binds an external validator SHALL count as a failed
+item with an explicit error: the sweep SHALL NOT launch
+validators and SHALL NOT pass such artifacts silently.
+The same fail-closed rule applies when an artifact storage
+profile requires an external parser, even if its contract binds
+no external validator: such artifacts count as failed items
+with an explicit error and no parser is launched. For
+delta-specification artifacts the sweep SHALL follow the
+standing native target-parser semantics (repeated
+``## Requirements`` containers parse as the merge path parses
+them): no container reports `missing-requirements-container`, a
+present container with zero requirements reports
+`empty-section`, and a document with no authored content
+reports `empty-document` (delta-grammar scope only). Other
+native interpretations are presence-only in v1: a document with
+no authored content is a failed item carrying an error, not a
+diagnostic. Documents that cannot be read as UTF-8 are failed
+items carrying the read error; grammar diagnostics apply only
+to successfully read documents.
+
+#### Scenario: Proposals sweep reports mixed results and fails
+- **WHEN** ``validate proposals`` runs over one valid and one
+  invalid change
+- **THEN** the report opens with totals showing one passed and
+  one failed, lists both items, includes the invalid change
+  diagnostics, and the command exits nonzero
+
+#### Scenario: Load failure counts as a failed item and the sweep continues
+- **WHEN** a swept change has an unparseable meta note and a
+  later change is valid
+- **THEN** the first item reports error with the load failure
+  text, the second item is still reported, and the totals count
+  one failed item
+
+#### Scenario: Artifacts sweep checks durable specifications
+- **WHEN** ``validate artifacts`` runs and a durable
+  specification contains a requirement with no scenario
+- **THEN** the item reports invalid with a `missing-scenario`
+  diagnostic naming the repository-relative path
+
+#### Scenario: Bare validate sweeps both collections
+- **WHEN** bare ``validate`` runs with one proposal and one
+  artifact document present
+- **THEN** the results carry both kinds, proposals first, under
+  scope `all`
+
+#### Scenario: Empty sweep succeeds with zero totals
+- **WHEN** ``validate proposals`` runs in a notebook with no
+  change namespaces
+- **THEN** the totals read zero passed, zero failed, zero items
+  and the command exits successfully
+
+#### Scenario: Single proposal validation keeps its payload
+- **WHEN** ``validate proposal add-foo`` runs
+- **THEN** the structured payload carries `valid`, `change_id`,
+  `documents_checked`, and `structure` as the single-change form
+  does today
+
+#### Scenario: Failed artifacts inventory preserves proposal results
+- **WHEN** bare ``validate`` runs and an artifacts storage
+  directory exists but cannot be listed, while one proposal is valid
+- **THEN** the report includes the valid proposal result and one
+  failed enumeration entry, and the totals show a failure
+
+#### Scenario: Unsupported location template fails enumeration
+- **WHEN** a configured artifact location contains
+  ``{proposal-id}``
+- **THEN** the artifacts sweep reports one failed enumeration
+  entry for that binding instead of silently contributing zero
+  items
+
+#### Scenario: Missing requirements container
+- **WHEN** a durable specification has authored content but no
+  ``## Requirements`` container
+- **THEN** the item is invalid with detail
+  `missing-requirements-container`
+
+#### Scenario: Present but empty requirements container
+- **WHEN** a durable specification has a ``## Requirements``
+  container with zero requirements
+- **THEN** the item is invalid with detail `empty-section`
+  (repeated containers follow standing target-parser semantics)
+
+#### Scenario: Empty durable specification document
+- **WHEN** a durable specification file has no authored content
+- **THEN** the item is invalid with detail `empty-document`
+
+#### Scenario: Empty presence-only document fails as an error item
+- **WHEN** a durable design document has no authored content
+- **THEN** the item fails with an error entry and no diagnostic
+
+#### Scenario: External parser artifact fails without execution
+- **WHEN** an artifact storage profile selects an external
+  parser driver
+- **THEN** the item fails with an explicit error and no parser
+  is launched
+
+#### Scenario: Invalid UTF-8 artifact is an error item
+- **WHEN** a durable document cannot be read as UTF-8
+- **THEN** the item fails with the read error and carries no
+  grammar diagnostics
