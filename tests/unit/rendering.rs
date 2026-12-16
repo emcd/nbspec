@@ -29,7 +29,7 @@ fn fixture_change(root: &Path) -> PathBuf {
     fs::create_dir_all(change.join("specifications/nested")).unwrap();
     fs::create_dir_all(change.join("designs")).unwrap();
     fs::create_dir_all(change.join("decisions")).unwrap();
-    fs::write(change.join("proposal.md"), "# proposal\n\nWhy: reasons.\n")
+    fs::write(change.join("summary.md"), "# proposal\n\nWhy: reasons.\n")
         .unwrap();
     fs::write(change.join("meta.md"), "# meta\n\n```json\n{}\n```\n").unwrap();
     fs::write(
@@ -66,7 +66,7 @@ fn renders_documents_in_schema_and_path_order() {
     assert_eq!(
         paths,
         vec![
-            "proposal.md",
+            "summary.md",
             "specifications/alpha.md",
             "specifications/nested/beta.md",
             "designs/gamma.md",
@@ -128,7 +128,7 @@ fn proposal_renders_without_merge_target() {
             .unwrap();
     let proposal = documents
         .iter()
-        .find(|document| document.artifact_id == "proposal")
+        .find(|document| document.artifact_id == "summary")
         .unwrap();
     assert_eq!(proposal.target_path, None);
     fs::remove_dir_all(&root).unwrap();
@@ -174,7 +174,7 @@ fn write_tree_replaces_stale_contents() {
     assert!(!destination.join("stale.md").exists());
     assert!(destination.join("specifications/nested/beta.md").is_file());
     assert_eq!(
-        fs::read_to_string(destination.join("proposal.md")).unwrap(),
+        fs::read_to_string(destination.join("summary.md")).unwrap(),
         "# proposal\n\nWhy: reasons.\n"
     );
     fs::remove_dir_all(&root).unwrap();
@@ -207,8 +207,8 @@ fn diff_reports_new_documents_from_dev_null() {
     // Target-less documents appear as new files under the change
     // namespace prefix, proposal first in rendered order.
     assert!(diff.starts_with(
-        "diff --git a/proposals/add-demo/proposal.md \
-         b/proposals/add-demo/proposal.md\nnew file mode 100644\n"
+        "diff --git a/proposals/add-demo/summary.md \
+         b/proposals/add-demo/summary.md\nnew file mode 100644\n"
     ));
     assert!(diff.contains("+# proposal"));
     fs::remove_dir_all(&root).unwrap();
@@ -289,7 +289,7 @@ fn complete_diff_includes_synthesized_tasks_last() {
         &HashMap::new(),
     )
     .unwrap();
-    let proposal_at = diff.find("a/proposals/add-demo/proposal.md").unwrap();
+    let proposal_at = diff.find("a/proposals/add-demo/summary.md").unwrap();
     let spec_at = diff
         .find("a/documentation/specifications/alpha.md")
         .unwrap();
@@ -322,7 +322,7 @@ fn complete_diff_without_work_note_omits_tasks() {
     )
     .unwrap();
     assert!(!diff.contains("a/proposals/add-demo/tasks.md"));
-    assert!(diff.contains("a/proposals/add-demo/proposal.md"));
+    assert!(diff.contains("a/proposals/add-demo/summary.md"));
     fs::remove_dir_all(&root).unwrap();
 }
 
@@ -335,8 +335,8 @@ fn complete_diff_refuses_durable_prefix_collision() {
     fs::create_dir_all(&project).unwrap();
     let mut durable =
         hash_fixture_document("specifications/alpha.md", "# alpha\n");
-    durable.target_path = Some("proposals/add-demo/proposal.md".to_string());
-    let targetless = hash_fixture_document("proposal.md", "# proposal\n");
+    durable.target_path = Some("proposals/add-demo/summary.md".to_string());
+    let targetless = hash_fixture_document("summary.md", "# proposal\n");
     let error = complete_change_diff(
         &[durable, targetless],
         &project,
@@ -346,7 +346,7 @@ fn complete_diff_refuses_durable_prefix_collision() {
     )
     .unwrap_err();
     assert!(
-        error.to_string().contains("proposals/add-demo/proposal.md"),
+        error.to_string().contains("proposals/add-demo/summary.md"),
         "diagnostic names the duplicate path: {error}"
     );
     fs::remove_dir_all(&root).unwrap();
@@ -560,9 +560,9 @@ fn aggregate_hash_is_deterministic_and_order_independent() {
 #[test]
 fn aggregate_hash_changes_on_body_edit() {
     let original =
-        hash_fixture_document("proposal.md", "# proposal\n\nWhy: reasons.\n");
+        hash_fixture_document("summary.md", "# proposal\n\nWhy: reasons.\n");
     let edited = hash_fixture_document(
-        "proposal.md",
+        "summary.md",
         "# proposal\n\nWhy: better reasons.\n",
     );
     assert_ne!(
@@ -574,7 +574,7 @@ fn aggregate_hash_changes_on_body_edit() {
 
 #[test]
 fn aggregate_hash_changes_on_added_document() {
-    let proposal = hash_fixture_document("proposal.md", "# proposal\n");
+    let proposal = hash_fixture_document("summary.md", "# proposal\n");
     let spec = hash_fixture_document("specifications/alpha.md", "# alpha\n");
     assert_ne!(
         aggregate_content_hash(std::slice::from_ref(&proposal)),
@@ -610,7 +610,7 @@ fn timestamp_filename_replaced_by_h1_slug_in_tree_path() {
     let root = unique_temp_root("rendering-timestamp-slug");
     let change = root.join("notebook/proposals/add-demo");
     fs::create_dir_all(change.join("specifications")).unwrap();
-    fs::write(change.join("proposal.md"), "# proposal\n\nWhy.\n").unwrap();
+    fs::write(change.join("summary.md"), "# proposal\n\nWhy.\n").unwrap();
     fs::write(change.join("meta.md"), "# meta\n\n```json\n{}\n```\n").unwrap();
     fs::write(
         change.join("20260101000000.todo.md"),
@@ -652,7 +652,7 @@ fn non_timestamp_filename_preserved_in_tree_path() {
     let root = unique_temp_root("rendering-non-timestamp");
     let change = root.join("notebook/proposals/add-demo");
     fs::create_dir_all(change.join("specifications")).unwrap();
-    fs::write(change.join("proposal.md"), "# proposal\n\nWhy.\n").unwrap();
+    fs::write(change.join("summary.md"), "# proposal\n\nWhy.\n").unwrap();
     fs::write(change.join("meta.md"), "# meta\n\n```json\n{}\n```\n").unwrap();
     fs::write(
         change.join("20260101000000.todo.md"),
@@ -684,7 +684,7 @@ fn timestamp_filename_without_h1_falls_back_to_original() {
     let root = unique_temp_root("rendering-timestamp-no-h1");
     let change = root.join("notebook/proposals/add-demo");
     fs::create_dir_all(change.join("specifications")).unwrap();
-    fs::write(change.join("proposal.md"), "# proposal\n\nWhy.\n").unwrap();
+    fs::write(change.join("summary.md"), "# proposal\n\nWhy.\n").unwrap();
     fs::write(change.join("meta.md"), "# meta\n\n```json\n{}\n```\n").unwrap();
     fs::write(
         change.join("20260101000000.todo.md"),
@@ -716,7 +716,7 @@ fn duplicate_h1_slugs_across_timestamp_notes_collide() {
     let root = unique_temp_root("rendering-collision-duplicate-h1");
     let change = root.join("notebook/proposals/add-demo");
     fs::create_dir_all(change.join("specifications")).unwrap();
-    fs::write(change.join("proposal.md"), "# proposal\n\n## Why\n\nWhy.\n")
+    fs::write(change.join("summary.md"), "# proposal\n\n## Why\n\nWhy.\n")
         .unwrap();
     fs::write(change.join("meta.md"), "# meta\n\n```json\n{}\n```\n").unwrap();
     fs::write(
@@ -749,7 +749,7 @@ fn timestamp_slug_colliding_with_named_note_is_rejected() {
     let root = unique_temp_root("rendering-collision-named");
     let change = root.join("notebook/proposals/add-demo");
     fs::create_dir_all(change.join("specifications")).unwrap();
-    fs::write(change.join("proposal.md"), "# proposal\n\n## Why\n\nWhy.\n")
+    fs::write(change.join("summary.md"), "# proposal\n\n## Why\n\nWhy.\n")
         .unwrap();
     fs::write(change.join("meta.md"), "# meta\n\n```json\n{}\n```\n").unwrap();
     fs::write(
@@ -842,7 +842,7 @@ fn timestamp_filename_with_fenced_h1_falls_back_to_original() {
     let root = unique_temp_root("rendering-timestamp-fenced-h1");
     let change = root.join("notebook/proposals/add-demo");
     fs::create_dir_all(change.join("specifications")).unwrap();
-    fs::write(change.join("proposal.md"), "# proposal\n\n## Why\n\nWhy.\n")
+    fs::write(change.join("summary.md"), "# proposal\n\n## Why\n\nWhy.\n")
         .unwrap();
     fs::write(change.join("meta.md"), "# meta\n\n```json\n{}\n```\n").unwrap();
     fs::write(
@@ -878,7 +878,7 @@ fn namespaced_template_renders_and_resolves_target() {
     let root = unique_temp_root("rendering-namespaced");
     let change = root.join("notebook/proposals/add-demo");
     fs::create_dir_all(change.join("changes/add-demo/specs")).unwrap();
-    fs::write(change.join("proposal.md"), "# proposal\n").unwrap();
+    fs::write(change.join("summary.md"), "# proposal\n").unwrap();
     fs::write(
         change.join("changes/add-demo/specs/alpha.md"),
         "# alpha\n\nContent.\n",
@@ -907,7 +907,7 @@ fn notebook_symlink_refuses_fail_closed() {
     let root = unique_temp_root("rendering-symlink");
     let change = root.join("notebook/proposals/add-demo");
     fs::create_dir_all(change.join("specifications")).unwrap();
-    fs::write(change.join("proposal.md"), "# proposal\n").unwrap();
+    fs::write(change.join("summary.md"), "# proposal\n").unwrap();
     let outside = root.join("outside.md");
     fs::write(&outside, "# outside\n").unwrap();
     #[cfg(unix)]

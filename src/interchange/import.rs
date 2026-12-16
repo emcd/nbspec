@@ -83,8 +83,9 @@ pub async fn build_import_plan(
                 if options.no_active {
                     entries.push(PlanEntry::Skip {
                         source_path: active.root.clone(),
-                        reason: "--no-active excludes active change ingestion"
-                            .to_string(),
+                        reason:
+                            "--no-active excludes active proposal ingestion"
+                                .to_string(),
                     });
                     continue;
                 }
@@ -93,9 +94,9 @@ pub async fn build_import_plan(
                 // validation; `Transaction::commit` validates
                 // `PathCollision` / `DuplicateTitleHeading` / `PathIgnored`
                 // at commit time (collect-then-abort, one checkpoint per
-                // change_id).
+                // proposal_id).
                 entries.push(PlanEntry::ActiveWrite {
-                    change_id: active.change_id.clone(),
+                    proposal_id: active.proposal_id.clone(),
                     source_path: active.root.clone(),
                 });
             },
@@ -110,10 +111,10 @@ pub async fn build_import_plan(
                 }
                 let target_path = format!(
                     "documentation/archives/{}.tar.zst",
-                    archive.change_id
+                    archive.proposal_id
                 );
                 entries.push(PlanEntry::ArchiveWrite {
-                    change_id: archive.change_id.clone(),
+                    proposal_id: archive.proposal_id.clone(),
                     source_path: archive.root.clone(),
                     target_path: PathBuf::from(target_path),
                 });
@@ -269,21 +270,21 @@ pub async fn execute_import_plan(
     let mut preflight_failures: Vec<String> = Vec::new();
     for entry in &plan.entries {
         if let PlanEntry::ActiveWrite {
-            change_id,
+            proposal_id,
             source_path,
         } = entry
             && let Err(error) = preflight_active_source(
                 client,
                 notebook_name,
-                change_id,
+                proposal_id,
                 source_path,
             )
             .await
         {
             let msg = format!("{error}");
-            preflight_failures.push(format!("active:{change_id}:{msg}"));
+            preflight_failures.push(format!("active:{proposal_id}:{msg}"));
             output.push_str(&format!(
-                "preflight failure: active {change_id}: {msg}\n"
+                "preflight failure: active {proposal_id}: {msg}\n"
             ));
         }
     }
@@ -305,27 +306,27 @@ pub async fn execute_import_plan(
         for entry in &plan.entries {
             match entry {
                 PlanEntry::ActiveWrite {
-                    change_id,
+                    proposal_id,
                     source_path,
                 } => {
                     match execute_active_via_transaction(
                         client,
                         notebook_name,
-                        change_id,
+                        proposal_id,
                         source_path,
                     )
                     .await
                     {
                         Ok(()) => {
-                            written.push(format!("active:{change_id}"));
+                            written.push(format!("active:{proposal_id}"));
                             output.push_str(&format!(
-                                "wrote active {change_id} at {source} via Transaction (1 checkpoint)\n",
-                                change_id = change_id,
+                                "wrote active {proposal_id} at {source} via Transaction (1 checkpoint)\n",
+                                proposal_id = proposal_id,
                                 source = source_path.display()
                             ));
                             if plan.delete_original {
                                 active_to_prove.push((
-                                    change_id.clone(),
+                                    proposal_id.clone(),
                                     source_path.clone(),
                                 ));
                             }
@@ -333,46 +334,47 @@ pub async fn execute_import_plan(
                         Err(error) => {
                             let msg = format!("{error}");
                             write_failures
-                                .push(format!("active:{change_id}:{msg}"));
+                                .push(format!("active:{proposal_id}:{msg}"));
                             output.push_str(&format!(
-                                "write failure: active {change_id}: {msg}\n"
+                                "write failure: active {proposal_id}: {msg}\n"
                             ));
                         },
                     }
                 },
                 PlanEntry::ArchiveWrite {
-                    change_id,
+                    proposal_id,
                     source_path,
                     target_path,
                 } => {
                     let archive = ArchiveTree {
                         root: source_path.clone(),
-                        change_id: change_id.clone(),
+                        proposal_id: proposal_id.clone(),
                     };
                     let bytes = match import_archive_tree(&archive)
                         .map_err(crate::operations::OperationError::from)
                     {
                         Ok(bytes) => bytes,
                         Err(error) => {
-                            write_failures
-                                .push(format!("archive:{change_id}:{error}"));
+                            write_failures.push(format!(
+                                "archive:{proposal_id}:{error}"
+                            ));
                             output.push_str(&format!(
-                                "write failure: archive {change_id}: {error}\n"
+                                "write failure: archive {proposal_id}: {error}\n"
                             ));
                             continue;
                         },
                     };
                     if let Err(error) =
-                        write_archive_file(change_id, target_path, &bytes)
+                        write_archive_file(proposal_id, target_path, &bytes)
                     {
                         write_failures
-                            .push(format!("archive:{change_id}:{error}"));
+                            .push(format!("archive:{proposal_id}:{error}"));
                         output.push_str(&format!(
-                            "write failure: archive {change_id}: {error}\n"
+                            "write failure: archive {proposal_id}: {error}\n"
                         ));
                         continue;
                     }
-                    written.push(format!("archive:{change_id}"));
+                    written.push(format!("archive:{proposal_id}"));
                     output.push_str(&format!(
                         "wrote archive {target} ({size} bytes)\n",
                         target = target_path.display(),
@@ -380,9 +382,9 @@ pub async fn execute_import_plan(
                     ));
                     if plan.delete_original {
                         archive_to_delete
-                            .push((change_id.clone(), source_path.clone()));
+                            .push((proposal_id.clone(), source_path.clone()));
                         archive_target_path_by_id
-                            .insert(change_id.clone(), target_path.clone());
+                            .insert(proposal_id.clone(), target_path.clone());
                     }
                 },
                 PlanEntry::Refusal { .. } | PlanEntry::Skip { .. } => {
@@ -410,24 +412,26 @@ pub async fn execute_import_plan(
         // whose write succeeded).
         let pending: Vec<(String, PathBuf, &'static str)> = active_to_prove
             .iter()
-            .map(|(change_id, source_path)| {
-                (change_id.clone(), source_path.clone(), "active")
+            .map(|(proposal_id, source_path)| {
+                (proposal_id.clone(), source_path.clone(), "active")
             })
-            .chain(archive_to_delete.iter().map(|(change_id, source_path)| {
-                (change_id.clone(), source_path.clone(), "archive")
-            }))
+            .chain(archive_to_delete.iter().map(
+                |(proposal_id, source_path)| {
+                    (proposal_id.clone(), source_path.clone(), "archive")
+                },
+            ))
             .collect();
 
         let mut staging_failed = false;
-        for (change_id, source_path, kind) in &pending {
+        for (proposal_id, source_path, kind) in &pending {
             let quarantine = match quarantine_path_for(source_path) {
                 Ok(path) => path,
                 Err(error) => {
                     write_failures.push(format!(
-                        "delete-source:{kind}:{change_id}:quarantine-path:{error}"
+                        "delete-source:{kind}:{proposal_id}:quarantine-path:{error}"
                     ));
                     output.push_str(&format!(
-                        "delete failure: {kind} {change_id}: cannot derive quarantine path: {error}\n"
+                        "delete failure: {kind} {proposal_id}: cannot derive quarantine path: {error}\n"
                     ));
                     staging_failed = true;
                     break;
@@ -443,7 +447,7 @@ pub async fn execute_import_plan(
             match rename_no_replace(source_path, &quarantine) {
                 Ok(()) => {
                     staged.push((
-                        change_id.clone(),
+                        proposal_id.clone(),
                         source_path.clone(),
                         quarantine,
                         kind,
@@ -451,10 +455,10 @@ pub async fn execute_import_plan(
                 },
                 Err(error) => {
                     write_failures.push(format!(
-                        "delete-source:{kind}:{change_id}:quarantine-rename:{error}"
+                        "delete-source:{kind}:{proposal_id}:quarantine-rename:{error}"
                     ));
                     output.push_str(&format!(
-                        "delete failure: {kind} {change_id}: cannot rename to quarantine: {error}; \
+                        "delete failure: {kind} {proposal_id}: cannot rename to quarantine: {error}; \
                          reserved quarantine at {} may indicate a prior failed run",
                         quarantine.display()
                     ));
@@ -468,22 +472,22 @@ pub async fn execute_import_plan(
             // restoration errors are surfaced (not silently dropped)
             // so the operator knows if any source remained
             // quarantined because rollback failed.
-            for (change_id, original_path, quarantine_path, kind) in
+            for (proposal_id, original_path, quarantine_path, kind) in
                 staged.iter().rev()
             {
                 match std::fs::rename(quarantine_path, original_path) {
                     Ok(()) => {
                         output.push_str(&format!(
-                            "restored {kind} {change_id} from quarantine after staging failure\n"
+                            "restored {kind} {proposal_id} from quarantine after staging failure\n"
                         ));
                     },
                     Err(error) => {
                         rollback_failures.push(format!(
-                            "{kind}:{change_id}:cannot restore from quarantine {quarantine}: {error}",
+                            "{kind}:{proposal_id}:cannot restore from quarantine {quarantine}: {error}",
                             quarantine = quarantine_path.display()
                         ));
                         output.push_str(&format!(
-                            "RESTORE FAILURE: {kind} {change_id}: source remains at quarantine {}: {error}\n",
+                            "RESTORE FAILURE: {kind} {proposal_id}: source remains at quarantine {}: {error}\n",
                             quarantine_path.display()
                         ));
                     },
@@ -507,11 +511,11 @@ pub async fn execute_import_plan(
                 .unwrap()
                 .as_nanos()
         ));
-        for (change_id, _original_path, quarantine_path, kind) in &staged {
+        for (proposal_id, _original_path, quarantine_path, kind) in &staged {
             if *kind == "active" {
                 match run_round_trip(
                     client,
-                    change_id,
+                    proposal_id,
                     quarantine_path,
                     &scratch,
                     notebook_name,
@@ -523,26 +527,26 @@ pub async fn execute_import_plan(
                         proofs_clean = false;
                         for divergence in &proof.divergences {
                             proof_divergences
-                                .push(format!("{change_id}:{divergence}"));
+                                .push(format!("{proposal_id}:{divergence}"));
                             output.push_str(&format!(
-                                "round-trip refusal: {change_id}:{divergence}\n"
+                                "round-trip refusal: {proposal_id}:{divergence}\n"
                             ));
                         }
                     },
                     Err(error) => {
                         proofs_clean = false;
                         proof_divergences
-                            .push(format!("{change_id}:round-trip:{error}"));
+                            .push(format!("{proposal_id}:round-trip:{error}"));
                         output.push_str(&format!(
-                            "round-trip refusal: {change_id}:{error}\n"
+                            "round-trip refusal: {proposal_id}:{error}\n"
                         ));
                     },
                 }
             } else if let Some(archive_path) =
-                archive_target_path_by_id.get(change_id)
+                archive_target_path_by_id.get(proposal_id)
             {
                 match archive_fidelity_proof(
-                    change_id,
+                    proposal_id,
                     quarantine_path,
                     archive_path,
                 ) {
@@ -554,29 +558,29 @@ pub async fn execute_import_plan(
                         proofs_clean = false;
                         for divergence in &divergences {
                             proof_divergences.push(format!(
-                                "{change_id}:archive:{divergence}"
+                                "{proposal_id}:archive:{divergence}"
                             ));
                             output.push_str(&format!(
-                                "archive fidelity proof refused: {change_id}:{divergence}\n"
+                                "archive fidelity proof refused: {proposal_id}:{divergence}\n"
                             ));
                         }
                     },
                     Err(other) => {
                         proofs_clean = false;
                         proof_divergences
-                            .push(format!("{change_id}:archive:{other}"));
+                            .push(format!("{proposal_id}:archive:{other}"));
                         output.push_str(&format!(
-                            "archive fidelity proof refused: {change_id}:{other}\n"
+                            "archive fidelity proof refused: {proposal_id}:{other}\n"
                         ));
                     },
                 }
             } else {
                 proofs_clean = false;
                 proof_divergences.push(format!(
-                    "{change_id}:archive:missing archive path for fidelity proof"
+                    "{proposal_id}:archive:missing archive path for fidelity proof"
                 ));
                 output.push_str(&format!(
-                    "archive fidelity proof refused: {change_id}: missing archive path\n"
+                    "archive fidelity proof refused: {proposal_id}: missing archive path\n"
                 ));
             }
         }
@@ -592,34 +596,35 @@ pub async fn execute_import_plan(
     // their original paths; rollback errors are surfaced.
     if plan.delete_original && !staged.is_empty() {
         if proofs_clean {
-            for (change_id, _original_path, quarantine_path, kind) in &staged {
+            for (proposal_id, _original_path, quarantine_path, kind) in &staged
+            {
                 retained_quarantines.push((
-                    change_id.clone(),
+                    proposal_id.clone(),
                     (*kind).to_string(),
                     quarantine_path.clone(),
                 ));
                 output.push_str(&format!(
-                    "quarantined {kind} {change_id} at {}; verify and remove manually\n",
+                    "quarantined {kind} {proposal_id} at {}; verify and remove manually\n",
                     quarantine_path.display()
                 ));
             }
         } else {
-            for (change_id, original_path, quarantine_path, kind) in
+            for (proposal_id, original_path, quarantine_path, kind) in
                 staged.iter().rev()
             {
                 match std::fs::rename(quarantine_path, original_path) {
                     Ok(()) => {
                         output.push_str(&format!(
-                            "restored {kind} {change_id} from quarantine after dirty proof\n"
+                            "restored {kind} {proposal_id} from quarantine after dirty proof\n"
                         ));
                     },
                     Err(error) => {
                         rollback_failures.push(format!(
-                            "{kind}:{change_id}:cannot restore from quarantine {quarantine}: {error}",
+                            "{kind}:{proposal_id}:cannot restore from quarantine {quarantine}: {error}",
                             quarantine = quarantine_path.display()
                         ));
                         output.push_str(&format!(
-                            "RESTORE FAILURE: {kind} {change_id}: source remains at quarantine {}: {error}\n",
+                            "RESTORE FAILURE: {kind} {proposal_id}: source remains at quarantine {}: {error}\n",
                             quarantine_path.display()
                         ));
                     },
@@ -628,7 +633,7 @@ pub async fn execute_import_plan(
         }
     } else if plan.delete_original && !proof_divergences.is_empty() {
         output.push_str(&format!(
-            "round-trip refusal: {} divergence(s); no source deletion performed for any change\n",
+            "round-trip refusal: {} divergence(s); no source deletion performed for any proposal\n",
             proof_divergences.len()
         ));
     }
@@ -640,15 +645,15 @@ pub async fn execute_import_plan(
     ));
     let retained_serialized: Vec<serde_json::Value> = retained_quarantines
         .iter()
-        .map(|(change_id, kind, path)| {
+        .map(|(proposal_id, kind, path)| {
             serde_json::json!({
-                "change_id": change_id,
+                "proposal_id": proposal_id,
                 "kind": kind,
                 "quarantine_path": path.display().to_string(),
             })
         })
         .collect();
-    // Surface the typed per-entry payload (kind / change_id /
+    // Surface the typed per-entry payload (kind / proposal_id /
     // source_path / status / prerequisite) in the execution
     // structured output, mirroring `from_plan`. MCP Owner bounded
     // correction #4: previously only the dry-run path emitted

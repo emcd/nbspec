@@ -108,7 +108,7 @@ required = true
 
 [[proposal-parts]]
 class-id = \"proposal\"
-storage.location = \"proposal.md\"
+storage.location = \"summary.md\"
 mode = \"integral\"
 contract = \"proposal-contract\"
 
@@ -166,7 +166,7 @@ class-id = \"proposal\"
 mode = \"integral\"
 contract = \"proposal-contract\"
 
-storage.location = \"proposal.md\"
+storage.location = \"summary.md\"
 
 [[proposal-parts]]
 class-id = \"specifications\"
@@ -194,9 +194,9 @@ fn prepare_change(fixture: &Fixture, structure: Option<&str>) {
     assert!(created.status.success(), "{}", stderr_of(&created));
     let dir = fixture.notebook_path().join("proposals").join(CHANGE_ID);
     let mut proposal =
-        std::fs::read_to_string(dir.join("proposal.md")).unwrap();
+        std::fs::read_to_string(dir.join("summary.md")).unwrap();
     proposal.push_str("\n## Why\n\nProve extension trust.\n");
-    std::fs::write(dir.join("proposal.md"), proposal).unwrap();
+    std::fs::write(dir.join("summary.md"), proposal).unwrap();
     std::fs::write(
         dir.join("specifications/user-auth.md"),
         "# user-auth\n\n## ADDED Requirements\n\n### Requirement: Clean\nThe system SHALL stay clean.\n",
@@ -632,7 +632,7 @@ required = true
 
 [[proposal-parts]]
 class-id = \"proposal\"
-storage.location = \"proposal.md\"
+storage.location = \"summary.md\"
 mode = \"integral\"
 contract = \"proposal-contract\"
 
@@ -774,9 +774,9 @@ fn later_invalid_invocation_launches_nothing() {
     assert!(created.status.success(), "{}", stderr_of(&created));
     let dir = fixture.notebook_path().join("proposals").join(CHANGE_ID);
     let mut proposal =
-        std::fs::read_to_string(dir.join("proposal.md")).unwrap();
+        std::fs::read_to_string(dir.join("summary.md")).unwrap();
     proposal.push_str("\n## Why\n\nProve invalid-invocation preflight.\n");
-    std::fs::write(dir.join("proposal.md"), proposal).unwrap();
+    std::fs::write(dir.join("summary.md"), proposal).unwrap();
     std::fs::write(
         dir.join("specifications/user-auth.md"),
         "# user-auth\n\n## ADDED Requirements\n\n### Requirement: Clean\nThe system SHALL stay clean.\n",

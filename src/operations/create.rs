@@ -27,10 +27,10 @@ use super::{META_TAG, OperationError, OperationOutcome, OperationResult};
 pub async fn create(
     client: &NbClient,
     notebook: Option<&str>,
-    change_id: &str,
+    proposal_id: &str,
     title: Option<&str>,
 ) -> OperationResult {
-    validate_change_id(change_id)?;
+    validate_change_id(proposal_id)?;
     let notebook_name = resolve_notebook_name(notebook)?;
     let notebook = Some(notebook_name.as_str());
     let configuration = load_configuration(&project_root())?;
@@ -38,10 +38,10 @@ pub async fn create(
     // embedded default with no custom configuration, a named
     // `structures/<name>.toml` file when configuration selects one.
     let structure = resolve_structure(None, &configuration)?;
-    let folder = change_folder(change_id);
+    let folder = change_folder(proposal_id);
 
     if folder_exists(client, &folder, notebook).await {
-        return Err(OperationError::AlreadyExists(change_id.to_string()));
+        return Err(OperationError::AlreadyExists(proposal_id.to_string()));
     }
 
     // Tarball-claimed ids are retired history: recreating them would
@@ -51,7 +51,7 @@ pub async fn create(
     // symlink or non-file occupants.
     let tarball_path = project_root()
         .join(&configuration.archive_directory)
-        .join(format!("{change_id}.tar.zst"));
+        .join(format!("{proposal_id}.tar.zst"));
     match crate::retirement::read_archive_occupant(&tarball_path)? {
         crate::retirement::ArchiveOccupant::Absent => {},
         crate::retirement::ArchiveOccupant::File(_) => {
@@ -74,7 +74,7 @@ pub async fn create(
     // mandatory because nb-api 0.3.0 one-shot `add_note` auto-names
     // (ignoring the title argument for the filename), and the change
     // namespace depends on stable names (`meta.md`, `proposal.md`,
-    // `work.todo.md`, ...). Enqueueing the parent root here (rather
+    // `tasks.todo.md`, ...). Enqueueing the parent root here (rather
     // than committing it via a separate `ensure_folder` checkpoint)
     // keeps first-create atomic: a transaction failure rolls back the
     // parent root too, so no durable partial folder or checkpoint
@@ -82,7 +82,7 @@ pub async fn create(
     let proposals_missing =
         !folder_exists(client, PROPOSALS_FOLDER, notebook).await;
     let metadata = ChangeMetadata::new(
-        change_id,
+        proposal_id,
         title,
         &structure.name,
         &notebook_name,
@@ -95,7 +95,7 @@ pub async fn create(
     // Scaffolding resolves notebook templates for this change and
     // checks confinement before any namespace mutation: resolved
     // paths stay inside the change namespace by construction.
-    for subfolder in namespace_folders(&structure, change_id)? {
+    for subfolder in namespace_folders(&structure, proposal_id)? {
         tx.add_folder(&format!("{folder}/{subfolder}"))?;
     }
     tx.add_note(
@@ -104,7 +104,7 @@ pub async fn create(
         &render_meta_note(&metadata)?,
         &[META_TAG.to_string()],
     )?;
-    for note in namespace_notes(&structure, change_id)? {
+    for note in namespace_notes(&structure, proposal_id)? {
         let placeholder = format!("<!-- Draft the {note} here. -->\n");
         tx.add_note(
             &format!("{folder}/{note}.md"),
@@ -116,18 +116,18 @@ pub async fn create(
     tx.add_todo(
         &format!("{folder}/{WORK_NOTE}.todo.md"),
         WORK_NOTE,
-        Some(&format!("Execution checklist for {change_id}.")),
+        Some(&format!("Execution checklist for {proposal_id}.")),
         &[],
         &[META_TAG.to_string()],
     )?;
     tx.commit().await?;
 
     let text = format!(
-        "Created change {change_id} (structure {structure_name}) under {folder}/ in notebook {notebook_name}.",
+        "Created proposal {proposal_id} (structure {structure_name}) under {folder}/ in notebook {notebook_name}.",
         structure_name = structure.name,
     );
     let structured = json!({
-        "change_id": change_id,
+        "proposal_id": proposal_id,
         "structure": structure.name,
         "folder": folder,
         "notebook": notebook_name,

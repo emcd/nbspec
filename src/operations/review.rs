@@ -106,7 +106,7 @@ pub(crate) fn review_report(
 pub async fn review(
     client: &NbClient,
     notebook: Option<&str>,
-    change_id: &str,
+    proposal_id: &str,
     gate: &str,
     verdict: VerdictValue,
     reviewer: Option<&str>,
@@ -124,7 +124,7 @@ pub async fn review(
     if verdict == VerdictValue::Revise && comment.is_none() {
         return Err(OperationError::ReviseCommentMissing);
     }
-    let context = load_change_context(client, notebook, change_id).await?;
+    let context = load_change_context(client, notebook, proposal_id).await?;
     let aggregate_hash = aggregate_content_hash(&context.documents);
     let record = VerdictRecord {
         reviewer: reviewer.clone(),
@@ -180,12 +180,12 @@ pub async fn review(
         note_path.clone()
     };
     let text = format!(
-        "Recorded {verdict} verdict by {reviewer} for change {change_id} at gate {gate}.\n\
+        "Recorded {verdict} verdict by {reviewer} for proposal {proposal_id} at gate {gate}.\n\
          aggregate=sha256:{aggregate_hash}\n\
          note={created_note_path}",
     );
     let structured = json!({
-        "change_id": change_id,
+        "proposal_id": proposal_id,
         "gate": gate,
         "verdict": verdict.to_string(),
         "reviewer": reviewer,

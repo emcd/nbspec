@@ -23,8 +23,8 @@ use crate::reviews::VerdictValue;
 #[derive(Debug, Default, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CreateArgs {
-    /// Change identifier (becomes the folder name under `proposals/`).
-    pub change_id: String,
+    /// Proposal identifier (becomes the folder name under `proposals/`).
+    pub proposal_id: String,
 
     /// Human-readable change title.
     #[serde(default)]
@@ -49,8 +49,8 @@ pub enum DisplayViewArg {
 #[derive(Debug, Default, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DisplayArgs {
-    /// Change identifier (notebook folder under `proposals/`).
-    pub change_id: String,
+    /// Proposal identifier (notebook folder under `proposals/`).
+    pub proposal_id: String,
 
     /// Display view: `status` (default) or `instructions`.
     #[serde(default)]
@@ -158,11 +158,11 @@ where
 
 /// Validate target selector for the MCP `validate` tool.
 /// Mirrors the CLI `nbspec validate` subcommands; omitted
-/// (with no change_id) sweeps both collections.
+/// (with no proposal_id) sweeps both collections.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, JsonSchema, PartialEq)]
 #[serde(rename_all = "kebab-case")]
 pub enum ValidateTargetArg {
-    /// Validate one change (requires change_id).
+    /// Validate one change (requires proposal_id).
     Proposal,
     /// Sweep every change namespace in the notebook.
     Proposals,
@@ -173,11 +173,11 @@ pub enum ValidateTargetArg {
 #[derive(Debug, Default, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ValidateArgs {
-    /// Change identifier (notebook folder under `proposals/`).
+    /// Proposal identifier (notebook folder under `proposals/`).
     /// Required with target `proposal`; refused with any other
     /// target or with target omitted.
     #[serde(default)]
-    pub change_id: Supplied<String>,
+    pub proposal_id: Supplied<String>,
 
     /// Validation target: `proposal`, `proposals`, or
     /// `artifacts`. Omittable, but typed when supplied.
@@ -188,8 +188,8 @@ pub struct ValidateArgs {
 #[derive(Debug, Default, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RenderArgs {
-    /// Change identifier (notebook folder under `proposals/`).
-    pub change_id: String,
+    /// Proposal identifier (notebook folder under `proposals/`).
+    pub proposal_id: String,
 
     /// Emits one complete-change unified diff (every rendered
     /// document, plus synthesized tasks) rather than the rendered
@@ -209,8 +209,8 @@ fn merge_gate() -> String {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ReviewArgs {
-    /// Change identifier (notebook folder under `proposals/`).
-    pub change_id: String,
+    /// Proposal identifier (notebook folder under `proposals/`).
+    pub proposal_id: String,
 
     /// Review gate the verdict addresses; defaults to `merge`, the
     /// only slice-1 gate.
@@ -236,8 +236,8 @@ pub struct ReviewArgs {
 #[derive(Debug, Default, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct MergeArgs {
-    /// Change identifier (notebook folder under `proposals/`).
-    pub change_id: String,
+    /// Proposal identifier (notebook folder under `proposals/`).
+    pub proposal_id: String,
 
     /// Overwrites merge targets that drifted since the last merge.
     /// Overrides target-state refusals (drift, unmanaged, foreign
@@ -289,8 +289,8 @@ pub struct ImportArgs {
 #[derive(Debug, Default, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ExportArgs {
-    /// Change identifier (notebook folder under `proposals/`).
-    pub change_id: String,
+    /// Proposal identifier (notebook folder under `proposals/`).
+    pub proposal_id: String,
 
     /// Filesystem directory under which to write the change tree.
     pub target: std::path::PathBuf,

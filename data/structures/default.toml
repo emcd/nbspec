@@ -2,13 +2,13 @@ name = "nbspec-default"
 version = 1
 description = """
 nbspec default structure - product default detail (not framework
-architecture): proposal, differential specifications, integral designs,
+architecture): summary, differential specifications, integral designs,
 and reserved decisions; no tasks artifact (the work todo note is the
 live execution record)"""
 
 [[contracts]]
-id = "proposal-contract"
-interpretation = "proposal"
+id = "summary-contract"
+interpretation = "summary"
 severity = "advisory"
 
 [contracts.arguments]
@@ -30,13 +30,13 @@ interpretation = "decision-record"
 severity = "advisory"
 
 [[artifacts]]
-class-id = "proposal"
-source = "proposal"
-contract = "proposal-contract"
+class-id = "summary"
+source = "summary"
+contract = "summary-contract"
 required = true
-description = "Proposal note outlining why the change is needed"
+description = "Summary note outlining why the proposal is needed"
 instruction = """
-Write the proposal note that establishes WHY this change is needed.
+Write the summary note that establishes WHY this proposal is needed.
 
 Sections:
 - **Why**: The problem or opportunity. What does this solve? Why now?
@@ -57,12 +57,12 @@ detail belongs in a design note.
 class-id = "specifications"
 source = "specifications"
 contract = "spec-contract"
-requires = ["proposal"]
+requires = ["summary"]
 required = true
 description = "Differential specifications defining what the system should do"
 instruction = """
 Write one specification note per capability listed in the proposal,
-under the change's `specifications/<capability>` folder.
+under the proposal's `specifications/<capability>` folder.
 
 Differential operations (use ## headers):
 - **ADDED Requirements**: new capabilities
@@ -90,11 +90,11 @@ location = "documentation/specifications/{artifact-id}.md"
 class-id = "designs"
 source = "designs"
 contract = "design-contract"
-requires = ["proposal"]
+requires = ["summary"]
 description = "Technical design notes with implementation decisions"
 instruction = """
-Write design notes under the change's `designs/<name>` folder when
-the change is cross-cutting, introduces dependencies or new
+Write design notes under the proposal's `designs/<name>` folder when
+the proposal is cross-cutting, introduces dependencies or new
 architectural patterns, or carries security, performance, or
 migration complexity.
 
@@ -117,11 +117,11 @@ location = "documentation/designs/{artifact-id}.md"
 class-id = "decisions"
 source = "decisions"
 contract = "decision-contract"
-requires = ["proposal"]
+requires = ["summary"]
 description = "Architecture decision records (reserved; authoring workflow deferred)"
 instruction = """
 Reserved namespace for architecture decision records. The ADR
-authoring workflow is deferred to a later change; do not author
+authoring workflow is deferred to a later proposal; do not author
 decision notes yet.
 """
 
@@ -129,14 +129,14 @@ decision notes yet.
 location = "documentation/decisions/{artifact-id}.md"
 
 [[proposal-parts]]
-class-id = "proposal"
-contract = "proposal-contract"
+class-id = "summary"
+contract = "summary-contract"
 mode = "integral"
-template = "proposal"
+template = "summary"
 omissible = false
 
 [proposal-parts.storage]
-location = "proposal.md"
+location = "summary.md"
 
 [[proposal-parts]]
 class-id = "specifications"

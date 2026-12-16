@@ -36,7 +36,7 @@ exercised in our test matrix.
 
 ## Usage 🚀
 
-Changes live in the project notebook (`proposals/<change-id>/`), never as
+Proposals live in the project notebook (`proposals/<proposal-id>/`), never as
 in-flight trees in the repository. The flow:
 
 ```sh

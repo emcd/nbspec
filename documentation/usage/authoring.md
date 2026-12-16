@@ -1,8 +1,8 @@
 # Authoring
 
 Authoring uses ordinary `nb` tooling: edit
-`proposals/<change-id>/proposal`, add specification notes under
-`proposals/<change-id>/specifications/`, and check off work items with
+`proposals/<proposal-id>/summary`, add specification notes under
+`proposals/<proposal-id>/specifications/`, and check off work items with
 `nb tasks do`.
 
 Under the shipped default structure, two naming conventions are

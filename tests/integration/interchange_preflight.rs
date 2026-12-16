@@ -72,7 +72,7 @@ fn preflight_prevents_partial_writes_with_mixed_valid_malformed_and_archive() {
     );
 }
 
-/// P1: colliding active (change_id already exists) plus archive must not
+/// P1: colliding active (proposal_id already exists) plus archive must not
 /// leave partial writes.
 #[test]
 fn preflight_prevents_partial_writes_with_colliding_active_and_archive() {
@@ -85,7 +85,7 @@ fn preflight_prevents_partial_writes_with_colliding_active_and_archive() {
 
     let source_root =
         fixture.project_root().join("scratch-colliding-preflight");
-    // Colliding active: same change_id as existing
+    // Colliding active: same proposal_id as existing
     std::fs::create_dir_all(source_root.join("existing")).unwrap();
     std::fs::write(
         source_root.join("existing/proposal.md"),

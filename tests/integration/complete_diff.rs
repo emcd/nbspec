@@ -20,9 +20,9 @@ fn complete_diff_covers_change_and_writes_no_scratch() {
     let change_directory =
         fixture.notebook_path().join("proposals").join(CHANGE_ID);
     let mut proposal =
-        std::fs::read_to_string(change_directory.join("proposal.md")).unwrap();
+        std::fs::read_to_string(change_directory.join("summary.md")).unwrap();
     proposal.push_str("\n## Why\n\nProve the complete diff.\n");
-    std::fs::write(change_directory.join("proposal.md"), proposal).unwrap();
+    std::fs::write(change_directory.join("summary.md"), proposal).unwrap();
     std::fs::write(
         change_directory.join("specifications/user-auth.md"),
         SPECIFICATION,
@@ -54,8 +54,8 @@ fn complete_diff_covers_change_and_writes_no_scratch() {
     assert!(diffed.status.success(), "{}", stderr_of(&diffed));
     let diff = stdout_of(&diffed);
     assert!(diff.starts_with(
-        "diff --git a/proposals/add-demo/proposal.md \
-         b/proposals/add-demo/proposal.md"
+        "diff --git a/proposals/add-demo/summary.md \
+         b/proposals/add-demo/summary.md"
     ));
     assert!(diff.contains(
         "diff --git a/documentation/specifications/user-auth.md \
@@ -86,19 +86,19 @@ fn complete_diff_covers_change_and_writes_no_scratch() {
 /// edits: proposal with Why/What Changes and one specification note.
 fn author_change(
     fixture: &Fixture,
-    change_id: &str,
+    proposal_id: &str,
     spec_path: &str,
     spec: &str,
 ) {
-    let created = nbspec(fixture, &["create", change_id, "--title", "Demo"]);
+    let created = nbspec(fixture, &["create", proposal_id, "--title", "Demo"]);
     assert!(created.status.success(), "{}", stderr_of(&created));
     let change_directory =
-        fixture.notebook_path().join("proposals").join(change_id);
+        fixture.notebook_path().join("proposals").join(proposal_id);
     let mut proposal =
-        std::fs::read_to_string(change_directory.join("proposal.md")).unwrap();
+        std::fs::read_to_string(change_directory.join("summary.md")).unwrap();
     proposal
         .push_str("\n## Why\n\nProve it.\n\n## What Changes\n\nProve it.\n");
-    std::fs::write(change_directory.join("proposal.md"), proposal).unwrap();
+    std::fs::write(change_directory.join("summary.md"), proposal).unwrap();
     std::fs::write(change_directory.join(spec_path), spec).unwrap();
 }
 
@@ -173,7 +173,7 @@ fn modified_delta_shows_applied_surgical_hunk() {
         body.replace("## ADDED Requirements", "## Requirements");
     let corrected = nbspec::provenance::stamp(
         &corrected_body,
-        &header.change_id,
+        &header.proposal_id,
         &header.notebook,
         &header.note,
     );
@@ -314,7 +314,7 @@ location = \"documentation/specifications/{artifact-id}.md\"
 
 [[proposal-parts]]
 class-id = \"proposal\"
-storage.location = \"proposal.md\"
+storage.location = \"summary.md\"
 mode = \"integral\"
 contract = \"proposal-contract\"
 
@@ -362,7 +362,7 @@ fn root_level_counterpart_refuses_twin_creation() {
     std::fs::create_dir_all(config_dir.join("structures")).unwrap();
     std::fs::write(
         config_dir.join("structures/roottwin.toml"),
-        "\nname = \"roottwin\"\nversion = 1\n\n[[contracts]]\nid = \"proposal-contract\"\ninterpretation = \"proposal\"\narguments.require = [\"Why\"]\n\n[[contracts]]\nid = \"spec-contract\"\ninterpretation = \"delta\"\n\n[[artifacts]]\nclass-id = \"proposal\"\ninstruction = \"Write demo guidance.\"\nsource = \"proposal\"\ncontract = \"proposal-contract\"\nrequired = true\n\n[[artifacts]]\nclass-id = \"specifications\"\ninstruction = \"Write demo guidance.\"\nsource = \"specifications\"\ncontract = \"spec-contract\"\nrequired = true\nstorage.location = \"{artifact-id}.md\"\n\n[[proposal-parts]]\nclass-id = \"proposal\"\nstorage.location = \"proposal.md\"\nmode = \"integral\"\ncontract = \"proposal-contract\"\n\n[[proposal-parts]]\nclass-id = \"specifications\"\nstorage.location = \"specifications/{artifact-id}.md\"\nmode = \"differential\"\ncontract = \"spec-contract\"\n",
+        "\nname = \"roottwin\"\nversion = 1\n\n[[contracts]]\nid = \"proposal-contract\"\ninterpretation = \"proposal\"\narguments.require = [\"Why\"]\n\n[[contracts]]\nid = \"spec-contract\"\ninterpretation = \"delta\"\n\n[[artifacts]]\nclass-id = \"proposal\"\ninstruction = \"Write demo guidance.\"\nsource = \"proposal\"\ncontract = \"proposal-contract\"\nrequired = true\n\n[[artifacts]]\nclass-id = \"specifications\"\ninstruction = \"Write demo guidance.\"\nsource = \"specifications\"\ncontract = \"spec-contract\"\nrequired = true\nstorage.location = \"{artifact-id}.md\"\n\n[[proposal-parts]]\nclass-id = \"proposal\"\nstorage.location = \"summary.md\"\nmode = \"integral\"\ncontract = \"proposal-contract\"\n\n[[proposal-parts]]\nclass-id = \"specifications\"\nstorage.location = \"specifications/{artifact-id}.md\"\nmode = \"differential\"\ncontract = \"spec-contract\"\n",
     )
     .unwrap();
     std::fs::write(config_dir.join("general.toml"), "schema = \"roottwin\"\n")
@@ -437,29 +437,32 @@ fn legacy_shape_refuses_added_and_removed_without_effects() {
             false,
         ),
     ];
-    for (change_id, spec, force) in cases {
+    for (proposal_id, spec, force) in cases {
         author_change(
             &fixture,
-            change_id,
+            proposal_id,
             "specifications/user-auth.md",
             spec,
         );
-        let preview = nbspec(&fixture, &["render", change_id, "--diff"]);
-        assert!(!preview.status.success(), "{change_id} preview must refuse");
+        let preview = nbspec(&fixture, &["render", proposal_id, "--diff"]);
+        assert!(
+            !preview.status.success(),
+            "{proposal_id} preview must refuse"
+        );
         assert!(
             stdout_of(&preview).is_empty(),
-            "{change_id} preview emits no partial diff"
+            "{proposal_id} preview emits no partial diff"
         );
         assert!(
             stderr_of(&preview).contains("unsupported target shape"),
-            "{change_id} preview names the shape: {}",
+            "{proposal_id} preview names the shape: {}",
             stderr_of(&preview)
         );
         let reviewed = nbspec(
             &fixture,
             &[
                 "review",
-                change_id,
+                proposal_id,
                 "--verdict",
                 "approve",
                 "--reviewer",
@@ -467,36 +470,36 @@ fn legacy_shape_refuses_added_and_removed_without_effects() {
             ],
         );
         assert!(reviewed.status.success(), "{}", stderr_of(&reviewed));
-        let mut merge_args = vec!["merge", change_id];
+        let mut merge_args = vec!["merge", proposal_id];
         if force {
             merge_args.push("--force");
         }
         let merged = nbspec(&fixture, &merge_args);
-        assert!(!merged.status.success(), "{change_id} merge must refuse");
+        assert!(!merged.status.success(), "{proposal_id} merge must refuse");
         let report = format!("{}{}", stdout_of(&merged), stderr_of(&merged));
         assert!(
             report.contains("unsupported target shape"),
-            "{change_id} merge names the shape: {report}"
+            "{proposal_id} merge names the shape: {report}"
         );
         assert_eq!(
             std::fs::read_to_string(&materialized_path).unwrap(),
             stamped,
-            "{change_id} refusal writes nothing"
+            "{proposal_id} refusal writes nothing"
         );
         assert!(
             !fixture
                 .project_root()
-                .join(format!("documentation/archives/{change_id}.tar.zst"))
+                .join(format!("documentation/archives/{proposal_id}.tar.zst"))
                 .exists(),
-            "{change_id} refusal publishes no archive"
+            "{proposal_id} refusal publishes no archive"
         );
         assert!(
             fixture
                 .notebook_path()
                 .join("proposals")
-                .join(change_id)
+                .join(proposal_id)
                 .is_dir(),
-            "{change_id} refusal retains the namespace"
+            "{proposal_id} refusal retains the namespace"
         );
     }
 }

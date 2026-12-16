@@ -48,20 +48,20 @@ pub enum PlanEntry {
     /// via a single `nb_api::Transaction` checkpoint (collect-then-commit
     /// with explicit `proposals/<id>/…` paths, `DirtyBaseline` /
     /// `IndeterminateCommit` handling, and ordered `mark_task_done` for
-    /// checked tasks). One checkpoint per `change_id`.
+    /// checked tasks). One checkpoint per `proposal_id`.
     ActiveWrite {
-        change_id: String,
+        proposal_id: String,
         source_path: PathBuf,
     },
     /// Legacy archive tree → deterministic tar.zst under
     /// `documentation/archives/`.
     ArchiveWrite {
-        change_id: String,
+        proposal_id: String,
         source_path: PathBuf,
         target_path: PathBuf,
     },
     /// Refusal: the tree is detected but cannot be ingested as-is
-    /// (parse failure, change-id collision, layout anomaly). All
+    /// (parse failure, proposal-id collision, layout anomaly). All
     /// refusals are collected before any write.
     Refusal {
         source_path: PathBuf,
@@ -111,7 +111,7 @@ impl InterchangePlanStructured {
             let mut object = Map::new();
             match entry {
                 PlanEntry::ActiveWrite {
-                    change_id,
+                    proposal_id,
                     source_path,
                 } => {
                     object.insert(
@@ -119,8 +119,8 @@ impl InterchangePlanStructured {
                         Value::String("active-write".into()),
                     );
                     object.insert(
-                        "change_id".to_string(),
-                        Value::String(change_id.clone()),
+                        "proposal_id".to_string(),
+                        Value::String(proposal_id.clone()),
                     );
                     object.insert(
                         "source_path".to_string(),
@@ -128,7 +128,7 @@ impl InterchangePlanStructured {
                     );
                 },
                 PlanEntry::ArchiveWrite {
-                    change_id,
+                    proposal_id,
                     source_path,
                     target_path,
                 } => {
@@ -137,8 +137,8 @@ impl InterchangePlanStructured {
                         Value::String("archive-write".into()),
                     );
                     object.insert(
-                        "change_id".to_string(),
-                        Value::String(change_id.clone()),
+                        "proposal_id".to_string(),
+                        Value::String(proposal_id.clone()),
                     );
                     object.insert(
                         "source_path".to_string(),
@@ -215,23 +215,23 @@ pub fn render_plan_text(plan: &InterchangePlan, root: &Path) -> String {
     for entry in &plan.entries {
         match entry {
             PlanEntry::ActiveWrite {
-                change_id,
+                proposal_id,
                 source_path,
             } => {
                 output.push_str(&format!(
-                    "  active-write: {change_id} ({source})\n",
-                    change_id = change_id,
+                    "  active-write: {proposal_id} ({source})\n",
+                    proposal_id = proposal_id,
                     source = source_path.display()
                 ));
             },
             PlanEntry::ArchiveWrite {
-                change_id,
+                proposal_id,
                 source_path,
                 target_path,
             } => {
                 output.push_str(&format!(
-                    "  archive-write: {change_id} ({source} -> {target})\n",
-                    change_id = change_id,
+                    "  archive-write: {proposal_id} ({source} -> {target})\n",
+                    proposal_id = proposal_id,
                     source = source_path.display(),
                     target = target_path.display()
                 ));
@@ -309,7 +309,7 @@ impl ExportEntry {
 /// appeared at execute time" (the R7 / F7 TOCTOU window).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ExportPlan {
-    pub change_id: String,
+    pub proposal_id: String,
     pub notebook: String,
     pub target: PathBuf,
     pub entries: Vec<ExportEntry>,
@@ -360,16 +360,16 @@ pub enum InterchangeError {
     TasksParse(#[from] WorkNoteError),
 
     #[error(
-        "change-id collision: notebook namespace proposals/{0}/ already exists; \
+        "proposal-id collision: notebook namespace proposals/{0}/ already exists; \
          refusing to overwrite without explicit operator intervention"
     )]
     Collision(String),
 
     #[error(
-        "refusal: target filesystem tree {target}/{change_id}/ already exists; \
+        "refusal: target filesystem tree {target}/{proposal_id}/ already exists; \
          pass --overwrite to replace"
     )]
-    OverwriteRefused { change_id: String, target: String },
+    OverwriteRefused { proposal_id: String, target: String },
 
     #[error(
         "refusal: import aborted by {count} refusal(s); see plan output for details"
@@ -377,7 +377,7 @@ pub enum InterchangeError {
     ImportRefused { count: usize },
 
     #[error(
-        "invalid change id {0:?}: expected kebab-case (lowercase alphanumerics and hyphens)"
+        "invalid proposal id {0:?}: expected kebab-case (lowercase alphanumerics and hyphens)"
     )]
     InvalidChangeId(String),
 
@@ -392,7 +392,7 @@ pub enum InterchangeError {
 
     #[error(
         "required notebook note absent: {selector} (in notebook {notebook}); \
-         refusing to export a partial change"
+         refusing to export a partial proposal"
     )]
     RequiredNoteAbsent { notebook: String, selector: String },
 
@@ -408,9 +408,9 @@ pub enum InterchangeError {
         message: String,
     },
 
-    #[error("archive fidelity proof failed for {change_id}: {} divergence(s)", divergences.len())]
+    #[error("archive fidelity proof failed for {proposal_id}: {} divergence(s)", divergences.len())]
     ArchiveFidelity {
-        change_id: String,
+        proposal_id: String,
         divergences: Vec<String>,
     },
 }
@@ -424,8 +424,8 @@ impl From<InterchangeError> for crate::operations::OperationError {
             InterchangeError::TasksParse(error) => {
                 crate::operations::OperationError::WorkNote(error)
             },
-            InterchangeError::Collision(change_id) => {
-                crate::operations::OperationError::AlreadyExists(change_id)
+            InterchangeError::Collision(proposal_id) => {
+                crate::operations::OperationError::AlreadyExists(proposal_id)
             },
             InterchangeError::OverwriteRefused { .. } => {
                 crate::operations::OperationError::NoteRead {

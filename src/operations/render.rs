@@ -45,10 +45,10 @@ use super::{OperationOutcome, OperationResult};
 pub async fn render(
     client: &NbClient,
     notebook: Option<&str>,
-    change_id: &str,
+    proposal_id: &str,
     diff: bool,
 ) -> OperationResult {
-    let context = load_change_context(client, notebook, change_id).await?;
+    let context = load_change_context(client, notebook, proposal_id).await?;
     if diff {
         let tasks_content = read_work_note(&context.change_directory)
             .map(|work| render_tasks_md(&work));
@@ -56,13 +56,13 @@ pub async fn render(
         let text = complete_change_diff(
             &context.documents,
             &context.root,
-            change_id,
+            proposal_id,
             tasks_content.as_deref(),
             &applied,
         )?;
         let lines = text.lines().count();
         let structured = json!({
-            "change_id": change_id,
+            "proposal_id": proposal_id,
             "format": "diff",
             "lines": lines,
         });
@@ -71,16 +71,16 @@ pub async fn render(
     let destination = render_destination(
         &context.configuration,
         &context.notebook_name,
-        change_id,
+        proposal_id,
     );
     write_tree(&context.documents, &destination)?;
     let text = format!(
-        "Rendered {count} documents of change {change_id} to {destination}.",
+        "Rendered {count} documents of proposal {proposal_id} to {destination}.",
         count = context.documents.len(),
         destination = destination.display(),
     );
     let structured = json!({
-        "change_id": change_id,
+        "proposal_id": proposal_id,
         "format": "tree",
         "documents_count": context.documents.len(),
         "destination": destination.display().to_string(),

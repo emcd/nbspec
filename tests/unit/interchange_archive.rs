@@ -59,7 +59,7 @@ fn archive_conversion_produces_deterministic_tar_zst() {
     );
     let archive = ArchiveTree {
         root: root.join("openspec/changes/archive/legacy-feature"),
-        change_id: "legacy-feature".to_string(),
+        proposal_id: "legacy-feature".to_string(),
     };
     let bytes_one =
         import_archive_tree(&archive).expect("archive build should succeed");
@@ -88,7 +88,7 @@ fn archive_conversion_preserves_source_layout() {
     );
     let archive = ArchiveTree {
         root: root.join("openspec/changes/archive/legacy-feature"),
-        change_id: "legacy-feature".to_string(),
+        proposal_id: "legacy-feature".to_string(),
     };
     let bytes =
         import_archive_tree(&archive).expect("archive build should succeed");
@@ -135,7 +135,7 @@ fn archive_conversion_preserves_binary_bytes() {
     );
     let archive = ArchiveTree {
         root: root.join("openspec/changes/archive/binary-feature"),
-        change_id: "binary-feature".to_string(),
+        proposal_id: "binary-feature".to_string(),
     };
     let archive_bytes =
         import_archive_tree(&archive).expect("archive build should succeed");
@@ -159,7 +159,7 @@ fn archive_fidelity_proof_passes_when_source_matches_persisted() {
     let source = root.join("openspec/changes/archive/legacy-feature");
     let archive = ArchiveTree {
         root: source.clone(),
-        change_id: "legacy-feature".to_string(),
+        proposal_id: "legacy-feature".to_string(),
     };
     write_file(&source, "proposal.md", "# legacy-feature\n\nbody\n");
     write_file(&source, "tasks.md", "# [ ] legacy-feature work\n");
@@ -189,7 +189,7 @@ fn archive_fidelity_proof_refuses_when_source_mutated_after_persist() {
     let source = root.join("openspec/changes/archive/legacy-feature");
     let archive = ArchiveTree {
         root: source.clone(),
-        change_id: "legacy-feature".to_string(),
+        proposal_id: "legacy-feature".to_string(),
     };
     write_file(&source, "proposal.md", "# legacy-feature\n\nbody\n");
     let archive_bytes =
@@ -234,7 +234,7 @@ fn archive_conversion_refuses_empty_directory() {
 
     let archive = ArchiveTree {
         root: source.clone(),
-        change_id: "legacy-feature".to_string(),
+        proposal_id: "legacy-feature".to_string(),
     };
     let error = import_archive_tree(&archive)
         .expect_err("archive build must refuse empty directories");
@@ -273,7 +273,7 @@ fn archive_conversion_refuses_symlink_in_source() {
 
     let archive = ArchiveTree {
         root: root.join("openspec/changes/archive/legacy-feature"),
-        change_id: "legacy-feature".to_string(),
+        proposal_id: "legacy-feature".to_string(),
     };
     let error = import_archive_tree(&archive)
         .expect_err("archive conversion must refuse symlinks");
@@ -312,7 +312,7 @@ fn archive_conversion_refuses_non_utf8_filename() {
 
     let archive = ArchiveTree {
         root: root.join("openspec/changes/archive/legacy-feature"),
-        change_id: "legacy-feature".to_string(),
+        proposal_id: "legacy-feature".to_string(),
     };
     let error = import_archive_tree(&archive)
         .expect_err("archive conversion must refuse non-UTF-8 filenames");

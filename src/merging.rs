@@ -103,7 +103,7 @@ pub struct MergeReport {
     /// Work-gate refusal cause overridden by `--force`, when the
     /// work note could not establish completion (unchecked items,
     /// malformed or ambiguous capture) but force proceeded anyway.
-    pub work_gate_overridden: Option<String>,
+    pub tasks_gate_overridden: Option<String>,
     /// Clean successions performed by this merge. Never silent:
     /// merge output announces each, naming both changes.
     pub successions: Vec<Succession>,
@@ -161,7 +161,7 @@ pub(crate) use crate::merge_plan::{
 pub fn merge_documents(
     documents: &[RenderedDocument],
     project_root: &Path,
-    change_id: &str,
+    proposal_id: &str,
     notebook: &str,
     review_gate_state: Option<&str>,
     force: bool,
@@ -183,7 +183,7 @@ pub fn merge_documents(
     merge_documents_with_structure(
         documents,
         project_root,
-        change_id,
+        proposal_id,
         notebook,
         review_gate_state,
         None,
@@ -217,7 +217,7 @@ pub fn merge_documents(
 pub fn merge_documents_with_structure(
     documents: &[RenderedDocument],
     project_root: &Path,
-    change_id: &str,
+    proposal_id: &str,
     notebook: &str,
     review_gate_state: Option<&str>,
     work_gate_state: Option<&str>,
@@ -235,22 +235,22 @@ pub fn merge_documents_with_structure(
             report.review_gate_overridden = Some(state.to_string());
         } else {
             refusals.push(Refusal {
-                target: change_id.to_string(),
+                target: proposal_id.to_string(),
                 reason: RefusalReason::ReviewGate(state.to_string()),
             });
         }
     }
     if let Some(state) = work_gate_state {
         if force {
-            report.work_gate_overridden = Some(state.to_string());
+            report.tasks_gate_overridden = Some(state.to_string());
         } else {
             refusals.push(Refusal {
-                target: change_id.to_string(),
+                target: proposal_id.to_string(),
                 reason: RefusalReason::WorkGate(state.to_string()),
             });
         }
     }
-    let stale = detect_stale_targets(documents, project_root, change_id)?;
+    let stale = detect_stale_targets(documents, project_root, proposal_id)?;
     if force {
         for r in &stale {
             report.stale_target_overrides.push(r.target.clone());
@@ -303,7 +303,7 @@ pub fn merge_documents_with_structure(
             match crate::structure_binding::resolve_artifact_target(
                 structure,
                 &document.artifact_id,
-                change_id,
+                proposal_id,
                 &document.tree_path,
             ) {
                 Ok(expected) if expected == target => {},
@@ -638,7 +638,7 @@ pub fn merge_documents_with_structure(
         // (UpdatePending) falls through to application planning.
         let state = match &target {
             TargetRead::Absent => TargetStatus::NotMerged,
-            TargetRead::Body(body) => ownership_state(body, change_id),
+            TargetRead::Body(body) => ownership_state(body, proposal_id),
             TargetRead::NonFile => TargetStatus::NonFile,
         };
         if state == TargetStatus::NonFile {
@@ -914,7 +914,7 @@ pub fn merge_documents_with_structure(
         let status = match &target {
             TargetRead::Absent => TargetStatus::NotMerged,
             TargetRead::Body(body) => {
-                classify_target_body(body, &planned.new_body, change_id)
+                classify_target_body(body, &planned.new_body, proposal_id)
             },
             TargetRead::NonFile => TargetStatus::NonFile,
         };
@@ -936,7 +936,7 @@ pub fn merge_documents_with_structure(
         // never the raw delta note.
         let stamped = provenance::stamp(
             &planned.new_body,
-            change_id,
+            proposal_id,
             notebook,
             &document.source_note,
         );

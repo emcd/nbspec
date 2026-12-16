@@ -8,13 +8,13 @@ use crate::worknotes::parse_work_note;
 pub async fn execute_active_via_transaction(
     client: &nb_api::NbClient,
     notebook_name: &str,
-    change_id: &str,
+    proposal_id: &str,
     source_path: &Path,
 ) -> Result<(), crate::operations::OperationError> {
     let tx = build_active_transaction(
         client,
         notebook_name,
-        change_id,
+        proposal_id,
         source_path,
     )
     .await?;
@@ -34,7 +34,7 @@ pub async fn execute_active_via_transaction(
 async fn build_active_transaction(
     client: &nb_api::NbClient,
     notebook_name: &str,
-    change_id: &str,
+    proposal_id: &str,
     source_path: &Path,
 ) -> Result<nb_api::Transaction, crate::operations::OperationError> {
     use crate::interchange::detect::{
@@ -60,7 +60,7 @@ async fn build_active_transaction(
             )
         })?;
     let proposal_content = {
-        let expected = format!("# {change_id}");
+        let expected = format!("# {proposal_id}");
         let mut lines = proposal_raw.lines();
         match lines.next() {
             Some(first) if first.trim() == expected => proposal_raw.clone(),
@@ -79,11 +79,11 @@ async fn build_active_transaction(
             },
         }
     };
-    tx.add_folder(&format!("proposals/{change_id}"))
+    tx.add_folder(&format!("proposals/{proposal_id}"))
         .map_err(crate::operations::OperationError::from)?;
     tx.add_note(
-        &format!("proposals/{change_id}/proposal.md"),
-        Some("proposal"),
+        &format!("proposals/{proposal_id}/summary.md"),
+        Some("summary"),
         &proposal_content,
         &[],
     )
@@ -118,7 +118,7 @@ async fn build_active_transaction(
         }
         caps.sort();
         if !caps.is_empty() {
-            tx.add_folder(&format!("proposals/{change_id}/specifications"))
+            tx.add_folder(&format!("proposals/{proposal_id}/specifications"))
                 .map_err(crate::operations::OperationError::from)?;
         }
         for cap in caps {
@@ -137,7 +137,7 @@ async fn build_active_transaction(
                 })?;
             let stripped = strip_leading_h1(&content);
             tx.add_note(
-                &format!("proposals/{change_id}/specifications/{cap}.md"),
+                &format!("proposals/{proposal_id}/specifications/{cap}.md"),
                 Some(&cap),
                 &stripped,
                 &[],
@@ -159,10 +159,10 @@ async fn build_active_transaction(
                 )
             })?;
         let stripped = strip_leading_h1(&design_raw);
-        tx.add_folder(&format!("proposals/{change_id}/designs"))
+        tx.add_folder(&format!("proposals/{proposal_id}/designs"))
             .map_err(crate::operations::OperationError::from)?;
         tx.add_note(
-            &format!("proposals/{change_id}/designs/main.md"),
+            &format!("proposals/{proposal_id}/designs/main.md"),
             Some("main"),
             &stripped,
             &[],
@@ -202,7 +202,7 @@ async fn build_active_transaction(
         }
         names.sort_by(|a, b| a.0.cmp(&b.0));
         if !names.is_empty() {
-            tx.add_folder(&format!("proposals/{change_id}/decisions"))
+            tx.add_folder(&format!("proposals/{proposal_id}/decisions"))
                 .map_err(crate::operations::OperationError::from)?;
         }
         for (name, path) in names {
@@ -217,7 +217,7 @@ async fn build_active_transaction(
                 })?;
             let stripped = strip_leading_h1(&content);
             tx.add_note(
-                &format!("proposals/{change_id}/decisions/{name}.md"),
+                &format!("proposals/{proposal_id}/decisions/{name}.md"),
                 Some(&name),
                 &stripped,
                 &[],
@@ -226,7 +226,7 @@ async fn build_active_transaction(
         }
     }
 
-    // tasks → work.todo.md
+    // tasks → tasks.todo.md
     let tasks_path = source_path.join(ACTIVE_TASKS_FILE);
     if tasks_path.is_file() {
         let tasks_raw =
@@ -241,11 +241,11 @@ async fn build_active_transaction(
         let checklist = parse_work_note(&tasks_raw)
             .map_err(crate::operations::OperationError::WorkNote)?;
         let todo_title = checklist.title.clone().unwrap_or_else(|| {
-            format!("Execution checklist for {change_id}.")
+            format!("Execution checklist for {proposal_id}.")
         });
         let task_texts: Vec<String> =
             checklist.items.iter().map(|it| it.text.clone()).collect();
-        let todo_path = format!("proposals/{change_id}/work.todo.md");
+        let todo_path = format!("proposals/{proposal_id}/tasks.todo.md");
         tx.add_todo(&todo_path, &todo_title, None, &task_texts, &[])
             .map_err(crate::operations::OperationError::from)?;
         for (idx, item) in checklist.items.iter().enumerate() {
@@ -265,11 +265,11 @@ async fn build_active_transaction(
     // meta
     let meta_content = {
         let payload = serde_json::json!({
-            "meta_version": 1,
-            "change_id": change_id,
+            "record_version": 1,
+            "proposal_id": proposal_id,
             "title": null,
             "status": "draft",
-            "schema": "nbspec-default",
+            "structure": "nbspec-default",
             "notebook": null,
             "created_at": null,
             "updated_at": null,
@@ -283,8 +283,8 @@ async fn build_active_transaction(
         )
     };
     tx.add_note(
-        &format!("proposals/{change_id}/meta.md"),
-        Some(change_id),
+        &format!("proposals/{proposal_id}/RECORD.md"),
+        Some(proposal_id),
         &meta_content,
         &[],
     )
@@ -327,16 +327,16 @@ fn strip_leading_h1(content: &str) -> String {
 pub async fn preflight_active_source(
     client: &nb_api::NbClient,
     notebook_name: &str,
-    change_id: &str,
+    proposal_id: &str,
     source_path: &Path,
 ) -> Result<(), crate::operations::OperationError> {
     use crate::changes::validate_change_id;
 
-    // Validate change_id shape.
-    validate_change_id(change_id).map_err(|_| {
+    // Validate proposal_id shape.
+    validate_change_id(proposal_id).map_err(|_| {
         crate::operations::OperationError::from(
             crate::interchange::plan::InterchangeError::InvalidChangeId(
-                change_id.to_string(),
+                proposal_id.to_string(),
             ),
         )
     })?;
@@ -350,12 +350,12 @@ pub async fn preflight_active_source(
     if let Ok(entries) = std::fs::read_dir(&proposals_root) {
         for entry in entries.flatten() {
             if let Ok(name) = entry.file_name().into_string()
-                && name == change_id
+                && name == proposal_id
                 && entry.path().is_dir()
             {
                 return Err(crate::operations::OperationError::from(
                     crate::interchange::plan::InterchangeError::Collision(
-                        change_id.to_string(),
+                        proposal_id.to_string(),
                     ),
                 ));
             }
@@ -377,14 +377,14 @@ pub async fn preflight_active_source(
         if let Ok(configuration) = load_configuration(&root) {
             let tarball = root
                 .join(&configuration.archive_directory)
-                .join(format!("{change_id}.tar.zst"));
+                .join(format!("{proposal_id}.tar.zst"));
             match read_archive_occupant(&tarball) {
                 Ok(ArchiveOccupant::Absent) => {},
                 Ok(ArchiveOccupant::File(_)) => {
                     return Err(crate::operations::OperationError::from(
                         crate::interchange::plan::InterchangeError::Collision(
                             format!(
-                                "{change_id} (retired tarball: {})",
+                                "{proposal_id} (retired tarball: {})",
                                 tarball.display()
                             ),
                         ),
@@ -404,7 +404,7 @@ pub async fn preflight_active_source(
     let _tx = build_active_transaction(
         client,
         notebook_name,
-        change_id,
+        proposal_id,
         source_path,
     )
     .await?;
@@ -416,7 +416,7 @@ pub async fn preflight_active_source(
 /// the source tree modulo the typed normalizations.
 pub async fn run_round_trip(
     client: &nb_api::NbClient,
-    change_id: &str,
+    proposal_id: &str,
     source_path: &Path,
     scratch: &Path,
     notebook_name: &str,
@@ -437,7 +437,7 @@ pub async fn run_round_trip(
     })?;
     let plan = build_export_plan(
         client,
-        change_id,
+        proposal_id,
         scratch,
         notebook_name,
         &crate::interchange::plan::ExportOptions {
@@ -449,12 +449,12 @@ pub async fn run_round_trip(
     execute_export_plan(client, &plan).await?;
     // R7''' / F7 second re-review 2026-07-25: pass the change
     // root paths directly rather than deriving them. `source_path`
-    // may be a quarantine (renamed sibling, no `<change_id>/`
+    // may be a quarantine (renamed sibling, no `<proposal_id>/`
     // subdirectory), so the proof must use the path as-is.
     let source_change_root = source_path;
-    let scratch_change_root = scratch.join(change_id);
+    let scratch_change_root = scratch.join(proposal_id);
     Ok(round_trip_proof(
-        change_id,
+        proposal_id,
         source_change_root,
         &scratch_change_root,
     ))

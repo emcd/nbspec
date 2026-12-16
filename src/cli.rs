@@ -1,9 +1,9 @@
 //! Command-line interface definitions.
 //!
 //! Declares the argument grammar and terminal failure presentation;
-//! command execution lives in [`crate::operations`] for the change
+//! command execution lives in [`crate::operations`] for the proposal
 //! verbs and in [`crate::mcp`] for the `serve mcp` subcommand. All
-//! change verbs are flat verbs operating on a change, mirroring the
+//! change verbs are flat verbs operating on a proposal, mirroring the
 //! tool vocabulary the MCP surface exposes.
 
 use clap::{Parser, Subcommand, ValueEnum};
@@ -34,7 +34,7 @@ pub fn failure_report(error: &OperationError) -> String {
 #[derive(Debug, Parser)]
 #[command(name = "nbspec", version, about)]
 pub struct Cli {
-    /// Notebook holding project changes (defaults to a Git-derived name).
+    /// Notebook holding project proposals (defaults to a Git-derived name).
     #[arg(long, global = true)]
     pub notebook: Option<String>,
 
@@ -45,28 +45,28 @@ pub struct Cli {
 /// Top-level nbspec commands.
 #[derive(Debug, Subcommand)]
 pub enum Command {
-    /// Creates a change namespace in the project notebook.
+    /// Creates a proposal namespace in the project notebook.
     Create {
-        /// Change identifier (becomes the folder name under `proposals/`).
-        change_id: String,
+        /// Proposal identifier (becomes the folder name under `proposals/`).
+        proposal_id: String,
 
-        /// Human-readable change title.
+        /// Human-readable proposal title.
         #[arg(long)]
         title: Option<String>,
     },
 
-    /// Displays a change through a required view subcommand:
-    /// `status` reports change state, `instructions` prints the
+    /// Displays a proposal through a required view subcommand:
+    /// `status` reports proposal state, `instructions` prints the
     /// authoring guidance for one proposal part.
     Display {
         #[command(subcommand)]
         view: DisplayView,
     },
 
-    /// Renders a change to a scratch workspace for review.
+    /// Renders a proposal to a scratch workspace for review.
     Render {
-        /// Change identifier (notebook folder under `proposals/`).
-        change_id: String,
+        /// Proposal identifier (notebook folder under `proposals/`).
+        proposal_id: String,
 
         /// Emits one complete-change unified diff (every rendered
         /// document, plus synthesized tasks) without writing any
@@ -77,10 +77,10 @@ pub enum Command {
         diff: bool,
     },
 
-    /// Transfers a change's durable artifacts into the repository.
+    /// Transfers a proposal's durable artifacts into the repository.
     Merge {
-        /// Change identifier (notebook folder under `proposals/`).
-        change_id: String,
+        /// Proposal identifier (notebook folder under `proposals/`).
+        proposal_id: String,
 
         /// Overwrites merge targets that drifted since the last merge.
         #[arg(long)]
@@ -99,16 +99,16 @@ pub enum Command {
         view: Option<ValidateView>,
     },
 
-    /// Records a review verdict binding the change's current content.
+    /// Records a review verdict binding the proposal's current content.
     ///
-    /// The verdict binds the aggregate content hash of the change's
+    /// The verdict binds the aggregate content hash of the proposal's
     /// full rendered artifact set: any subsequent edit stales it.
-    /// Each verdict is one immutable note under the change's
+    /// Each verdict is one immutable note under the proposal's
     /// verdicts/ subfolder; recording never modifies existing
-    /// verdicts and never transitions change lifecycle.
+    /// verdicts and never transitions proposal lifecycle.
     Review {
-        /// Change identifier (notebook folder under `proposals/`).
-        change_id: String,
+        /// Proposal identifier (notebook folder under `proposals/`).
+        proposal_id: String,
 
         /// Review gate the verdict addresses.
         #[arg(long, default_value = "merge")]
@@ -137,10 +137,10 @@ pub enum Command {
         reviewer: Option<String>,
     },
 
-    /// Brings a filesystem OpenSpec-style change tree into the
+    /// Brings a filesystem OpenSpec-style proposal tree into the
     /// notebook-resident model.
     ///
-    /// Walks `<root>` for active change trees
+    /// Walks `<root>` for active proposal trees
     /// (`<root>/<change-id>/{proposal.md,specs/<cap>/spec.md,
     /// design.md,tasks.md,decisions/<adr>.md}`) and legacy archive
     /// trees (`<root>/openspec/changes/archive/<change-id>/...`).
@@ -152,7 +152,7 @@ pub enum Command {
     /// `documentation/archives/<change-id>.tar.zst` archives. All
     /// refusals are collected before any write.
     Import {
-        /// Filesystem root to scan for change trees.
+        /// Filesystem root to scan for proposal trees.
         root: PathBuf,
 
         /// Emit the plan only; do not write notes or archives and
@@ -165,7 +165,7 @@ pub enum Command {
         #[arg(long)]
         delete_original: bool,
 
-        /// Skip active change tree detection (default: detect
+        /// Skip active proposal tree detection (default: detect
         /// both). In v0.3.0 the active execute arm is a no-op;
         /// this flag emits a `Skip` entry instead of a paused
         /// `ActiveWrite` entry for each detected active tree.
@@ -177,20 +177,20 @@ pub enum Command {
         no_archives: bool,
     },
 
-    /// Writes a notebook change back out as a filesystem OpenSpec
+    /// Writes a notebook proposal back out as a filesystem OpenSpec
     /// tree.
     ///
-    /// Inverse of `import`: walks the notebook change and writes
-    /// `<target>/<change-id>/{proposal.md,specs/<cap>/spec.md,
-    /// design.md,tasks.md,decisions/<adr>.md}`. The `work` todo
+    /// Inverse of `import`: walks the notebook proposal and writes
+    /// `<target>/<proposal-id>/{proposal.md,specs/<cap>/spec.md,
+    /// design.md,tasks.md,decisions/<adr>.md}`. The `tasks` todo
     /// note is reconstructed as `tasks.md`; verdicts do not export.
     /// Refuses to overwrite an existing target unless `--overwrite`
     /// is given.
     Export {
-        /// Change identifier (notebook folder under `proposals/`).
-        change_id: String,
+        /// Proposal identifier (notebook folder under `proposals/`).
+        proposal_id: String,
 
-        /// Filesystem directory under which to write the change tree.
+        /// Filesystem directory under which to write the proposal tree.
         target: PathBuf,
 
         /// Emit the plan only; do not write the filesystem tree.
@@ -219,8 +219,8 @@ pub enum Command {
 /// bare display form.
 #[derive(Debug, Subcommand)]
 pub enum DisplayView {
-    /// Reports change status: meta summary, artifact readiness,
-    /// work progress, review state, and drift.
+    /// Reports proposal status: RECORD summary, artifact readiness,
+    /// tasks progress, review state, and drift.
     Status {
         /// Includes artifact note contents and folder listings.
         #[arg(long)]
@@ -232,7 +232,7 @@ pub enum DisplayView {
     },
 
     /// Prints the authoring instruction declared for one proposal
-    /// part in the change's resolved structure.
+    /// part in the proposal's resolved structure.
     Instructions {
         /// Proposal identifier (notebook folder under `proposals/`).
         #[arg(value_name = "proposal-id")]
@@ -248,7 +248,7 @@ pub enum DisplayView {
 /// sweeps both collections.
 #[derive(Debug, Subcommand)]
 pub enum ValidateView {
-    /// Validates one change against the OpenSpec grammar and its
+    /// Validates one proposal against the OpenSpec grammar and its
     /// structure. Exits zero with a one-line summary when valid;
     /// otherwise exits nonzero with diagnostics in
     /// `note:line: [artifact] message` form.
@@ -258,7 +258,7 @@ pub enum ValidateView {
         proposal_id: String,
     },
 
-    /// Sweeps every change namespace in the notebook.
+    /// Sweeps every proposal namespace in the notebook.
     Proposals,
 
     /// Sweeps durable artifact documents at the configured
@@ -286,7 +286,7 @@ impl From<VerdictArg> for VerdictValue {
 #[derive(Debug, Subcommand)]
 pub enum ServeService {
     /// Runs the Model Context Protocol server on stdio. Wraps the
-    /// same operations library the change verbs dispatch to and
+    /// same operations library the proposal verbs dispatch to and
     /// exposes one MCP tool per CLI verb.
     Mcp,
 }

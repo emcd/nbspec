@@ -41,9 +41,9 @@ use super::{OperationError, OperationOutcome, OperationResult};
 pub async fn validate(
     client: &NbClient,
     notebook: Option<&str>,
-    change_id: &str,
+    proposal_id: &str,
 ) -> OperationResult {
-    let context = load_change_context(client, notebook, change_id).await?;
+    let context = load_change_context(client, notebook, proposal_id).await?;
     let diagnostics = validate_change(
         &context.documents,
         &context.structure,
@@ -52,19 +52,19 @@ pub async fn validate(
     if !diagnostics.is_empty() {
         return Err(crate::operations::OperationError::Invalid(
             ValidationFailure {
-                change_id: change_id.to_string(),
+                proposal_id: proposal_id.to_string(),
                 diagnostics,
             },
         ));
     }
     let text = format!(
-        "Change {change_id} is valid: {count} documents checked against structure {structure}.",
+        "Proposal {proposal_id} is valid: {count} documents checked against structure {structure}.",
         count = context.documents.len(),
         structure = context.structure.name,
     );
     let structured = json!({
         "valid": true,
-        "change_id": change_id,
+        "proposal_id": proposal_id,
         "documents_checked": context.documents.len(),
         "structure": context.structure.name,
     });

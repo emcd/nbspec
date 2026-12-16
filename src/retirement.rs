@@ -167,14 +167,14 @@ fn walk_snapshot(
 /// Builds the `namespace/` tarball entries from a snapshot: original
 /// relative paths, raw bytes, no normalization.
 pub fn namespace_entries(
-    change_id: &str,
+    proposal_id: &str,
     snapshot: &NamespaceSnapshot,
 ) -> Vec<ArchiveEntry> {
     snapshot
         .files
         .iter()
         .map(|file| ArchiveEntry {
-            path: PathBuf::from(change_id)
+            path: PathBuf::from(proposal_id)
                 .join(NAMESPACE_PREFIX)
                 .join(&file.relative),
             content: file.bytes.clone(),
@@ -187,7 +187,7 @@ pub fn namespace_entries(
 /// refuses before any deletion.
 pub fn verify_persisted_archive(
     archive_path: &Path,
-    change_id: &str,
+    proposal_id: &str,
     snapshot: &NamespaceSnapshot,
 ) -> Result<(), OperationError> {
     let bytes = std::fs::read(archive_path).map_err(|source| {
@@ -196,19 +196,19 @@ pub fn verify_persisted_archive(
             source,
         }
     })?;
-    let scratch = scratch_dir(change_id)?;
-    let outcome = verify_extracted(&bytes, &scratch, change_id, snapshot);
+    let scratch = scratch_dir(proposal_id)?;
+    let outcome = verify_extracted(&bytes, &scratch, proposal_id, snapshot);
     let _ = std::fs::remove_dir_all(&scratch);
     outcome
 }
 
-fn scratch_dir(change_id: &str) -> Result<PathBuf, OperationError> {
+fn scratch_dir(proposal_id: &str) -> Result<PathBuf, OperationError> {
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|duration| duration.as_nanos())
         .unwrap_or(0);
     let scratch = std::env::temp_dir().join(format!(
-        "nbspec-retirement-verify-{change_id}-{}-{nanos}",
+        "nbspec-retirement-verify-{proposal_id}-{}-{nanos}",
         std::process::id()
     ));
     std::fs::create_dir_all(&scratch).map_err(|source| {
@@ -223,14 +223,14 @@ fn scratch_dir(change_id: &str) -> Result<PathBuf, OperationError> {
 fn verify_extracted(
     bytes: &[u8],
     scratch: &Path,
-    change_id: &str,
+    proposal_id: &str,
     snapshot: &NamespaceSnapshot,
 ) -> Result<(), OperationError> {
     let extract_root = scratch.join("extracted");
     if let Err(error) = extract_archive(
         bytes,
         &extract_root,
-        Some(&format!("{change_id}/{NAMESPACE_PREFIX}/")),
+        Some(&format!("{proposal_id}/{NAMESPACE_PREFIX}/")),
     ) {
         return Err(archive_problem(format!(
             "persisted tarball cannot be verified: {error}"
@@ -302,15 +302,80 @@ fn archive_problem(reason: String) -> OperationError {
     }
 }
 
+/// On-disk format of a validated archive's control-plane
+/// snapshot: historical (`meta.md`, pre-rename layout) or
+/// current (`RECORD.md`). Historical archives remain valid for
+/// retired lookup; they never authorize resuming retirement of
+/// a live namespace under the new binary.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ArchiveIdentityFormat {
+    /// Pre-rename layout with a `meta.md` snapshot.
+    Historical,
+    /// Current layout with a `RECORD.md` snapshot.
+    Current,
+}
+
+/// Legacy meta snapshot shape, parsed only when validating
+/// historical-format archives. Live namespaces never parse this
+/// layout under the new binary.
+#[allow(dead_code)]
+#[derive(serde::Deserialize)]
+struct LegacyMetaSnapshot {
+    meta_version: u32,
+    change_id: String,
+    title: Option<String>,
+    status: crate::changes::ChangeStatus,
+    schema: String,
+    notebook: String,
+    created_at: jiff::Timestamp,
+    updated_at: jiff::Timestamp,
+    #[serde(default)]
+    repository_commits: Vec<crate::changes::RepositoryCommit>,
+}
+
+/// Parses a historical meta snapshot with pre-rename strictness:
+/// a bare JSON object or a closed fenced JSON block carrying the
+/// complete payload. Unterminated fences and partial payloads
+/// (for example a lone `change_id`) refuse rather than qualify.
+fn parse_legacy_meta_snapshot(text: &str) -> Result<LegacyMetaSnapshot, ()> {
+    let trimmed = text.trim();
+    if trimmed.starts_with('{') {
+        return serde_json::from_str(trimmed).map_err(|_| ());
+    }
+    // Mirror the prior fence extraction exactly: the opening
+    // fence tag must be empty or `json`, and the closing fence
+    // must be an exact ``` line; unterminated fences refuse.
+    let mut body: Vec<&str> = Vec::new();
+    let mut opened = false;
+    for line in text.lines() {
+        let trimmed_line = line.trim();
+        if !opened {
+            if let Some(language) = trimmed_line.strip_prefix("```")
+                && (language.trim().is_empty() || language.trim() == "json")
+            {
+                opened = true;
+            }
+            continue;
+        }
+        if trimmed_line == "```" {
+            return serde_json::from_str(&body.join("\n")).map_err(|_| ());
+        }
+        body.push(line);
+    }
+    Err(())
+}
+
 /// Validates a tarball already on disk as proof of a retired change:
 /// a regular file, a readable tar.zst, every entry beneath the
-/// `<change-id>/` prefix, and an embedded meta snapshot naming this
-/// change id. Anything else fails closed — presence alone never
-/// proves already-merged.
+/// `<proposal-id>/` prefix, and exactly one embedded control-plane
+/// snapshot (historical `meta.md` or current `RECORD.md`) naming
+/// this proposal id under its own format's field spelling.
+/// Anything else fails closed — presence alone never proves
+/// already-merged.
 pub fn validate_archive_identity(
     bytes: &[u8],
-    change_id: &str,
-) -> Result<(), OperationError> {
+    proposal_id: &str,
+) -> Result<ArchiveIdentityFormat, OperationError> {
     let decoded = zstd::decode_all(bytes).map_err(|_| {
         archive_problem(
             "existing tarball is not a readable zstd archive".to_string(),
@@ -322,7 +387,8 @@ pub fn validate_archive_identity(
             "existing tarball is not a readable tar archive".to_string(),
         )
     })?;
-    let mut meta_count = 0;
+    let mut snapshot_format: Option<ArchiveIdentityFormat> = None;
+    let mut snapshot_count = 0usize;
     for entry in entries {
         let mut entry = entry.map_err(|_| {
             archive_problem(
@@ -361,39 +427,74 @@ pub fn validate_archive_identity(
             )
         })?;
         let mut parts = text.split('/');
-        if parts.next() != Some(change_id) {
+        if parts.next() != Some(proposal_id) {
             return Err(archive_problem(
                 "existing tarball holds an entry outside this change"
                     .to_string(),
             ));
         }
-        if parts.collect::<Vec<&str>>() != ["meta.md"] {
+        let rest: Vec<&str> = parts.collect();
+        let (format, is_snapshot) = if rest == ["meta.md"] {
+            (ArchiveIdentityFormat::Historical, true)
+        } else if rest == ["RECORD.md"] {
+            (ArchiveIdentityFormat::Current, true)
+        } else {
+            (ArchiveIdentityFormat::Current, false)
+        };
+        if !is_snapshot {
             continue;
         }
         let mut content = Vec::new();
         use std::io::Read;
         entry.read_to_end(&mut content).map_err(|_| {
-            archive_problem("existing tarball meta is unreadable".to_string())
+            archive_problem(
+                "existing tarball control-plane snapshot is unreadable"
+                    .to_string(),
+            )
         })?;
         let text = String::from_utf8(content).map_err(|_| {
-            archive_problem("existing tarball meta is not UTF-8".to_string())
+            archive_problem(
+                "existing tarball control-plane snapshot is not UTF-8"
+                    .to_string(),
+            )
         })?;
-        let metadata = parse_meta_note(&text).map_err(|_| {
-            archive_problem("existing tarball meta does not parse".to_string())
-        })?;
-        if metadata.change_id != change_id {
+        let named_proposal = match format {
+            ArchiveIdentityFormat::Historical => {
+                let snapshot =
+                    parse_legacy_meta_snapshot(&text).map_err(|_| {
+                        archive_problem(
+                            "existing tarball meta snapshot does not parse"
+                                .to_string(),
+                        )
+                    })?;
+                snapshot.change_id
+            },
+            ArchiveIdentityFormat::Current => {
+                let metadata = parse_meta_note(&text).map_err(|_| {
+                    archive_problem(
+                        "existing tarball RECORD snapshot does not parse"
+                            .to_string(),
+                    )
+                })?;
+                metadata.proposal_id
+            },
+        };
+        if named_proposal != proposal_id {
             return Err(archive_problem(
-                "existing tarball meta names a different change".to_string(),
+                "existing tarball control-plane snapshot names a                  different proposal"
+                    .to_string(),
             ));
         }
-        meta_count += 1;
+        snapshot_format = Some(format);
+        snapshot_count += 1;
     }
-    if meta_count != 1 {
+    if snapshot_count != 1 {
         return Err(archive_problem(
-            "existing tarball must carry exactly one meta snapshot for this change".to_string(),
+            "existing tarball must carry exactly one control-plane              snapshot for this proposal"
+                .to_string(),
         ));
     }
-    Ok(())
+    Ok(snapshot_format.expect("count checked"))
 }
 
 /// Builds the canonical forward-slash inventory key for a path

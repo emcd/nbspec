@@ -34,10 +34,10 @@ fn document(name: &str, content: &str) -> RenderedDocument {
 
 fn render_only_document(content: &str) -> RenderedDocument {
     RenderedDocument {
-        artifact_id: "proposal".to_string(),
-        tree_path: "proposal.md".to_string(),
+        artifact_id: "summary".to_string(),
+        tree_path: "summary.md".to_string(),
         target_path: None,
-        source_note: "proposals/add-demo/proposal.md".to_string(),
+        source_note: "proposals/add-demo/summary.md".to_string(),
         content: content.to_string(),
     }
 }
@@ -65,7 +65,7 @@ fn provenance_round_trips_through_stamp_and_split() {
     );
     let (header, body) = provenance::split_document(&stamped);
     let header = header.unwrap();
-    assert_eq!(header.change_id, "add-demo");
+    assert_eq!(header.proposal_id, "add-demo");
     assert_eq!(header.notebook, "home");
     assert_eq!(header.note, "proposals/add-demo/x.md");
     assert_eq!(body, ADDED_SPEC);
@@ -106,7 +106,7 @@ fn merge_writes_new_documents_with_provenance() {
         fs::read_to_string(root.join("documentation/specifications/alpha.md"))
             .unwrap();
     let (header, body) = provenance::split_document(&written);
-    assert_eq!(header.unwrap().change_id, "add-demo");
+    assert_eq!(header.unwrap().proposal_id, "add-demo");
     assert_eq!(
         body,
         ADDED_SPEC.replace("## ADDED Requirements", "## Requirements")

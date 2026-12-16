@@ -70,7 +70,7 @@ fn cli_display_instructions_prints_declared_guidance() {
     let status = nbspec(&fixture, &["display", "status", CHANGE_ID]);
     assert!(status.status.success(), "{}", stderr_of(&status));
     assert!(
-        !stdout_of(&status).contains("Draft the proposal"),
+        !stdout_of(&status).contains("Draft the summary"),
         "status without contents must omit note bodies"
     );
     let full_status = nbspec(
@@ -79,7 +79,7 @@ fn cli_display_instructions_prints_declared_guidance() {
     );
     assert!(full_status.status.success(), "{}", stderr_of(&full_status));
     assert!(
-        stdout_of(&full_status).contains("Draft the proposal"),
+        stdout_of(&full_status).contains("Draft the summary"),
         "status --include-contents must include note bodies"
     );
 }
@@ -113,7 +113,7 @@ async fn mcp_display_argument_matrix_refuses_incompatible_inputs() {
     let created = harness
         .call_tool(
             "create",
-            json!({"change_id": CHANGE_ID, "title": "Demo"})
+            json!({"proposal_id": CHANGE_ID, "title": "Demo"})
                 .as_object()
                 .cloned()
                 .expect("create args object"),
@@ -126,7 +126,7 @@ async fn mcp_display_argument_matrix_refuses_incompatible_inputs() {
         .call_tool(
             "display",
             json!({
-                "change_id": CHANGE_ID,
+                "proposal_id": CHANGE_ID,
                 "view": "instructions",
                 "part_id": "specifications",
             })
@@ -153,7 +153,7 @@ async fn mcp_display_argument_matrix_refuses_incompatible_inputs() {
     let missing = harness
         .call_tool(
             "display",
-            json!({"change_id": CHANGE_ID, "view": "instructions"})
+            json!({"proposal_id": CHANGE_ID, "view": "instructions"})
                 .as_object()
                 .cloned()
                 .expect("display args object"),
@@ -166,7 +166,7 @@ async fn mcp_display_argument_matrix_refuses_incompatible_inputs() {
     let status_part = harness
         .call_tool(
             "display",
-            json!({"change_id": CHANGE_ID, "part_id": "specifications"})
+            json!({"proposal_id": CHANGE_ID, "part_id": "specifications"})
                 .as_object()
                 .cloned()
                 .expect("display args object"),
@@ -183,7 +183,7 @@ async fn mcp_display_argument_matrix_refuses_incompatible_inputs() {
         .call_tool(
             "display",
             json!({
-                "change_id": CHANGE_ID,
+                "proposal_id": CHANGE_ID,
                 "view": "instructions",
                 "part_id": "specifications",
                 "include_contents": false,
@@ -200,7 +200,7 @@ async fn mcp_display_argument_matrix_refuses_incompatible_inputs() {
     let legacy = harness
         .call_tool(
             "display",
-            json!({"change_id": CHANGE_ID, "full": true})
+            json!({"proposal_id": CHANGE_ID, "full": true})
                 .as_object()
                 .cloned()
                 .expect("display args object"),
@@ -229,13 +229,13 @@ fn display_classifies_missing_note_and_folder_as_absence() {
     let change_directory =
         fixture.notebook_path().join("proposals").join(CHANGE_ID);
 
-    // --- missing note: delete proposal.md ---
-    std::fs::remove_file(change_directory.join("proposal.md")).unwrap();
+    // --- missing note: delete summary.md ---
+    std::fs::remove_file(change_directory.join("summary.md")).unwrap();
     let displayed = nbspec(&fixture, &["display", "status", CHANGE_ID]);
     assert!(displayed.status.success(), "{}", stderr_of(&displayed));
     let output = stdout_of(&displayed);
     assert!(
-        output.contains("- proposal: ready to author"),
+        output.contains("- summary: ready to author"),
         "missing proposal must be ready, not unreadable: {output}"
     );
     assert!(
@@ -281,7 +281,7 @@ async fn mcp_display_null_arguments_refuse_as_untyped() {
     let created = harness
         .call_tool(
             "create",
-            json!({"change_id": CHANGE_ID, "title": "Demo"})
+            json!({"proposal_id": CHANGE_ID, "title": "Demo"})
                 .as_object()
                 .cloned()
                 .expect("create args object"),
@@ -291,12 +291,12 @@ async fn mcp_display_null_arguments_refuse_as_untyped() {
 
     let cases: Vec<(Value, &str)> = vec![
         (
-            json!({"change_id": CHANGE_ID, "view": null}),
+            json!({"proposal_id": CHANGE_ID, "view": null}),
             "view must be status or instructions",
         ),
         (
             json!({
-                "change_id": CHANGE_ID,
+                "proposal_id": CHANGE_ID,
                 "view": "instructions",
                 "part_id": null,
             }),
@@ -304,7 +304,7 @@ async fn mcp_display_null_arguments_refuse_as_untyped() {
         ),
         (
             json!({
-                "change_id": CHANGE_ID,
+                "proposal_id": CHANGE_ID,
                 "view": "instructions",
                 "part_id": "specifications",
                 "include_contents": null,
@@ -312,7 +312,7 @@ async fn mcp_display_null_arguments_refuse_as_untyped() {
             "only accepted with view status",
         ),
         (
-            json!({"change_id": CHANGE_ID, "part_id": null}),
+            json!({"proposal_id": CHANGE_ID, "part_id": null}),
             "only accepted with view instructions",
         ),
     ];
@@ -356,7 +356,7 @@ Write demo specifications.
 
 [[proposal-parts]]
 class-id = \"proposal\"
-storage.location = \"proposal.md\"
+storage.location = \"summary.md\"
 mode = \"integral\"
 contract = \"proposal-contract\"
 
@@ -402,7 +402,7 @@ async fn custom_structure_instructions_payloads_are_exact() {
         .call_tool(
             "display",
             json!({
-                "change_id": CHANGE_ID,
+                "proposal_id": CHANGE_ID,
                 "view": "instructions",
                 "part_id": "spec-parts",
             })
@@ -429,7 +429,7 @@ async fn custom_structure_instructions_payloads_are_exact() {
         .call_tool(
             "display",
             json!({
-                "change_id": CHANGE_ID,
+                "proposal_id": CHANGE_ID,
                 "view": "instructions",
                 "part_id": "notes",
             })

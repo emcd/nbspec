@@ -69,11 +69,11 @@ use super::{OperationError, OperationOutcome, OperationResult};
 pub async fn merge(
     client: &NbClient,
     notebook: Option<&str>,
-    change_id: &str,
+    proposal_id: &str,
     force: bool,
     strict: bool,
 ) -> OperationResult {
-    validate_change_id(change_id)?;
+    validate_change_id(proposal_id)?;
     let notebook_name = resolve_notebook_name(notebook)?;
     let root = project_root();
     let configuration = load_configuration(&root)?;
@@ -82,7 +82,7 @@ pub async fn merge(
         return Err(OperationError::Merge(
             crate::merging::MergeError::Refused {
                 refusals: vec![crate::merging::Refusal {
-                    target: change_id.to_string(),
+                    target: proposal_id.to_string(),
                     reason: crate::merging::RefusalReason::UntrustedExtensions(
                         untrusted,
                     ),
@@ -90,19 +90,20 @@ pub async fn merge(
             },
         ));
     }
-    let folder = change_folder(change_id);
+    let folder = change_folder(proposal_id);
     let notebook_path = client
         .show_notebook_path(Some(notebook_name.as_str()))
         .await?;
     let change_directory = notebook_path.join(&folder);
 
     if !configuration.archives {
-        let context = load_change_context(client, notebook, change_id).await?;
+        let context =
+            load_change_context(client, notebook, proposal_id).await?;
         refuse_dead_status(read_metadata(&context.change_directory)?.status)?;
         let work_capture = capture_work_note(&context.change_directory, None)?;
         let (mut output, mut structured) = materialize(
             &context,
-            change_id,
+            proposal_id,
             force,
             strict,
             &extensions,
@@ -123,7 +124,7 @@ pub async fn merge(
 
     let tarball_relative = configuration
         .archive_directory
-        .join(format!("{change_id}.tar.zst"));
+        .join(format!("{proposal_id}.tar.zst"));
     let tarball_path = root.join(&tarball_relative);
     let tarball_bytes = match read_archive_occupant(&tarball_path)? {
         ArchiveOccupant::Absent => None,
@@ -137,23 +138,39 @@ pub async fn merge(
         return match tarball_bytes {
             None => Err(OperationError::ChangeNotFound {
                 notebook: notebook_name,
-                change_id: change_id.to_string(),
+                proposal_id: proposal_id.to_string(),
             }),
             Some(bytes) => {
-                match validate_archive_identity(&bytes, change_id) {
-                    Ok(()) => Ok(already_merged(change_id, &tarball_relative)),
+                match validate_archive_identity(&bytes, proposal_id) {
+                    Ok(_) => {
+                        Ok(already_merged(proposal_id, &tarball_relative))
+                    },
                     Err(error) => Err(error),
                 }
             },
         };
     }
+    // Archive identity is checked before any live-namespace load:
+    // a historical-format archive beside a live (old-layout)
+    // namespace refuses with the recovery direction instead of a
+    // missing-RECORD load error. No effects either way.
+    if let Some(bytes) = tarball_bytes.as_ref() {
+        let format = validate_archive_identity(bytes, proposal_id)?;
+        if format == crate::retirement::ArchiveIdentityFormat::Historical {
+            return Err(OperationError::RetirementRefused {
+                reason: "historical-format archive beside a live namespace"
+                    .to_string(),
+                guidance: "Complete the pending retirement with the \
+                           pre-rename binary before migrating this \
+                           namespace; nothing was written or deleted."
+                    .to_string(),
+            });
+        }
+    }
     // Dead changes never merge: the status gate precedes every
     // repository effect, the review gate, and any deletion. Force
     // does not bypass it.
     refuse_dead_status(read_metadata(&change_directory)?.status)?;
-    if let Some(bytes) = tarball_bytes.as_ref() {
-        validate_archive_identity(bytes, change_id)?;
-    }
 
     // The source snapshot binds everything downstream: gate inputs,
     // rendered documents, archive inventory, and the deletion
@@ -162,7 +179,7 @@ pub async fn merge(
     let expected_head = capture_notebook_head(&notebook_path)?;
     let snapshot = capture_snapshot(&change_directory)?;
 
-    let context = load_change_context(client, notebook, change_id).await?;
+    let context = load_change_context(client, notebook, proposal_id).await?;
     // Render inputs are bound here: anything that changed after the
     // snapshot refuses before the gate or any repository effect.
     verify_snapshot(&change_directory, &snapshot).map_err(|error| match error {
@@ -180,7 +197,7 @@ pub async fn merge(
     let work_capture = capture_work_note(&change_directory, Some(&snapshot))?;
     let rebuilt = build_full_archive_bytes(
         &context,
-        change_id,
+        proposal_id,
         &snapshot,
         &work_capture,
     )?;
@@ -201,13 +218,13 @@ pub async fn merge(
             )
             .await?;
             let text = format!(
-                "Change {change_id} already archived; {retired}",
+                "Proposal {proposal_id} already archived; {retired}",
                 retired = retired.trim_end(),
             );
             return Ok(OperationOutcome::new(
                 text,
                 json!({
-                    "change_id": change_id,
+                    "proposal_id": proposal_id,
                     "already_merged": true,
                     "retired": true,
                     "archived": tarball_relative.display().to_string(),
@@ -232,7 +249,7 @@ pub async fn merge(
 
     let (mut output, mut structured) = materialize(
         &context,
-        change_id,
+        proposal_id,
         force,
         strict,
         &extensions,
@@ -331,7 +348,7 @@ pub async fn merge(
         });
     }
 
-    publish_archive(change_id, &tarball_path, &rebuilt, &snapshot)?;
+    publish_archive(proposal_id, &tarball_path, &rebuilt, &snapshot)?;
     output.push_str(&format!("archived {}\n", tarball_relative.display()));
     if !gitattributes_covers_lfs(&root, &tarball_relative) {
         output.push_str(&format!(
@@ -355,7 +372,7 @@ pub async fn merge(
             // this run's failure report (the resumed run deliberately
             // does not re-evaluate policy, so it cannot re-report it).
             if let Some(cause) = structured
-                .get("work_gate_overridden")
+                .get("tasks_gate_overridden")
                 .and_then(Value::as_str)
             {
                 return Err(OperationError::RetirementFailed {
@@ -375,7 +392,7 @@ pub async fn merge(
     };
     output.push_str(&retired);
     output.push_str(&format!(
-        "Merged change {change_id} and retired its namespace.",
+        "Merged proposal {proposal_id} and retired its namespace.",
     ));
     structured["retired"] = json!(true);
     structured["already_merged"] = json!(false);
@@ -467,7 +484,7 @@ fn extension_registry(
 
 fn materialize(
     context: &ChangeContext,
-    change_id: &str,
+    proposal_id: &str,
     force: bool,
     strict: bool,
     extensions: &ExtensionRegistry,
@@ -504,7 +521,7 @@ fn materialize(
     let report = merge_documents_with_structure(
         &context.documents,
         &context.root,
-        change_id,
+        proposal_id,
         &context.notebook_name,
         review_gate_state.as_deref(),
         work_gate_state.as_deref(),
@@ -523,7 +540,7 @@ fn materialize(
         output
             .push_str(&format!("REVIEW GATE OVERRIDDEN (--force): {state}\n"));
     }
-    if let Some(state) = &report.work_gate_overridden {
+    if let Some(state) = &report.tasks_gate_overridden {
         output.push_str(&format!("WORK GATE OVERRIDDEN (--force): {state}\n"));
     }
     for takeover in &report.drift_overrides {
@@ -540,7 +557,7 @@ fn materialize(
     }
     for succession in &report.successions {
         output.push_str(&format!(
-            "TAKEOVER (clean succession): {target}: {previous} -> {change_id}\n",
+            "TAKEOVER (clean succession): {target}: {previous} -> {proposal_id}\n",
             target = succession.target,
             previous = succession.previous_owner,
         ));
@@ -604,11 +621,11 @@ fn materialize(
         })
         .collect();
     let structured = json!({
-        "change_id": change_id,
+        "proposal_id": proposal_id,
         "written": report.written,
         "unchanged": report.unchanged,
         "review_gate_overridden": report.review_gate_overridden,
-        "work_gate_overridden": report.work_gate_overridden,
+        "tasks_gate_overridden": report.tasks_gate_overridden,
         "successions": successions,
         "drift_overrides": drift_overrides,
         "stale_target_overrides": report.stale_target_overrides,
@@ -623,17 +640,17 @@ fn materialize(
 }
 
 /// Builds the complete deterministic archive bytes: the rendered
-/// artifact tree plus `meta.md`, the work snapshot, explicit
+/// artifact tree plus `RECORD.md`, the tasks snapshot, explicit
 /// verdicts, and the byte-faithful `namespace/` copy of the live
 /// namespace. Determinism (sorted entries, normalized headers)
 /// makes byte-identity a valid already-published proof.
 fn build_full_archive_bytes(
     context: &ChangeContext,
-    change_id: &str,
+    proposal_id: &str,
     snapshot: &NamespaceSnapshot,
     work_capture: &WorkCapture,
 ) -> Result<Vec<u8>, OperationError> {
-    let prefix = PathBuf::from(change_id);
+    let prefix = PathBuf::from(proposal_id);
     let mut entries: Vec<ArchiveEntry> = context
         .documents
         .iter()
@@ -695,7 +712,7 @@ fn build_full_archive_bytes(
             });
         }
     }
-    entries.extend(namespace_entries(change_id, snapshot));
+    entries.extend(namespace_entries(proposal_id, snapshot));
     // Namespace entries ride snapshot bytes directly; liveness of
     // every other input is enforced by the post-materialization
     // barrier before publication, which carries the completed-phase
@@ -712,7 +729,7 @@ fn build_full_archive_bytes(
 /// at matrix time, so any pre-existing file here raced in and the
 /// no-clobber rename is the backstop.)
 fn publish_archive(
-    change_id: &str,
+    proposal_id: &str,
     tarball_path: &Path,
     bytes: &[u8],
     snapshot: &NamespaceSnapshot,
@@ -735,8 +752,8 @@ fn publish_archive(
             return Err(refuse_invalid_occupant(tarball_path, &detail));
         },
     }
-    let staging = stage_archive_file(change_id, tarball_path, bytes)?;
-    verify_persisted_archive(&staging.staging_file, change_id, snapshot)?;
+    let staging = stage_archive_file(proposal_id, tarball_path, bytes)?;
+    verify_persisted_archive(&staging.staging_file, proposal_id, snapshot)?;
     commit_archive_staging(staging)
 }
 
@@ -800,11 +817,11 @@ fn refuse_dead_status(status: ChangeStatus) -> Result<(), OperationError> {
         ChangeStatus::Superseded | ChangeStatus::Abandoned => {
             Err(OperationError::RetirementRefused {
                 reason: format!(
-                    "change is {status}; dead changes do not merge"
+                    "proposal is {status}; dead proposals do not merge"
                 ),
                 guidance:
-                    "A superseded or abandoned change cannot be merged; \
-                    create a successor change instead."
+                    "A superseded or abandoned proposal cannot be merged; \
+                    create a successor proposal instead."
                         .to_string(),
             })
         },
@@ -815,16 +832,16 @@ fn refuse_dead_status(status: ChangeStatus) -> Result<(), OperationError> {
 /// Reports an already-retired change: namespace absent, validated
 /// tarball present. No writes, no moves, no deletions.
 fn already_merged(
-    change_id: &str,
+    proposal_id: &str,
     tarball_relative: &Path,
 ) -> OperationOutcome {
     OperationOutcome::new(
         format!(
-            "Change {change_id} already merged (retired; tarball {tarball}).",
+            "Proposal {proposal_id} already merged (retired; tarball {tarball}).",
             tarball = tarball_relative.display()
         ),
         json!({
-            "change_id": change_id,
+            "proposal_id": proposal_id,
             "already_merged": true,
             "retired": true,
             "archived": tarball_relative.display().to_string(),

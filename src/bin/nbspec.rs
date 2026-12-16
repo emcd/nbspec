@@ -110,9 +110,14 @@ async fn run_change_verb(
     })?;
     let notebook = arguments.notebook.as_deref();
     let output = match command {
-        Command::Create { change_id, title } => {
-            operations::create(&client, notebook, change_id, title.as_deref())
-                .await
+        Command::Create { proposal_id, title } => {
+            operations::create(
+                &client,
+                notebook,
+                proposal_id,
+                title.as_deref(),
+            )
+            .await
         },
         Command::Display { view } => match view {
             DisplayView::Status {
@@ -140,15 +145,15 @@ async fn run_change_verb(
                 .await
             },
         },
-        Command::Render { change_id, diff } => {
-            operations::render(&client, notebook, change_id, *diff).await
+        Command::Render { proposal_id, diff } => {
+            operations::render(&client, notebook, proposal_id, *diff).await
         },
         Command::Merge {
-            change_id,
+            proposal_id,
             force,
             strict,
         } => {
-            operations::merge(&client, notebook, change_id, *force, *strict)
+            operations::merge(&client, notebook, proposal_id, *force, *strict)
                 .await
         },
         Command::Validate { view } => match view {
@@ -164,7 +169,7 @@ async fn run_change_verb(
             None => operations::validate_all(&client, notebook).await,
         },
         Command::Review {
-            change_id,
+            proposal_id,
             gate,
             verdict,
             comment,
@@ -176,7 +181,7 @@ async fn run_change_verb(
             operations::review(
                 &client,
                 notebook,
-                change_id,
+                proposal_id,
                 gate,
                 (*verdict).into(),
                 reviewer.as_deref(),
@@ -205,7 +210,7 @@ async fn run_change_verb(
             .await
         },
         Command::Export {
-            change_id,
+            proposal_id,
             target,
             dry_run,
             overwrite,
@@ -213,7 +218,7 @@ async fn run_change_verb(
             interchange::export(
                 &client,
                 notebook,
-                change_id,
+                proposal_id,
                 target,
                 ExportOptions {
                     dry_run: *dry_run,

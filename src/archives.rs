@@ -1,8 +1,8 @@
 //! Deterministic merge-time change archives.
 //!
 //! An archive is a zstd-compressed tarball of a change's rendered
-//! artifact tree plus its control-plane snapshots (`meta.md`,
-//! `work.md`). Determinism is a contract: entries are sorted by
+//! artifact tree plus its control-plane snapshots (`RECORD.md`,
+//! `tasks.md`). Determinism is a contract: entries are sorted by
 //! path, all header metadata is normalized (zero mtime, uid, and
 //! gid; fixed mode), and the compression level is fixed, so
 //! identical notebook content produces a byte-identical archive.

@@ -5,7 +5,7 @@ use nbspec::validation::{Diagnostic, DiagnosticCode, ValidationFailure};
 #[test]
 fn validation_failure_reports_without_error_banner() {
     let error = OperationError::Invalid(ValidationFailure {
-        change_id: "add-demo".to_string(),
+        proposal_id: "add-demo".to_string(),
         diagnostics: vec![
             Diagnostic {
                 note: "proposals/add-demo/specifications/user-auth.md".to_string(),
@@ -28,7 +28,7 @@ fn validation_failure_reports_without_error_banner() {
     let report = failure_report(&error);
     assert!(!report.contains("Error:"));
     let lines: Vec<&str> = report.lines().collect();
-    assert_eq!(lines[0], "change add-demo is invalid: 2 violations");
+    assert_eq!(lines[0], "proposal add-demo is invalid: 2 violations");
     assert_eq!(
         lines[1],
         "proposals/add-demo/specifications/user-auth.md:5: [specifications] \
@@ -45,7 +45,7 @@ fn other_failures_carry_the_error_banner() {
     let error = OperationError::AlreadyExists("add-demo".to_string());
     assert_eq!(
         failure_report(&error),
-        "Error: change already exists: add-demo"
+        "Error: proposal already exists: add-demo"
     );
 }
 
@@ -62,14 +62,14 @@ fn review_verb_parses_with_gate_default() {
     ]);
     match cli.command {
         Command::Review {
-            change_id,
+            proposal_id,
             gate,
             verdict,
             comment,
             comment_file,
             reviewer,
         } => {
-            assert_eq!(change_id, "add-demo");
+            assert_eq!(proposal_id, "add-demo");
             assert_eq!(gate, "merge", "gate defaults to the slice-1 gate");
             assert_eq!(verdict, VerdictArg::Approve);
             assert_eq!(comment, None);

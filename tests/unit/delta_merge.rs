@@ -103,7 +103,7 @@ The system SHALL gamma.
     );
     let written = fs::read_to_string(target_of(&root, "alpha")).unwrap();
     let (header, body) = provenance::split_document(&written);
-    assert_eq!(header.unwrap().change_id, "add-demo");
+    assert_eq!(header.unwrap().proposal_id, "add-demo");
     assert!(
         !body.contains("### Requirement: Beta"),
         "removed block gone"
@@ -441,7 +441,7 @@ fn unmanaged_parseable_target_adopts_under_force() {
     let (header, _) =
         provenance::split_document(&fs::read_to_string(&path).unwrap());
     assert_eq!(
-        header.unwrap().change_id,
+        header.unwrap().proposal_id,
         "add-demo",
         "adopted target stamped"
     );

@@ -17,10 +17,10 @@ fn author_with_work(fixture: &Fixture, work: Option<&str>) {
     let change_directory =
         fixture.notebook_path().join("proposals").join(CHANGE_ID);
     let mut proposal =
-        std::fs::read_to_string(change_directory.join("proposal.md")).unwrap();
+        std::fs::read_to_string(change_directory.join("summary.md")).unwrap();
     proposal
         .push_str("\n## Why\n\nProve it.\n\n## What Changes\n\nProve it.\n");
-    std::fs::write(change_directory.join("proposal.md"), proposal).unwrap();
+    std::fs::write(change_directory.join("summary.md"), proposal).unwrap();
     std::fs::write(
         change_directory.join("specifications/user-auth.md"),
         SPECIFICATION,
@@ -28,11 +28,11 @@ fn author_with_work(fixture: &Fixture, work: Option<&str>) {
     .unwrap();
     match work {
         Some(content) => {
-            std::fs::write(change_directory.join("work.todo.md"), content)
+            std::fs::write(change_directory.join("tasks.todo.md"), content)
                 .unwrap();
         },
         None => {
-            std::fs::remove_file(change_directory.join("work.todo.md"))
+            std::fs::remove_file(change_directory.join("tasks.todo.md"))
                 .unwrap();
         },
     }
@@ -63,7 +63,7 @@ fn unchecked_work_refuses_and_force_overrides_loudly() {
     let fixture = Fixture::new();
     author_with_work(
         &fixture,
-        Some("# [ ] work\n\n- [ ] Task one\n- [x] Task two\n"),
+        Some("# [ ] tasks\n\n- [ ] Task one\n- [x] Task two\n"),
     );
     let merged = nbspec(&fixture, &["merge", CHANGE_ID]);
     assert!(!merged.status.success(), "unchecked work must refuse");
@@ -101,7 +101,7 @@ fn malformed_canonical_work_title_refuses() {
     assert!(!merged.status.success(), "malformed work must refuse");
     let report = format!("{}{}", stdout_of(&merged), stderr_of(&merged));
     assert!(
-        report.contains("has no work title"),
+        report.contains("has no tasks title"),
         "refusal names the malformed title: {report}"
     );
     assert!(
@@ -134,7 +134,7 @@ fn archives_disabled_still_gates_fresh_writes() {
         .unwrap();
     author_with_work(
         &fixture,
-        Some("# [ ] work\n\n- [ ] Task one\n- [x] Task two\n"),
+        Some("# [ ] tasks\n\n- [ ] Task one\n- [x] Task two\n"),
     );
     let merged = nbspec(&fixture, &["merge", CHANGE_ID]);
     assert!(
@@ -156,14 +156,14 @@ fn archives_disabled_still_gates_fresh_writes() {
 #[test]
 fn fallback_title_bytes_invalid_utf8_refuses_malformed() {
     let fixture = Fixture::new();
-    author_with_work(&fixture, Some("# [ ] work\n\n- [x] Done\n"));
+    author_with_work(&fixture, Some("# [ ] tasks\n\n- [x] Done\n"));
     let change_directory =
         fixture.notebook_path().join("proposals").join(CHANGE_ID);
     // No canonical file: a differently named note whose exact ASCII
     // work-title bytes precede an invalid UTF-8 byte is still a
     // recognizable work note — malformed, never verified absence.
-    std::fs::remove_file(change_directory.join("work.todo.md")).unwrap();
-    let mut bytes = b"# [ ] work\n\n- [ ] Task ".to_vec();
+    std::fs::remove_file(change_directory.join("tasks.todo.md")).unwrap();
+    let mut bytes = b"# [ ] tasks\n\n- [ ] Task ".to_vec();
     bytes.push(0xff);
     bytes.push(b'\n');
     std::fs::write(change_directory.join("notes.todo.md"), bytes).unwrap();
@@ -186,11 +186,11 @@ fn fallback_title_bytes_invalid_utf8_refuses_malformed() {
 #[test]
 fn canonical_directory_occupant_is_hard_error() {
     let fixture = Fixture::new();
-    author_with_work(&fixture, Some("# [ ] work\n\n- [ ] Task one\n"));
+    author_with_work(&fixture, Some("# [ ] tasks\n\n- [ ] Task one\n"));
     let change_directory =
         fixture.notebook_path().join("proposals").join(CHANGE_ID);
-    std::fs::remove_file(change_directory.join("work.todo.md")).unwrap();
-    std::fs::create_dir(change_directory.join("work.todo.md")).unwrap();
+    std::fs::remove_file(change_directory.join("tasks.todo.md")).unwrap();
+    std::fs::create_dir(change_directory.join("tasks.todo.md")).unwrap();
     for force in [false, true] {
         let mut args = vec!["merge", CHANGE_ID];
         if force {
@@ -226,21 +226,21 @@ fn copy_dir_recursive(
     }
 }
 
-fn restore_namespace_from_tarball(fixture: &Fixture, change_id: &str) {
+fn restore_namespace_from_tarball(fixture: &Fixture, proposal_id: &str) {
     let tarball = fixture
         .project_root()
         .join("documentation/archives")
-        .join(format!("{change_id}.tar.zst"));
+        .join(format!("{proposal_id}.tar.zst"));
     let bytes = std::fs::read(&tarball).unwrap();
     let scratch = fixture.project_root().join("restore-scratch");
     nbspec::archives::extract_archive(
         &bytes,
         &scratch,
-        Some(&format!("{change_id}/namespace/")),
+        Some(&format!("{proposal_id}/namespace/")),
     )
     .unwrap();
     let destination =
-        fixture.notebook_path().join("proposals").join(change_id);
+        fixture.notebook_path().join("proposals").join(proposal_id);
     copy_dir_recursive(&scratch, &destination);
     std::fs::remove_dir_all(&scratch).ok();
 }
@@ -251,7 +251,7 @@ fn forced_publication_override_visible_and_resume_skips_gate() {
     let fixture = Fixture::new();
     author_with_work(
         &fixture,
-        Some("# [ ] work\n\n- [ ] Task one\n- [x] Task two\n"),
+        Some("# [ ] tasks\n\n- [ ] Task one\n- [x] Task two\n"),
     );
     let proposals_dir = fixture.notebook_path().join("proposals");
     let tarball = fixture
@@ -296,7 +296,7 @@ fn forced_publication_override_visible_and_resume_skips_gate() {
         .notebook_path()
         .join("proposals")
         .join(CHANGE_ID)
-        .join("work.todo.md");
+        .join("tasks.todo.md");
     let mut edited = std::fs::read(&work_path).unwrap();
     edited.extend_from_slice(b"- [ ] Sneaky post-publication item\n");
     std::fs::write(&work_path, edited).unwrap();
@@ -322,13 +322,13 @@ async fn mcp_merge_reports_structured_work_override() {
     let fixture = Fixture::new();
     author_with_work(
         &fixture,
-        Some("# [ ] work\n\n- [ ] Task one\n- [x] Task two\n"),
+        Some("# [ ] tasks\n\n- [ ] Task one\n- [x] Task two\n"),
     );
     let mut harness = McpHarness::spawn(&fixture).await;
     let merged = harness
         .call_tool(
             "merge",
-            json!({"change_id": CHANGE_ID, "force": true})
+            json!({"proposal_id": CHANGE_ID, "force": true})
                 .as_object()
                 .cloned()
                 .expect("merge args object"),
@@ -346,7 +346,7 @@ async fn mcp_merge_reports_structured_work_override() {
         .get("structuredContent")
         .expect("merge structuredContent");
     assert_eq!(
-        structured["work_gate_overridden"],
+        structured["tasks_gate_overridden"],
         json!("1 of 2 work items unchecked")
     );
 }

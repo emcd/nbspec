@@ -2,6 +2,8 @@
 //! plus the drift, force, and validation behaviors that stay live
 //! while the namespace survives.
 
+use std::path::PathBuf;
+
 use super::harness::Fixture;
 use super::lifecycle::{
     CHANGE_ID, SPECIFICATION, nbspec, stderr_of, stdout_of,
@@ -28,9 +30,9 @@ fn archives_disabled_merge_warns_and_retains_namespace() {
     let change_directory =
         fixture.notebook_path().join("proposals").join(CHANGE_ID);
     let mut proposal =
-        std::fs::read_to_string(change_directory.join("proposal.md")).unwrap();
+        std::fs::read_to_string(change_directory.join("summary.md")).unwrap();
     proposal.push_str("\n## Why\n\nProve the archives=false path.\n");
-    std::fs::write(change_directory.join("proposal.md"), proposal).unwrap();
+    std::fs::write(change_directory.join("summary.md"), proposal).unwrap();
     let specification_note =
         change_directory.join("specifications/user-auth.md");
     std::fs::write(&specification_note, SPECIFICATION).unwrap();
@@ -122,12 +124,12 @@ fn archives_disabled_merge_warns_and_retains_namespace() {
 
 use std::path::Path;
 
-fn set_status(fixture: &Fixture, change_id: &str, status: &str) {
+fn set_status(fixture: &Fixture, proposal_id: &str, status: &str) {
     let meta = fixture
         .notebook_path()
         .join("proposals")
-        .join(change_id)
-        .join("meta.md");
+        .join(proposal_id)
+        .join("RECORD.md");
     let body = std::fs::read_to_string(&meta).unwrap();
     assert!(
         body.contains("\"status\": \"draft\""),
@@ -143,19 +145,19 @@ fn set_status(fixture: &Fixture, change_id: &str, status: &str) {
     .unwrap();
 }
 
-fn author_and_approve(fixture: &Fixture, change_id: &str) {
-    let dir = fixture.notebook_path().join("proposals").join(change_id);
+fn author_and_approve(fixture: &Fixture, proposal_id: &str) {
+    let dir = fixture.notebook_path().join("proposals").join(proposal_id);
     let mut proposal =
-        std::fs::read_to_string(dir.join("proposal.md")).unwrap();
+        std::fs::read_to_string(dir.join("summary.md")).unwrap();
     proposal.push_str("\n## Why\n\nProve retirement.\n");
-    std::fs::write(dir.join("proposal.md"), proposal).unwrap();
+    std::fs::write(dir.join("summary.md"), proposal).unwrap();
     std::fs::write(dir.join("specifications/user-auth.md"), SPECIFICATION)
         .unwrap();
     let approved = nbspec(
         fixture,
         &[
             "review",
-            change_id,
+            proposal_id,
             "--verdict",
             "approve",
             "--reviewer",
@@ -186,21 +188,21 @@ fn copy_dir_recursive(source: &Path, destination: &Path) {
 /// Restores the retired namespace from the tarball's `namespace/`
 /// subtree, as an operator would when recovering history. Restored
 /// bytes are identical to the archived inventory.
-fn restore_namespace_from_tarball(fixture: &Fixture, change_id: &str) {
+fn restore_namespace_from_tarball(fixture: &Fixture, proposal_id: &str) {
     let tarball = fixture
         .project_root()
         .join("documentation/archives")
-        .join(format!("{change_id}.tar.zst"));
+        .join(format!("{proposal_id}.tar.zst"));
     let bytes = std::fs::read(&tarball).unwrap();
     let scratch = fixture.project_root().join("restore-scratch");
     nbspec::archives::extract_archive(
         &bytes,
         &scratch,
-        Some(&format!("{change_id}/namespace/")),
+        Some(&format!("{proposal_id}/namespace/")),
     )
     .unwrap();
     let destination =
-        fixture.notebook_path().join("proposals").join(change_id);
+        fixture.notebook_path().join("proposals").join(proposal_id);
     copy_dir_recursive(&scratch, &destination);
     std::fs::remove_dir_all(&scratch).ok();
 }
@@ -221,7 +223,7 @@ fn dead_superseded_refuses_with_and_without_force() {
             let refused = nbspec(&fixture, &arguments);
             assert_eq!(refused.status.code(), Some(1), "status={status}");
             assert!(
-                stderr_of(&refused).contains("dead changes do not merge"),
+                stderr_of(&refused).contains("dead proposals do not merge"),
                 "status={status}: {}",
                 stderr_of(&refused)
             );
@@ -261,7 +263,7 @@ fn dead_superseded_refuses_when_archives_disabled() {
     let refused = nbspec(&fixture, &["merge", CHANGE_ID]);
     assert_eq!(refused.status.code(), Some(1));
     assert!(
-        stderr_of(&refused).contains("dead changes do not merge"),
+        stderr_of(&refused).contains("dead proposals do not merge"),
         "{}",
         stderr_of(&refused)
     );
@@ -511,5 +513,61 @@ fn drift_after_materialization_refuses_before_publication() {
     assert!(
         drifted.contains("Unarchived test drift."),
         "drift landed where the barrier checks"
+    );
+}
+
+fn write_historical_archive(fixture: &Fixture, proposal_id: &str) {
+    use nbspec::archives::{ArchiveEntry, build_archive};
+    let legacy = vec![ArchiveEntry {
+        path: PathBuf::from(format!("{proposal_id}/meta.md")),
+        content: format!(
+            "```json\n{{\"meta_version\":1,\"change_id\":\"{proposal_id}\",\"title\":\"Demo\",\"status\":\"draft\",\"schema\":\"nbspec-default\",\"notebook\":\"scratch\",\"created_at\":\"2026-01-01T00:00:00Z\",\"updated_at\":\"2026-01-01T00:00:00Z\",\"repository_commits\":[]}}\n```\n"
+        )
+        .into_bytes(),
+    }];
+    let bytes = build_archive(&legacy).unwrap();
+    let archives = fixture.project_root().join("documentation/archives");
+    std::fs::create_dir_all(&archives).unwrap();
+    std::fs::write(archives.join(format!("{proposal_id}.tar.zst")), bytes)
+        .unwrap();
+}
+
+#[test]
+fn historical_archive_lookup_reports_already_merged() {
+    let fixture = Fixture::new();
+    write_historical_archive(&fixture, CHANGE_ID);
+    let merged = nbspec(&fixture, &["merge", CHANGE_ID]);
+    assert!(merged.status.success(), "{}", stderr_of(&merged));
+    let output = stdout_of(&merged);
+    assert!(
+        output.contains("already merged"),
+        "historical retired lookup must succeed: {output}"
+    );
+}
+
+#[test]
+fn historical_archive_beside_live_namespace_refuses_without_effects() {
+    let fixture = Fixture::new();
+    let created = nbspec(&fixture, &["create", CHANGE_ID, "--title", "Demo"]);
+    assert!(created.status.success(), "{}", stderr_of(&created));
+    // Convert the live namespace to the genuine old layout: this
+    // is the actual pending-retirement state the historical
+    // refusal exists for (no RECORD.md to load).
+    let ns = fixture.notebook_path().join("proposals").join(CHANGE_ID);
+    std::fs::rename(ns.join("RECORD.md"), ns.join("meta.md")).unwrap();
+    std::fs::rename(ns.join("summary.md"), ns.join("proposal.md")).unwrap();
+    std::fs::rename(ns.join("tasks.todo.md"), ns.join("work.todo.md"))
+        .unwrap();
+    write_historical_archive(&fixture, CHANGE_ID);
+    let merged = nbspec(&fixture, &["merge", CHANGE_ID]);
+    assert!(!merged.status.success(), "historical + live must refuse");
+    let report = format!("{}{}", stdout_of(&merged), stderr_of(&merged));
+    assert!(
+        report.contains("pre-rename binary"),
+        "refusal directs completion under the old binary: {report}"
+    );
+    assert!(
+        ns.join("meta.md").is_file() && !ns.join("RECORD.md").exists(),
+        "old-layout live namespace must remain untouched"
     );
 }

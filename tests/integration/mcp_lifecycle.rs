@@ -110,7 +110,7 @@ async fn mcp_server_drives_change_lifecycle() {
     let created = harness
         .call_tool(
             "create",
-            json!({"change_id": CHANGE_ID, "title": "Demo"})
+            json!({"proposal_id": CHANGE_ID, "title": "Demo"})
                 .as_object()
                 .cloned()
                 .expect("create args object"),
@@ -118,17 +118,17 @@ async fn mcp_server_drives_change_lifecycle() {
         .await;
     let created_result = assert_success(&created);
     assert!(
-        first_text(created_result).contains("Created change add-mcp-demo"),
+        first_text(created_result).contains("Created proposal add-mcp-demo"),
         "create text: {created_result}"
     );
     // Every tool returns text plus a structured payload. The
-    // create payload carries the change_id, structure, folder, and
+    // create payload carries the proposal_id, structure, folder, and
     // resolved notebook; clients branch on these instead of
     // scraping the success prose.
     let create_structured = created_result
         .get("structuredContent")
         .expect("create structuredContent");
-    assert_eq!(create_structured["change_id"], json!(CHANGE_ID));
+    assert_eq!(create_structured["proposal_id"], json!(CHANGE_ID));
     assert_eq!(create_structured["structure"], json!("nbspec-default"));
     assert_eq!(create_structured["folder"], json!("proposals/add-mcp-demo"));
     assert_eq!(create_structured["notebook"], json!(fixture.notebook()));
@@ -137,7 +137,7 @@ async fn mcp_server_drives_change_lifecycle() {
     let displayed = harness
         .call_tool(
             "display",
-            json!({"change_id": CHANGE_ID})
+            json!({"proposal_id": CHANGE_ID})
                 .as_object()
                 .cloned()
                 .expect("display args object"),
@@ -146,7 +146,7 @@ async fn mcp_server_drives_change_lifecycle() {
     let display_result = assert_success(&displayed);
     let display_text = first_text(display_result);
     assert!(display_text.contains("Status: draft"));
-    assert!(display_text.contains("- proposal: ready to author"));
+    assert!(display_text.contains("- summary: ready to author"));
     // The display payload is the typed mirror of the text: status,
     // schema, artifacts array (each with state), work progress,
     // and drift list. Agents branch on these instead of regexing
@@ -154,30 +154,30 @@ async fn mcp_server_drives_change_lifecycle() {
     let display_structured = display_result
         .get("structuredContent")
         .expect("display structuredContent");
-    assert_eq!(display_structured["change_id"], json!(CHANGE_ID));
+    assert_eq!(display_structured["proposal_id"], json!(CHANGE_ID));
     assert_eq!(display_structured["status"], json!("draft"));
     assert_eq!(display_structured["structure"], json!("nbspec-default"));
     assert_eq!(display_structured["notebook"], json!(fixture.notebook()));
     let artifacts = display_structured["artifacts"]
         .as_array()
         .expect("artifacts array");
-    assert!(artifacts.iter().any(|a| a["id"] == "proposal"));
+    assert!(artifacts.iter().any(|a| a["id"] == "summary"));
     assert!(artifacts.iter().any(|a| a["id"] == "specifications"));
     assert!(display_structured["work"]["total"].as_u64().is_some());
     assert!(display_structured["drift"].is_array());
 
     // specifications/designs/decisions all require proposal first,
-    // so they appear as `blocked on proposal` until the proposal is
+    // so they appear as `blocked on summary` until the proposal is
     // authored.
-    assert!(display_text.contains("- specifications: blocked on proposal"));
-    assert!(display_text.contains("- designs: blocked on proposal"));
-    assert!(display_text.contains("- decisions: blocked on proposal"));
+    assert!(display_text.contains("- specifications: blocked on summary"));
+    assert!(display_text.contains("- designs: blocked on summary"));
+    assert!(display_text.contains("- decisions: blocked on summary"));
 
     // validate: failure path returns text + structured diagnostics.
     let invalid = harness
         .call_tool(
             "validate",
-            json!({"change_id": CHANGE_ID, "target": "proposal"})
+            json!({"proposal_id": CHANGE_ID, "target": "proposal"})
                 .as_object()
                 .cloned()
                 .expect("validate args object"),
@@ -186,14 +186,15 @@ async fn mcp_server_drives_change_lifecycle() {
     let invalid_result = assert_tool_error(&invalid);
     let invalid_text = first_text(invalid_result);
     assert!(
-        invalid_text.contains("change add-mcp-demo is invalid: 2 violations"),
+        invalid_text
+            .contains("proposal add-mcp-demo is invalid: 2 violations"),
         "validate text: {invalid_text}"
     );
     let structured = invalid_result
         .get("structuredContent")
         .expect("structuredContent");
     assert_eq!(structured["valid"], json!(false));
-    assert_eq!(structured["change_id"], json!(CHANGE_ID));
+    assert_eq!(structured["proposal_id"], json!(CHANGE_ID));
     let diagnostics = structured["diagnostics"]
         .as_array()
         .expect("diagnostics array");
@@ -212,9 +213,9 @@ async fn mcp_server_drives_change_lifecycle() {
     let change_directory =
         fixture.notebook_path().join("proposals").join(CHANGE_ID);
     let mut proposal =
-        std::fs::read_to_string(change_directory.join("proposal.md")).unwrap();
+        std::fs::read_to_string(change_directory.join("summary.md")).unwrap();
     proposal.push_str("\n## Why\n\nDrive the MCP lifecycle.\n\n## What Changes\n\nDrive the MCP lifecycle.\n");
-    std::fs::write(change_directory.join("proposal.md"), proposal).unwrap();
+    std::fs::write(change_directory.join("summary.md"), proposal).unwrap();
     let specification_note =
         change_directory.join("specifications/user-auth.md");
     std::fs::write(&specification_note, SPECIFICATION).unwrap();
@@ -224,7 +225,7 @@ async fn mcp_server_drives_change_lifecycle() {
     let valid = harness
         .call_tool(
             "validate",
-            json!({"change_id": CHANGE_ID, "target": "proposal"})
+            json!({"proposal_id": CHANGE_ID, "target": "proposal"})
                 .as_object()
                 .cloned()
                 .expect("validate args object"),
@@ -233,7 +234,7 @@ async fn mcp_server_drives_change_lifecycle() {
     let valid_result = assert_success(&valid);
     assert!(
         first_text(valid_result).contains(
-            "Change add-mcp-demo is valid: 2 documents checked against structure nbspec-default"
+            "Proposal add-mcp-demo is valid: 2 documents checked against structure nbspec-default"
         ),
         "validate success text: {valid_result}"
     );
@@ -241,7 +242,7 @@ async fn mcp_server_drives_change_lifecycle() {
         .get("structuredContent")
         .expect("validate success structured payload");
     assert_eq!(valid_structured["valid"], json!(true));
-    assert_eq!(valid_structured["change_id"], json!(CHANGE_ID));
+    assert_eq!(valid_structured["proposal_id"], json!(CHANGE_ID));
     assert_eq!(valid_structured["documents_checked"], json!(2));
     assert_eq!(valid_structured["structure"], json!("nbspec-default"));
 
@@ -249,7 +250,7 @@ async fn mcp_server_drives_change_lifecycle() {
     let rendered = harness
         .call_tool(
             "render",
-            json!({"change_id": CHANGE_ID})
+            json!({"proposal_id": CHANGE_ID})
                 .as_object()
                 .cloned()
                 .expect("render args object"),
@@ -265,7 +266,7 @@ async fn mcp_server_drives_change_lifecycle() {
     let render_structured = rendered_result
         .get("structuredContent")
         .expect("render structuredContent");
-    assert_eq!(render_structured["change_id"], json!(CHANGE_ID));
+    assert_eq!(render_structured["proposal_id"], json!(CHANGE_ID));
     assert_eq!(render_structured["format"], json!("tree"));
     assert_eq!(render_structured["documents_count"], json!(2));
     assert!(render_structured["destination"].is_string());
@@ -285,7 +286,7 @@ async fn mcp_server_drives_change_lifecycle() {
     let diffed = harness
         .call_tool(
             "render",
-            json!({"change_id": CHANGE_ID, "diff": true})
+            json!({"proposal_id": CHANGE_ID, "diff": true})
                 .as_object()
                 .cloned()
                 .expect("render args object"),
@@ -295,8 +296,8 @@ async fn mcp_server_drives_change_lifecycle() {
     let diff_text = first_text(diffed_result);
     assert!(
         diff_text.starts_with(
-            "diff --git a/proposals/add-mcp-demo/proposal.md \
-             b/proposals/add-mcp-demo/proposal.md"
+            "diff --git a/proposals/add-mcp-demo/summary.md \
+             b/proposals/add-mcp-demo/summary.md"
         ),
         "diff text head: {diff_text}"
     );
@@ -320,7 +321,7 @@ async fn mcp_server_drives_change_lifecycle() {
     let unreviewed = harness
         .call_tool(
             "merge",
-            json!({"change_id": CHANGE_ID})
+            json!({"proposal_id": CHANGE_ID})
                 .as_object()
                 .cloned()
                 .expect("merge args object"),
@@ -340,7 +341,7 @@ async fn mcp_server_drives_change_lifecycle() {
     let moodless = harness
         .call_tool(
             "review",
-            json!({"change_id": CHANGE_ID, "verdict": "revise", "reviewer": "itest"})
+            json!({"proposal_id": CHANGE_ID, "verdict": "revise", "reviewer": "itest"})
                 .as_object()
                 .cloned()
                 .expect("review args object"),
@@ -355,7 +356,7 @@ async fn mcp_server_drives_change_lifecycle() {
     let reviewed = harness
         .call_tool(
             "review",
-            json!({"change_id": CHANGE_ID, "verdict": "approve", "reviewer": "itest"})
+            json!({"proposal_id": CHANGE_ID, "verdict": "approve", "reviewer": "itest"})
                 .as_object()
                 .cloned()
                 .expect("review args object"),
@@ -425,7 +426,7 @@ async fn mcp_server_drives_change_lifecycle() {
     let merged = harness
         .call_tool(
             "merge",
-            json!({"change_id": CHANGE_ID})
+            json!({"proposal_id": CHANGE_ID})
                 .as_object()
                 .cloned()
                 .expect("merge args object"),
@@ -447,7 +448,7 @@ async fn mcp_server_drives_change_lifecycle() {
     let merge_structured = merged_result
         .get("structuredContent")
         .expect("merge structuredContent");
-    assert_eq!(merge_structured["change_id"], json!(CHANGE_ID));
+    assert_eq!(merge_structured["proposal_id"], json!(CHANGE_ID));
     let written = merge_structured["written"]
         .as_array()
         .expect("written array");
@@ -491,7 +492,7 @@ async fn mcp_merge_warnings_reach_text_and_structured() {
     harness
         .call_tool(
             "create",
-            json!({"change_id": CHANGE_ID, "title": "Demo"})
+            json!({"proposal_id": CHANGE_ID, "title": "Demo"})
                 .as_object()
                 .cloned()
                 .expect("args"),
@@ -499,9 +500,9 @@ async fn mcp_merge_warnings_reach_text_and_structured() {
         .await;
     let dir = fixture.notebook_path().join("proposals").join(CHANGE_ID);
     let mut proposal =
-        std::fs::read_to_string(dir.join("proposal.md")).unwrap();
+        std::fs::read_to_string(dir.join("summary.md")).unwrap();
     proposal.push_str("\n## Why\n\nProve warning parity.\n");
-    std::fs::write(dir.join("proposal.md"), proposal).unwrap();
+    std::fs::write(dir.join("summary.md"), proposal).unwrap();
     std::fs::write(
         dir.join("specifications/user-auth.md"),
         "# user-auth\n\n## ADDED Requirements\n\n### Requirement: New\nText.\n\n#### Scenario: S\n- **WHEN** x\n- **THEN** y\n\n## REMOVED Requirements\n\n### Requirement: Ghost\n",
@@ -511,7 +512,7 @@ async fn mcp_merge_warnings_reach_text_and_structured() {
     harness
         .call_tool(
             "review",
-            json!({"change_id": CHANGE_ID, "verdict": "approve", "reviewer": "itest"})
+            json!({"proposal_id": CHANGE_ID, "verdict": "approve", "reviewer": "itest"})
                 .as_object()
                 .cloned()
                 .expect("args"),
@@ -520,7 +521,7 @@ async fn mcp_merge_warnings_reach_text_and_structured() {
     let merged = harness
         .call_tool(
             "merge",
-            json!({"change_id": CHANGE_ID})
+            json!({"proposal_id": CHANGE_ID})
                 .as_object()
                 .cloned()
                 .expect("args"),
@@ -556,7 +557,7 @@ async fn mcp_server_rejects_unknown_field() {
         .call_tool(
             "display",
             json!({
-                "change_id": CHANGE_ID,
+                "proposal_id": CHANGE_ID,
                 "notebook": "should-be-rejected",
             })
             .as_object()
@@ -575,7 +576,7 @@ async fn mcp_server_rejects_unknown_field() {
 /// MCP Owner ring-1 v0.3.0-pause re-review (msg 1265cd09) bounded
 /// correction #2 (live side): the MCP `import` tool's
 /// `structuredContent` must surface typed per-entry payloads
-/// (kind / status / change_id / source_path / prerequisite) for
+/// (kind / status / proposal_id / source_path / prerequisite) for
 /// `ActiveWrite` entries and the `ArchiveWrite` entries. The CLI
 /// subprocess surface emits text only; the MCP surface carries the
 /// structured payload that agents branch on.
@@ -591,7 +592,6 @@ async fn mcp_import_structured_payload_carries_typed_entries() {
     let fixture_link = fixture.project_root().join("import-classic");
     std::os::unix::fs::symlink(&fixture_root, &fixture_link)
         .expect("symlinking fixture should succeed");
-
     let mut harness = McpHarness::spawn(&fixture).await;
 
     // import: mixed fixture, no --no-active, no --delete-original.
@@ -621,9 +621,9 @@ async fn mcp_import_structured_payload_carries_typed_entries() {
         .find(|entry| entry.get("kind").and_then(|v| v.as_str()) == Some("active-write"))
         .expect("an active-write entry must be present in the import structured payload");
     assert_eq!(
-        active.get("change_id").and_then(|v| v.as_str()),
+        active.get("proposal_id").and_then(|v| v.as_str()),
         Some("add-foo"),
-        "active-write change_id must match fixture: {active}"
+        "active-write proposal_id must match fixture: {active}"
     );
     assert!(
         active
@@ -651,9 +651,9 @@ async fn mcp_import_structured_payload_carries_typed_entries() {
         })
         .expect("an archive-write entry must be present");
     assert_eq!(
-        archive.get("change_id").and_then(|v| v.as_str()),
+        archive.get("proposal_id").and_then(|v| v.as_str()),
         Some("legacy"),
-        "archive-write change_id must match fixture: {archive}"
+        "archive-write proposal_id must match fixture: {archive}"
     );
     assert!(
         archive
@@ -791,7 +791,7 @@ async fn mcp_strict_merge_refusal_carries_typed_diagnostics() {
     harness
         .call_tool(
             "create",
-            json!({"change_id": CHANGE_ID, "title": "Demo"})
+            json!({"proposal_id": CHANGE_ID, "title": "Demo"})
                 .as_object()
                 .cloned()
                 .expect("args"),
@@ -799,9 +799,9 @@ async fn mcp_strict_merge_refusal_carries_typed_diagnostics() {
         .await;
     let dir = fixture.notebook_path().join("proposals").join(CHANGE_ID);
     let mut proposal =
-        std::fs::read_to_string(dir.join("proposal.md")).unwrap();
+        std::fs::read_to_string(dir.join("summary.md")).unwrap();
     proposal.push_str("\n## Why\n\nProve strict diagnostics.\n");
-    std::fs::write(dir.join("proposal.md"), proposal).unwrap();
+    std::fs::write(dir.join("summary.md"), proposal).unwrap();
     // ADDED applies cleanly but the REMOVED Ghost warns; strict
     // promotes that preflight warning to a refusal.
     std::fs::write(
@@ -813,7 +813,7 @@ async fn mcp_strict_merge_refusal_carries_typed_diagnostics() {
     harness
         .call_tool(
             "review",
-            json!({"change_id": CHANGE_ID, "verdict": "approve", "reviewer": "itest"})
+            json!({"proposal_id": CHANGE_ID, "verdict": "approve", "reviewer": "itest"})
                 .as_object()
                 .cloned()
                 .expect("args"),
@@ -822,7 +822,7 @@ async fn mcp_strict_merge_refusal_carries_typed_diagnostics() {
     let refused = harness
         .call_tool(
             "merge",
-            json!({"change_id": CHANGE_ID, "strict": true})
+            json!({"proposal_id": CHANGE_ID, "strict": true})
                 .as_object()
                 .cloned()
                 .expect("args"),
@@ -854,7 +854,7 @@ async fn mcp_strict_merge_refusal_carries_typed_diagnostics() {
     let merged = harness
         .call_tool(
             "merge",
-            json!({"change_id": CHANGE_ID})
+            json!({"proposal_id": CHANGE_ID})
                 .as_object()
                 .cloned()
                 .expect("args"),
@@ -902,7 +902,7 @@ async fn mcp_mixed_strict_refusal_keeps_diagnostics_and_writes_nothing() {
     harness
         .call_tool(
             "create",
-            json!({"change_id": CHANGE_ID, "title": "Demo"})
+            json!({"proposal_id": CHANGE_ID, "title": "Demo"})
                 .as_object()
                 .cloned()
                 .expect("args"),
@@ -910,9 +910,9 @@ async fn mcp_mixed_strict_refusal_keeps_diagnostics_and_writes_nothing() {
         .await;
     let dir = fixture.notebook_path().join("proposals").join(CHANGE_ID);
     let mut proposal =
-        std::fs::read_to_string(dir.join("proposal.md")).unwrap();
+        std::fs::read_to_string(dir.join("summary.md")).unwrap();
     proposal.push_str("\n## Why\n\nProve mixed strict refusal.\n");
-    std::fs::write(dir.join("proposal.md"), proposal).unwrap();
+    std::fs::write(dir.join("summary.md"), proposal).unwrap();
     std::fs::write(
         dir.join("specifications/user-auth.md"),
         "# user-auth\n\n## ADDED Requirements\n\n### Requirement: New\nText.\n\n## REMOVED Requirements\n\n### Requirement: Ghost\n",
@@ -932,7 +932,7 @@ async fn mcp_mixed_strict_refusal_keeps_diagnostics_and_writes_nothing() {
     harness
         .call_tool(
             "review",
-            json!({"change_id": CHANGE_ID, "verdict": "approve", "reviewer": "itest"})
+            json!({"proposal_id": CHANGE_ID, "verdict": "approve", "reviewer": "itest"})
                 .as_object()
                 .cloned()
                 .expect("args"),
@@ -941,7 +941,7 @@ async fn mcp_mixed_strict_refusal_keeps_diagnostics_and_writes_nothing() {
     let refused = harness
         .call_tool(
             "merge",
-            json!({"change_id": CHANGE_ID, "strict": true})
+            json!({"proposal_id": CHANGE_ID, "strict": true})
                 .as_object()
                 .cloned()
                 .expect("args"),

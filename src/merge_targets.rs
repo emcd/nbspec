@@ -64,16 +64,16 @@ impl std::fmt::Display for TargetStatus {
                     "unmanaged file at target (not written by nbspec)"
                 )
             },
-            TargetStatus::OwnedByOtherChange(change_id) => {
+            TargetStatus::OwnedByOtherChange(proposal_id) => {
                 write!(
                     formatter,
-                    "owned by change {change_id}; clean succession available"
+                    "owned by change {proposal_id}; clean succession available"
                 )
             },
-            TargetStatus::ForeignDrifted(change_id) => {
+            TargetStatus::ForeignDrifted(proposal_id) => {
                 write!(
                     formatter,
-                    "owned by change {change_id}, drifted since its materialization"
+                    "owned by change {proposal_id}, drifted since its materialization"
                 )
             },
             TargetStatus::NonFile => {
@@ -176,7 +176,7 @@ pub(crate) fn find_unmigrated_counterpart(
             } else {
                 format!("{directory}/{name}")
             };
-            return Ok(Some((counterpart, provenance.change_id)));
+            return Ok(Some((counterpart, provenance.proposal_id)));
         }
     }
     Ok(None)
@@ -190,9 +190,9 @@ pub(crate) fn find_unmigrated_counterpart(
 pub(crate) fn classify_target_body(
     content: &str,
     new_body: &str,
-    change_id: &str,
+    proposal_id: &str,
 ) -> TargetStatus {
-    match ownership_state(content, change_id) {
+    match ownership_state(content, proposal_id) {
         // Refine the clean-proceed placeholder against the PLANNED
         // body (rebuilt for surgical documents), never the raw delta
         // note: idempotent no-op merges report Current instead of
@@ -215,19 +215,22 @@ pub(crate) fn classify_target_body(
 /// Returns `UpdatePending` as the clean-proceed placeholder for
 /// hash-valid own targets; callers refine it against the planned
 /// body via [`classify_target_body`].
-pub(crate) fn ownership_state(content: &str, change_id: &str) -> TargetStatus {
+pub(crate) fn ownership_state(
+    content: &str,
+    proposal_id: &str,
+) -> TargetStatus {
     let (header, body) = provenance::split_document(content);
     let Some(header) = header else {
         return TargetStatus::Unmanaged;
     };
-    if header.change_id != change_id {
+    if header.proposal_id != proposal_id {
         // The succession test compares the target's CURRENT content
         // against the hash in its OWN provenance header — never the
         // proposed new content against the old header.
         if provenance::body_matches(&header, body) {
-            return TargetStatus::OwnedByOtherChange(header.change_id);
+            return TargetStatus::OwnedByOtherChange(header.proposal_id);
         }
-        return TargetStatus::ForeignDrifted(header.change_id);
+        return TargetStatus::ForeignDrifted(header.proposal_id);
     }
     if !provenance::body_matches(&header, body) {
         return TargetStatus::Drifted;
@@ -251,12 +254,12 @@ pub(crate) fn ownership_state(content: &str, change_id: &str) -> TargetStatus {
 pub fn target_status(
     document: &RenderedDocument,
     project_root: &Path,
-    change_id: &str,
+    proposal_id: &str,
 ) -> Result<TargetStatus, MergeError> {
     target_status_with_structure(
         document,
         project_root,
-        change_id,
+        proposal_id,
         &crate::structures::default_structure(),
     )
 }
@@ -273,7 +276,7 @@ pub fn target_status(
 pub fn target_status_with_structure(
     document: &RenderedDocument,
     project_root: &Path,
-    change_id: &str,
+    proposal_id: &str,
     structure: &crate::structures::Structure,
 ) -> Result<TargetStatus, MergeError> {
     let Some(target_path) = &document.target_path else {
@@ -353,7 +356,7 @@ pub fn target_status_with_structure(
         },
         TargetRead::NonFile => Ok(TargetStatus::NonFile),
         TargetRead::Body(ref body) => {
-            let state = ownership_state(body, change_id);
+            let state = ownership_state(body, proposal_id);
             if state != TargetStatus::UpdatePending {
                 return Ok(state);
             }
@@ -372,7 +375,7 @@ pub fn target_status_with_structure(
                     Ok(classify_target_body(
                         body,
                         &planned.new_body,
-                        change_id,
+                        proposal_id,
                     ))
                 },
                 Err(RefusalReason::IncoherentDelta(message))
@@ -402,7 +405,7 @@ pub fn target_status_with_structure(
 pub(crate) fn detect_stale_targets(
     documents: &[RenderedDocument],
     project_root: &Path,
-    change_id: &str,
+    proposal_id: &str,
 ) -> Result<Vec<Refusal>, MergeError> {
     use std::collections::HashMap;
     let mut source_to_target: HashMap<&str, &str> = HashMap::new();
@@ -450,7 +453,7 @@ pub(crate) fn detect_stale_targets(
             let Some(header) = header else {
                 continue;
             };
-            if header.change_id != change_id {
+            if header.proposal_id != proposal_id {
                 continue;
             }
             if let Some(&expected_target) =

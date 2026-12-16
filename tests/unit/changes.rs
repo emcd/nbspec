@@ -35,14 +35,14 @@ fn change_folder_lives_under_proposals() {
 #[test]
 fn artifact_layouts_derive_from_part_templates() {
     let structure = default_structure();
-    let (_, proposal) = artifact_pair(&structure, "proposal").unwrap();
+    let (_, proposal) = artifact_pair(&structure, "summary").unwrap();
     assert_eq!(
         part_layout(proposal),
-        ArtifactLayout::Note("proposal".to_string())
+        ArtifactLayout::Note("summary".to_string())
     );
     assert_eq!(
-        layout_for(&structure, "proposal"),
-        Some(ArtifactLayout::Note("proposal".to_string()))
+        layout_for(&structure, "summary"),
+        Some(ArtifactLayout::Note("summary".to_string()))
     );
     assert_eq!(
         layout_for(&structure, "specifications"),
@@ -55,7 +55,7 @@ fn default_structure_namespace_has_expected_shape() {
     let structure = default_structure();
     assert_eq!(
         namespace_notes(&structure, "demo").unwrap(),
-        vec!["proposal"]
+        vec!["summary"]
     );
     assert_eq!(
         namespace_folders(&structure, "demo").unwrap(),
@@ -176,7 +176,7 @@ fn status_serializes_lowercase() {
             .unwrap();
     let json = serde_json::to_string(&metadata).unwrap();
     assert!(json.contains("\"status\":\"draft\""));
-    assert!(json.contains("\"meta_version\":1"));
+    assert!(json.contains("\"record_version\":1"));
 }
 
 #[test]

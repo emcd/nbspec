@@ -140,7 +140,7 @@ fn change_lifecycle_end_to_end() {
     // Create scaffolds the namespace without touching the repository.
     let created = nbspec(&fixture, &["create", CHANGE_ID, "--title", "Demo"]);
     assert!(created.status.success(), "{}", stderr_of(&created));
-    assert!(stdout_of(&created).contains("Created change add-demo"));
+    assert!(stdout_of(&created).contains("Created proposal add-demo"));
 
     // A fresh change is invalid: both required artifacts unauthored.
     // Contract: exit 1, empty stdout, banner-free report on stderr.
@@ -150,10 +150,8 @@ fn change_lifecycle_end_to_end() {
     let report = stderr_of(&invalid);
     assert!(!report.contains("Error:"), "unexpected banner: {report}");
     let lines: Vec<&str> = report.lines().collect();
-    assert_eq!(lines[0], "change add-demo is invalid: 2 violations");
-    assert!(
-        lines[1].starts_with("proposals/add-demo/proposal.md: [proposal]")
-    );
+    assert_eq!(lines[0], "proposal add-demo is invalid: 2 violations");
+    assert!(lines[1].starts_with("proposals/add-demo/summary.md: [summary]"));
     assert!(
         lines[2].starts_with(
             "proposals/add-demo/specifications/: [specifications]"
@@ -165,9 +163,9 @@ fn change_lifecycle_end_to_end() {
     let change_directory =
         fixture.notebook_path().join("proposals").join(CHANGE_ID);
     let mut proposal =
-        std::fs::read_to_string(change_directory.join("proposal.md")).unwrap();
+        std::fs::read_to_string(change_directory.join("summary.md")).unwrap();
     proposal.push_str("\n## Why\n\nProve the lifecycle.\n\n## What Changes\n\nProve the lifecycle.\n");
-    std::fs::write(change_directory.join("proposal.md"), proposal).unwrap();
+    std::fs::write(change_directory.join("summary.md"), proposal).unwrap();
     let specification_note =
         change_directory.join("specifications/user-auth.md");
     std::fs::write(&specification_note, SPECIFICATION).unwrap();
@@ -177,7 +175,7 @@ fn change_lifecycle_end_to_end() {
     assert!(valid.status.success(), "{}", stderr_of(&valid));
     assert!(
         stdout_of(&valid).contains(
-            "Change add-demo is valid: 2 documents checked against structure nbspec-default"
+            "Proposal add-demo is valid: 2 documents checked against structure nbspec-default"
         )
     );
 
@@ -205,8 +203,8 @@ fn change_lifecycle_end_to_end() {
     assert!(diffed.status.success(), "{}", stderr_of(&diffed));
     let diff = stdout_of(&diffed);
     assert!(diff.starts_with(
-        "diff --git a/proposals/add-demo/proposal.md \
-         b/proposals/add-demo/proposal.md"
+        "diff --git a/proposals/add-demo/summary.md \
+         b/proposals/add-demo/summary.md"
     ));
     assert!(diff.contains("+### Requirement: User authentication"));
 
@@ -485,12 +483,12 @@ fn change_lifecycle_end_to_end() {
         .unwrap()
         .map(|entry| entry.unwrap().path().unwrap().display().to_string())
         .collect();
-    assert!(entry_paths.iter().any(|path| path == "add-demo/meta.md"));
-    assert!(entry_paths.iter().any(|path| path == "add-demo/work.md"));
+    assert!(entry_paths.iter().any(|path| path == "add-demo/RECORD.md"));
+    assert!(entry_paths.iter().any(|path| path == "add-demo/tasks.md"));
     assert!(
         entry_paths
             .iter()
-            .any(|path| path == "add-demo/namespace/meta.md")
+            .any(|path| path == "add-demo/namespace/RECORD.md")
     );
     assert!(
         entry_paths
@@ -579,7 +577,7 @@ fn display_reports_authored_when_h1_diverges_from_selector_stem() {
     let change_directory =
         fixture.notebook_path().join("proposals").join(CHANGE_ID);
     std::fs::write(
-        change_directory.join("proposal.md"),
+        change_directory.join("summary.md"),
         "# A Human-Readable Title\n\n## Why\n\nBody text that counts as authored.\n",
     )
     .unwrap();
@@ -588,7 +586,7 @@ fn display_reports_authored_when_h1_diverges_from_selector_stem() {
     assert!(displayed.status.success(), "{}", stderr_of(&displayed));
     let output = stdout_of(&displayed);
     assert!(
-        output.contains("- proposal: authored"),
+        output.contains("- summary: authored"),
         "expected authored state, got: {output}"
     );
 
@@ -758,9 +756,9 @@ The system SHALL refresh sessions.
         assert!(created.status.success(), "{}", stderr_of(&created));
         let dir = fixture.notebook_path().join("proposals").join(id);
         let mut proposal =
-            std::fs::read_to_string(dir.join("proposal.md")).unwrap();
+            std::fs::read_to_string(dir.join("summary.md")).unwrap();
         proposal.push_str("\n## Why\n\nProve surgical merge.\n\n## What Changes\n\nProve surgical merge.\n");
-        std::fs::write(dir.join("proposal.md"), proposal).unwrap();
+        std::fs::write(dir.join("summary.md"), proposal).unwrap();
         std::fs::write(dir.join("specifications/user-auth.md"), spec).unwrap();
         let valid = nbspec(&fixture, &["validate", "proposal", id]);
         assert!(valid.status.success(), "{}", stderr_of(&valid));
@@ -832,9 +830,9 @@ fn plain_native_differential_refuses_at_merge() {
     assert!(created.status.success(), "{}", stderr_of(&created));
     let dir = fixture.notebook_path().join("proposals").join(CHANGE_ID);
     let mut proposal =
-        std::fs::read_to_string(dir.join("proposal.md")).unwrap();
+        std::fs::read_to_string(dir.join("summary.md")).unwrap();
     proposal.push_str("\n## Why\n\nProve plain refusal.\n");
-    std::fs::write(dir.join("proposal.md"), proposal).unwrap();
+    std::fs::write(dir.join("summary.md"), proposal).unwrap();
     std::fs::write(
         dir.join("specifications/plain.md"),
         "# plain\n\nJust prose, no operations declared.\n",
@@ -895,9 +893,9 @@ fn genuine_empty_differential_warns_and_skips() {
     assert!(created.status.success(), "{}", stderr_of(&created));
     let dir = fixture.notebook_path().join("proposals").join(CHANGE_ID);
     let mut proposal =
-        std::fs::read_to_string(dir.join("proposal.md")).unwrap();
+        std::fs::read_to_string(dir.join("summary.md")).unwrap();
     proposal.push_str("\n## Why\n\nProve empty skip.\n");
-    std::fs::write(dir.join("proposal.md"), proposal).unwrap();
+    std::fs::write(dir.join("summary.md"), proposal).unwrap();
     std::fs::write(dir.join("specifications/user-auth.md"), SPECIFICATION)
         .unwrap();
     std::fs::write(

@@ -53,22 +53,22 @@ pub(crate) fn stdout_of(output: &Output) -> String {
 /// pauses active filesystem-tree ingest (pending the NbApi 0.3
 /// transaction/checkpoint primitive); tests that need an existing
 /// notebook change to exercise `export` use this helper to set up
-/// the change directly. The seed writes proposal.md, meta.md,
+/// the change directly. The seed writes summary.md, RECORD.md,
 /// spec.md, design.md, and decision files in the same layout the
 /// resumed `import` would produce; tests that need a different
 /// shape can write additional files after calling this.
-fn seed_notebook_change(fixture: &Fixture, change_id: &str) {
+fn seed_notebook_change(fixture: &Fixture, proposal_id: &str) {
     let change_path =
-        fixture.notebook_path().join("proposals").join(change_id);
+        fixture.notebook_path().join("proposals").join(proposal_id);
     std::fs::create_dir_all(&change_path).unwrap();
     std::fs::write(
-        change_path.join("proposal.md"),
-        format!("# {change_id}\n\nbody\n"),
+        change_path.join("summary.md"),
+        format!("# {proposal_id}\n\nbody\n"),
     )
     .unwrap();
     std::fs::write(
-        change_path.join("meta.md"),
-        format!("# {change_id}\n\n```json\n{{\"change_id\":\"{change_id}\"}}\n```\n"),
+        change_path.join("RECORD.md"),
+        format!("# {proposal_id}\n\n```json\n{{\"proposal_id\":\"{proposal_id}\"}}\n```\n"),
     )
     .unwrap();
     std::fs::create_dir_all(change_path.join("specifications")).unwrap();
@@ -80,14 +80,14 @@ fn seed_notebook_change(fixture: &Fixture, change_id: &str) {
     std::fs::create_dir_all(change_path.join("designs")).unwrap();
     std::fs::write(change_path.join("designs/main.md"), "design body\n")
         .unwrap();
-    // The export reads `work.todo.md` and renders it as
+    // The export reads `tasks.todo.md` and renders it as
     // `tasks.md` ONLY when the file carries the canonical
-    // `# [ ] work` or `# [x] work` title line. Match that shape
+    // `# [ ] tasks` or `# [x] tasks` title line. Match that shape
     // so the work-note-to-tasks round-trip reconstructs
     // `tasks.md` in the export.
     std::fs::write(
-        change_path.join("work.todo.md"),
-        "# [ ] work\n- [ ] item\n",
+        change_path.join("tasks.todo.md"),
+        "# [ ] tasks\n- [ ] item\n",
     )
     .unwrap();
     std::fs::create_dir_all(change_path.join("decisions")).unwrap();
@@ -204,8 +204,8 @@ fn import_preserves_checked_tasks() {
         .notebook_path()
         .join("proposals")
         .join("add-foo")
-        .join("work.todo.md");
-    assert!(work_path.is_file(), "work.todo.md must exist after import");
+        .join("tasks.todo.md");
+    assert!(work_path.is_file(), "tasks.todo.md must exist after import");
     let content = std::fs::read_to_string(&work_path).unwrap();
     assert!(
         content.contains("- [x] done task"),
@@ -387,7 +387,7 @@ fn export_refuses_overwrite_without_flag() {
     assert!(third.status.success(), "overwrite must succeed");
 }
 
-/// R1 / F1: change-id traversal refusal. A `change_id` that
+/// R1 / F1: change-id traversal refusal. A `proposal_id` that
 /// contains path components or escape sequences must be refused
 /// before any filesystem path is constructed, so `export
 /// ../victim <target>` cannot escape `<target>` and remove an
@@ -419,7 +419,7 @@ fn export_refuses_change_id_traversal() {
     );
     let stderr = stderr_of(&bad);
     assert!(
-        stderr.contains("invalid change id")
+        stderr.contains("invalid proposal id")
             || stderr.contains("InvalidChangeId")
             || stderr.contains("kebab-case"),
         "stderr should name the validation failure: {stderr}"
@@ -462,7 +462,7 @@ fn export_refuses_change_id_traversal_with_overwrite() {
     );
     let stderr = stderr_of(&bad);
     assert!(
-        stderr.contains("invalid change id")
+        stderr.contains("invalid proposal id")
             || stderr.contains("InvalidChangeId")
             || stderr.contains("kebab-case"),
         "stderr should name the validation failure: {stderr}"
@@ -766,7 +766,7 @@ fn delete_original_restores_quarantine_on_dirty_proof() {
 /// `--delete-original` end-to-end test. A minimal archive tree
 /// (one proposal) is imported; the archive fidelity proof runs
 /// against the quarantine path directly (not the reconstructed
-/// `<parent>/<change_id>/`); on clean proof, the source is
+/// `<parent>/<proposal_id>/`); on clean proof, the source is
 /// quarantined and the archive is written to
 /// `documentation/archives/<change-id>.tar.zst`. This is the
 /// integration counterpart to the unit tests of
@@ -780,10 +780,11 @@ fn delete_original_archive_renames_source_to_quarantine_with_passing_proof() {
     // openspec/changes/archive/<change-id>/. The proposal body is
     // what the archive build will encode; the fidelity proof
     // compares the extracted archive against this exact content.
-    let change_id = "archive-roundtrip";
+    let proposal_id = "archive-roundtrip";
     let source_root = fixture.project_root().join("scratch-archive-tree");
-    let archive_tree =
-        source_root.join("openspec/changes/archive").join(change_id);
+    let archive_tree = source_root
+        .join("openspec/changes/archive")
+        .join(proposal_id);
     std::fs::create_dir_all(&archive_tree).unwrap();
     std::fs::write(
         archive_tree.join("proposal.md"),
@@ -809,7 +810,7 @@ fn delete_original_archive_renames_source_to_quarantine_with_passing_proof() {
     let archive = fixture
         .project_root()
         .join("documentation/archives")
-        .join(format!("{change_id}.tar.zst"));
+        .join(format!("{proposal_id}.tar.zst"));
     assert!(
         archive.is_file(),
         "archive must be written: {}",
@@ -830,7 +831,7 @@ fn delete_original_archive_renames_source_to_quarantine_with_passing_proof() {
             entry
                 .file_name()
                 .to_string_lossy()
-                .starts_with(&format!("{change_id}.quarantine-"))
+                .starts_with(&format!("{proposal_id}.quarantine-"))
         })
         .collect();
     assert_eq!(

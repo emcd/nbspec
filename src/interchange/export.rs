@@ -12,7 +12,7 @@ use crate::interchange::plan::{
 pub async fn export(
     client: &nb_api::NbClient,
     notebook: Option<&str>,
-    change_id: &str,
+    proposal_id: &str,
     target: &std::path::Path,
     options: ExportOptions,
 ) -> Result<
@@ -22,20 +22,25 @@ pub async fn export(
     // R1 (F1): reject change IDs that contain path components or
     // escape sequences before constructing any filesystem path.
     // Kebab-case validation alone is sufficient: a kebab-case
-    // string contains no `.`, `/`, or `..`, so `target.join(change_id)`
+    // string contains no `.`, `/`, or `..`, so `target.join(proposal_id)`
     // cannot escape `target`.
-    crate::changes::validate_change_id(change_id).map_err(|_| {
-        InterchangeError::InvalidChangeId(change_id.to_string())
+    crate::changes::validate_change_id(proposal_id).map_err(|_| {
+        InterchangeError::InvalidChangeId(proposal_id.to_string())
     })?;
     let notebook_name = resolve_notebook(notebook)?;
-    let plan =
-        build_export_plan(client, change_id, target, &notebook_name, &options)
-            .await?;
+    let plan = build_export_plan(
+        client,
+        proposal_id,
+        target,
+        &notebook_name,
+        &options,
+    )
+    .await?;
     let plan_text = render_export_plan_text(&plan);
 
     if plan.dry_run {
         let structured = serde_json::json!({
-            "change_id": plan.change_id,
+            "proposal_id": plan.proposal_id,
             "notebook": plan.notebook,
             "target": plan.target.display().to_string(),
             "would_overwrite": plan.would_overwrite,
@@ -48,7 +53,7 @@ pub async fn export(
 
     if plan.would_overwrite {
         let structured = serde_json::json!({
-            "change_id": plan.change_id,
+            "proposal_id": plan.proposal_id,
             "would_overwrite": plan.would_overwrite,
         });
         let _text = format!(
@@ -57,7 +62,7 @@ pub async fn export(
         let _ = structured;
         return Err(crate::operations::OperationError::from(
             InterchangeError::OverwriteRefused {
-                change_id: plan.change_id.clone(),
+                proposal_id: plan.proposal_id.clone(),
                 target: plan.target.display().to_string(),
             },
         ));
@@ -68,7 +73,7 @@ pub async fn export(
 
 /// Builds the export plan: walks the notebook change and gathers
 /// the writes that compose `<target>/<change-id>/`. The plan is
-/// refused if `<target>/<change-id>/` already exists and
+/// refused if `<target>/<proposal-id>/` already exists and
 /// `--overwrite` was not given.
 ///
 /// R6 (F6): the proposal is required; an absent proposal
@@ -78,19 +83,19 @@ pub async fn export(
 /// optional.
 pub async fn build_export_plan(
     client: &nb_api::NbClient,
-    change_id: &str,
+    proposal_id: &str,
     target: &Path,
     notebook_name: &str,
     options: &ExportOptions,
 ) -> Result<ExportPlan, crate::operations::OperationError> {
-    let change_root = target.join(change_id);
+    let change_root = target.join(proposal_id);
     let would_overwrite = change_root.is_dir() && !options.overwrite;
 
     let proposal_content = match read_notebook_note(
         client,
-        change_id,
+        proposal_id,
         "",
-        "proposal",
+        "summary",
         notebook_name,
     )
     .await?
@@ -99,7 +104,7 @@ pub async fn build_export_plan(
         None => {
             return Err(InterchangeError::RequiredNoteAbsent {
                 notebook: notebook_name.to_string(),
-                selector: format!("proposals/{change_id}/proposal.md"),
+                selector: format!("proposals/{proposal_id}/summary.md"),
             }
             .into());
         },
@@ -113,7 +118,7 @@ pub async fn build_export_plan(
 
     for (capability, content) in list_notebook_folder(
         client,
-        change_id,
+        proposal_id,
         "specifications",
         notebook_name,
     )
@@ -135,7 +140,7 @@ pub async fn build_export_plan(
 
     if let Some((_, first_design)) = first_notebook_folder_entry(
         client,
-        change_id,
+        proposal_id,
         "designs",
         notebook_name,
     )
@@ -149,7 +154,7 @@ pub async fn build_export_plan(
     }
 
     for (name, content) in
-        list_notebook_folder(client, change_id, "decisions", notebook_name)
+        list_notebook_folder(client, proposal_id, "decisions", notebook_name)
             .await?
     {
         let tree_path = format!("decisions/{name}.md");
@@ -163,7 +168,7 @@ pub async fn build_export_plan(
     }
 
     if let Some(tasks_content) =
-        read_notebook_work_note(client, change_id, notebook_name).await?
+        read_notebook_work_note(client, proposal_id, notebook_name).await?
     {
         entries.push(ExportEntry {
             tree_path: "tasks.md".to_string(),
@@ -173,7 +178,7 @@ pub async fn build_export_plan(
     }
 
     Ok(ExportPlan {
-        change_id: change_id.to_string(),
+        proposal_id: proposal_id.to_string(),
         notebook: notebook_name.to_string(),
         target: target.to_path_buf(),
         entries,
@@ -187,8 +192,8 @@ pub async fn build_export_plan(
 pub fn render_export_plan_text(plan: &ExportPlan) -> String {
     let mut output = String::new();
     output.push_str(&format!(
-        "Export plan for change {} from notebook {} to {}:\n",
-        plan.change_id,
+        "Export plan for proposal {} from notebook {} to {}:\n",
+        plan.proposal_id,
         plan.notebook,
         plan.target.display()
     ));
@@ -214,7 +219,7 @@ pub async fn execute_export_plan(
     crate::operations::OperationOutcome,
     crate::operations::OperationError,
 > {
-    let change_root = plan.target.join(&plan.change_id);
+    let change_root = plan.target.join(&plan.proposal_id);
     // R7' (F7 re-review 2026-07-25): every export is staged into
     // a sibling directory; the destination is renamed only after
     // every write succeeds. If the destination exists and is not
@@ -247,14 +252,14 @@ pub async fn execute_export_plan(
         STAGING_COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let staging = plan.target.join(format!(
         ".{}.staging-{}-{}-{}",
-        plan.change_id,
+        plan.proposal_id,
         nanos,
         std::process::id(),
         counter,
     ));
     let backup = plan.target.join(format!(
         ".{}.backup-{}-{}-{}",
-        plan.change_id,
+        plan.proposal_id,
         nanos,
         std::process::id(),
         counter,
@@ -329,7 +334,7 @@ pub async fn execute_export_plan(
         let _ = std::fs::remove_dir_all(&staging);
         return Err(crate::operations::OperationError::from(
             InterchangeError::OverwriteRefused {
-                change_id: plan.change_id.clone(),
+                proposal_id: plan.proposal_id.clone(),
                 target: plan.target.display().to_string(),
             },
         ));
@@ -403,8 +408,8 @@ pub async fn execute_export_plan(
         output.push_str(&format!("wrote {tree_path}\n"));
     }
     output.push_str(&format!(
-        "Exported change {} to {}\n",
-        plan.change_id,
+        "Exported proposal {} to {}\n",
+        plan.proposal_id,
         change_root.display()
     ));
     let backup_path = if backup.exists() {
@@ -413,7 +418,7 @@ pub async fn execute_export_plan(
         None
     };
     let structured = serde_json::json!({
-        "change_id": plan.change_id,
+        "proposal_id": plan.proposal_id,
         "notebook": plan.notebook,
         "target": change_root.display().to_string(),
         "written": written,
@@ -440,7 +445,7 @@ pub async fn execute_export_plan(
 /// succeeded and could trigger downstream data loss.
 pub async fn read_notebook_note(
     client: &nb_api::NbClient,
-    change_id: &str,
+    proposal_id: &str,
     subfolder: &str,
     stem: &str,
     notebook_name: &str,
@@ -449,12 +454,12 @@ pub async fn read_notebook_note(
     let note_path = if subfolder.is_empty() {
         notebook_path
             .join("proposals")
-            .join(change_id)
+            .join(proposal_id)
             .join(format!("{stem}.md"))
     } else {
         notebook_path
             .join("proposals")
-            .join(change_id)
+            .join(proposal_id)
             .join(subfolder)
             .join(format!("{stem}.md"))
     };
@@ -510,14 +515,14 @@ pub fn strip_title_h1(content: &str, expected_h1: &str) -> String {
 /// across versions, while the filesystem is authoritative.
 pub async fn list_notebook_folder(
     client: &nb_api::NbClient,
-    change_id: &str,
+    proposal_id: &str,
     subfolder: &str,
     notebook_name: &str,
 ) -> Result<Vec<(String, String)>, crate::operations::OperationError> {
     let notebook_path = client.show_notebook_path(Some(notebook_name)).await?;
     let folder = notebook_path
         .join("proposals")
-        .join(change_id)
+        .join(proposal_id)
         .join(subfolder);
     if !folder.is_dir() {
         return Ok(Vec::new());
@@ -555,28 +560,28 @@ pub async fn list_notebook_folder(
 /// `Ok(None)` if the folder is absent.
 pub async fn first_notebook_folder_entry(
     client: &nb_api::NbClient,
-    change_id: &str,
+    proposal_id: &str,
     subfolder: &str,
     notebook_name: &str,
 ) -> Result<Option<(String, String)>, crate::operations::OperationError> {
     Ok(
-        list_notebook_folder(client, change_id, subfolder, notebook_name)
+        list_notebook_folder(client, proposal_id, subfolder, notebook_name)
             .await?
             .into_iter()
             .next(),
     )
 }
 
-/// Reads the change's `work` todo note (the `work.todo.md` file)
+/// Reads the change's `tasks` todo note (the `tasks.todo.md` file)
 /// from the notebook filesystem and reconstructs it as
 /// `tasks.md`. Returns `Ok(None)` when the work note is absent.
 pub async fn read_notebook_work_note(
     client: &nb_api::NbClient,
-    change_id: &str,
+    proposal_id: &str,
     notebook_name: &str,
 ) -> Result<Option<String>, crate::operations::OperationError> {
     let notebook_path = client.show_notebook_path(Some(notebook_name)).await?;
-    let change_directory = notebook_path.join("proposals").join(change_id);
+    let change_directory = notebook_path.join("proposals").join(proposal_id);
     let entries = match std::fs::read_dir(&change_directory) {
         Ok(entries) => entries,
         Err(_) => return Ok(None),
@@ -602,10 +607,10 @@ pub async fn read_notebook_work_note(
 }
 
 /// Title used in the work todo note's checkbox title line.
-const WORK_NOTE_TITLE: &str = "work";
+const WORK_NOTE_TITLE: &str = "tasks";
 
 /// Reconstructs `tasks.md` from a work todo note body. The work
-/// note's checkbox title line `# [x] work` becomes the `# Tasks`
+/// note's checkbox title line `# [x] tasks` becomes the `# Tasks`
 /// heading; the items keep their checked/unchecked state. Shared
 /// with the complete-change diff, which synthesizes the same tasks
 /// document at composition time.
@@ -613,7 +618,7 @@ pub(crate) fn render_tasks_md(work_content: &str) -> String {
     let mut body = String::new();
     let mut in_items = false;
     for line in work_content.lines() {
-        if line.starts_with("# [ ] work") || line.starts_with("# [x] work") {
+        if line.starts_with("# [ ] tasks") || line.starts_with("# [x] tasks") {
             body.push_str("# Tasks\n\n");
             in_items = true;
             continue;

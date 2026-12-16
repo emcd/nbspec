@@ -2,7 +2,7 @@
 
 Record a verdict bound to the change's **current** rendered content;
 any later edit stales it. Each verdict is one immutable note under
-`proposals/<change-id>/verdicts/`. A newer verdict from the same
+`proposals/<proposal-id>/verdicts/`. A newer verdict from the same
 reviewer supersedes their older one.
 
 Revise verdicts require a findings comment: `--comment` takes literal

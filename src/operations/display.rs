@@ -28,19 +28,19 @@ use super::{OperationError, OperationOutcome, OperationResult};
 pub async fn display_status(
     client: &NbClient,
     notebook: Option<&str>,
-    change_id: &str,
+    proposal_id: &str,
     include_contents: bool,
 ) -> OperationResult {
-    validate_change_id(change_id)?;
+    validate_change_id(proposal_id)?;
     let notebook_name = super::context::resolve_notebook_name(notebook)?;
     let notebook = Some(notebook_name.as_str());
-    let folder = change_folder(change_id);
+    let folder = change_folder(proposal_id);
     let metadata = load_metadata(client, &folder, notebook).await?;
     let structure = structure_for(&metadata)?;
 
     let mut output = metadata_summary(&metadata);
     if include_contents {
-        for note in namespace_notes(&structure, change_id)? {
+        for note in namespace_notes(&structure, proposal_id)? {
             let selector = format!("{folder}/{note}.md");
             let body = match client.show_note(&selector, notebook).await {
                 Ok(show) => show_note_source(&show)
@@ -99,7 +99,7 @@ pub async fn display_status(
         artifact_states.push(Value::Object(entry));
     }
     if include_contents {
-        for subfolder in namespace_folders(&structure, change_id)? {
+        for subfolder in namespace_folders(&structure, proposal_id)? {
             let listing = folder_listing(
                 client,
                 &format!("{folder}/{subfolder}"),
@@ -112,11 +112,11 @@ pub async fn display_status(
         }
     }
 
-    output.push_str("\n## work\n\n");
+    output.push_str("\n## tasks\n\n");
     let change_directory = client
         .show_notebook_path(notebook)
         .await?
-        .join(change_folder(change_id));
+        .join(change_folder(proposal_id));
     let work_summary = work_summary(&change_directory);
     let work_structured = match &work_summary {
         WorkSummary::Checklist(checklist) => {
@@ -138,8 +138,12 @@ pub async fn display_status(
     output.push_str(&review_text);
 
     output.push_str("\n## drift\n\n");
-    let drift_lines =
-        drift_report_lines(&change_directory, &folder, &structure, change_id)?;
+    let drift_lines = drift_report_lines(
+        &change_directory,
+        &folder,
+        &structure,
+        proposal_id,
+    )?;
     output.push_str(&drift_lines.text);
     let structured_drift: Vec<Value> = drift_lines
         .items
@@ -154,8 +158,8 @@ pub async fn display_status(
 
     let mut structured = Map::new();
     structured.insert(
-        "change_id".to_string(),
-        Value::String(metadata.change_id.clone()),
+        "proposal_id".to_string(),
+        Value::String(metadata.proposal_id.clone()),
     );
     structured.insert(
         "title".to_string(),
@@ -171,7 +175,7 @@ pub async fn display_status(
     );
     structured.insert(
         "structure".to_string(),
-        Value::String(metadata.schema.clone()),
+        Value::String(metadata.structure.clone()),
     );
     structured.insert(
         "notebook".to_string(),
@@ -207,13 +211,13 @@ pub use self::display_status as display;
 pub async fn display_instructions(
     client: &NbClient,
     notebook: Option<&str>,
-    change_id: &str,
+    proposal_id: &str,
     part_id: &str,
 ) -> OperationResult {
-    validate_change_id(change_id)?;
+    validate_change_id(proposal_id)?;
     let notebook_name = super::context::resolve_notebook_name(notebook)?;
     let notebook = Some(notebook_name.as_str());
-    let folder = change_folder(change_id);
+    let folder = change_folder(proposal_id);
     let metadata = load_metadata(client, &folder, notebook).await?;
     let structure = structure_for(&metadata)?;
     let Some(part) = structure
@@ -256,7 +260,7 @@ pub async fn display_instructions(
     };
     let structured = match paired {
         Some(artifact) => json!({
-            "change_id": metadata.change_id,
+            "proposal_id": metadata.proposal_id,
             "part_id": part.class_id,
             "artifact_id": artifact.class_id,
             "description": artifact.description,
@@ -264,7 +268,7 @@ pub async fn display_instructions(
             "requires": artifact.requires,
         }),
         None => json!({
-            "change_id": metadata.change_id,
+            "proposal_id": metadata.proposal_id,
             "part_id": part.class_id,
             "artifact_id": null,
             "description": null,
@@ -283,7 +287,7 @@ fn drift_report_lines(
     change_directory: &std::path::Path,
     folder: &str,
     structure: &Structure,
-    change_id: &str,
+    proposal_id: &str,
 ) -> Result<DriftReportLines, OperationError> {
     let root = project_root();
     let documents = match render_documents(change_directory, folder, structure)
@@ -303,7 +307,10 @@ fn drift_report_lines(
             continue;
         };
         let status = target_status_with_structure(
-            document, &root, change_id, structure,
+            document,
+            &root,
+            proposal_id,
+            structure,
         )?;
         let status_text = status.to_string();
         text.push_str(&format!("- {target_path}: {status_text}\n"));
@@ -358,7 +365,7 @@ fn work_summary(change_directory: &std::path::Path) -> WorkSummary {
 fn render_work_report(summary: &WorkSummary) -> String {
     match summary {
         WorkSummary::Checklist(checklist) => render_work_checklist(checklist),
-        WorkSummary::Missing => "(no work todo note found)\n".to_string(),
+        WorkSummary::Missing => "(no tasks todo note found)\n".to_string(),
         WorkSummary::ParseError(message) => format!("{message}\n"),
     }
 }

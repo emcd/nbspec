@@ -7,7 +7,7 @@ use nbspec::interchange::{
 
 // MCP Owner ring-1 v0.3.0-pause re-review (msg 1265cd09) bounded
 // correction #2 (dry side): the dry-run structured payload must
-// surface typed per-entry payloads (kind / status / change_id /
+// surface typed per-entry payloads (kind / status / proposal_id /
 // source_path / prerequisite) for ActiveWrite entries, and the
 // pending_deletions field must NOT include paused active sources
 // (bounded correction #1).
@@ -17,11 +17,11 @@ fn fixture_plan(delete_original: bool) -> InterchangePlan {
         notebook: "nbspec".to_string(),
         entries: vec![
             PlanEntry::ActiveWrite {
-                change_id: "add-foo".to_string(),
+                proposal_id: "add-foo".to_string(),
                 source_path: PathBuf::from("/tmp/source/add-foo"),
             },
             PlanEntry::ArchiveWrite {
-                change_id: "legacy".to_string(),
+                proposal_id: "legacy".to_string(),
                 source_path: PathBuf::from(
                     "/tmp/source/openspec/changes/archive/legacy",
                 ),
@@ -68,9 +68,9 @@ fn dry_run_structured_payload_emits_typed_active_write_entry() {
         })
         .expect("an active-write entry must be present");
     assert_eq!(
-        active.get("change_id").and_then(|v| v.as_str()),
+        active.get("proposal_id").and_then(|v| v.as_str()),
         Some("add-foo"),
-        "active-write change_id must be set: {active}"
+        "active-write proposal_id must be set: {active}"
     );
     assert_eq!(
         active.get("source_path").and_then(|v| v.as_str()),
@@ -102,9 +102,9 @@ fn dry_run_structured_payload_emits_typed_archive_write_entry() {
         })
         .expect("an archive-write entry must be present");
     assert_eq!(
-        archive.get("change_id").and_then(|v| v.as_str()),
+        archive.get("proposal_id").and_then(|v| v.as_str()),
         Some("legacy"),
-        "archive-write change_id must be set: {archive}"
+        "archive-write proposal_id must be set: {archive}"
     );
     assert_eq!(
         archive.get("source_path").and_then(|v| v.as_str()),

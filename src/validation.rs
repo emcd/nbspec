@@ -93,7 +93,7 @@ impl fmt::Display for Diagnostic {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ValidationFailure {
     /// The validated change.
-    pub change_id: String,
+    pub proposal_id: String,
     /// Violations in document order.
     pub diagnostics: Vec<Diagnostic>,
 }
@@ -108,8 +108,8 @@ impl fmt::Display for ValidationFailure {
         };
         write!(
             formatter,
-            "change {change_id} is invalid: {count} {noun}",
-            change_id = self.change_id,
+            "proposal {proposal_id} is invalid: {count} {noun}",
+            proposal_id = self.proposal_id,
         )?;
         for diagnostic in &self.diagnostics {
             write!(formatter, "\n{diagnostic}")?;

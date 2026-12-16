@@ -22,10 +22,10 @@ The system SHALL authenticate users before granting access.
 
 fn proposal_document() -> RenderedDocument {
     RenderedDocument {
-        artifact_id: "proposal".to_string(),
-        tree_path: "proposal.md".to_string(),
+        artifact_id: "summary".to_string(),
+        tree_path: "summary.md".to_string(),
         target_path: None,
-        source_note: format!("{CHANGE_FOLDER}/proposal.md"),
+        source_note: format!("{CHANGE_FOLDER}/summary.md"),
         content: "# proposal\n\n## Why\n\nReasons.\n\n## What Changes\n\nA change.\n"
             .to_string(),
     }
@@ -76,7 +76,7 @@ fn missing_required_artifacts_are_reported_in_schema_order() {
     assert_eq!(
         summary,
         vec![
-            ("proposal", "proposals/add-demo/proposal.md"),
+            ("summary", "proposals/add-demo/summary.md"),
             ("specifications", "proposals/add-demo/specifications/"),
         ]
     );
@@ -98,7 +98,7 @@ fn scaffolded_placeholder_proposal_counts_as_unauthored() {
     ];
     let diagnostics = validate(&documents);
     assert_eq!(diagnostics.len(), 1);
-    assert_eq!(diagnostics[0].artifact_id, "proposal");
+    assert_eq!(diagnostics[0].artifact_id, "summary");
     assert_eq!(
         diagnostics[0].message,
         "required artifact has no authored content"
@@ -362,8 +362,8 @@ fn diagnostic_display_includes_note_line_and_artifact() {
          requirement User authentication has no #### Scenario: block"
     );
     let without_line = Diagnostic {
-        note: "proposals/add-demo/proposal.md".to_string(),
-        artifact_id: "proposal".to_string(),
+        note: "proposals/add-demo/summary.md".to_string(),
+        artifact_id: "summary".to_string(),
         line: None,
         message: "required artifact has no authored content".to_string(),
         code: DiagnosticCode::InvalidContentInterpretation,
@@ -371,21 +371,21 @@ fn diagnostic_display_includes_note_line_and_artifact() {
     };
     assert_eq!(
         without_line.to_string(),
-        "proposals/add-demo/proposal.md: [proposal] required artifact has no authored content"
+        "proposals/add-demo/summary.md: [summary] required artifact has no authored content"
     );
 }
 
 #[test]
 fn failure_display_lists_one_diagnostic_per_line() {
     let failure = ValidationFailure {
-        change_id: "add-demo".to_string(),
+        proposal_id: "add-demo".to_string(),
         diagnostics: validate(&[]),
     };
     let rendered = failure.to_string();
     let lines: Vec<&str> = rendered.lines().collect();
-    assert_eq!(lines[0], "change add-demo is invalid: 2 violations");
+    assert_eq!(lines[0], "proposal add-demo is invalid: 2 violations");
     assert_eq!(lines.len(), 3);
-    assert!(lines[1].starts_with("proposals/add-demo/proposal.md: "));
+    assert!(lines[1].starts_with("proposals/add-demo/summary.md: "));
 }
 
 #[test]
@@ -399,7 +399,7 @@ fn proposal_missing_why_section_is_reported() {
     ];
     let diagnostics = validate(&documents);
     assert_eq!(diagnostics.len(), 1);
-    assert_eq!(diagnostics[0].artifact_id, "proposal");
+    assert_eq!(diagnostics[0].artifact_id, "summary");
     assert!(
         diagnostics[0]
             .message
@@ -543,7 +543,7 @@ fn empty_required_section_is_reported() {
     ];
     let diagnostics = validate(&documents);
     assert_eq!(diagnostics.len(), 1);
-    assert_eq!(diagnostics[0].artifact_id, "proposal");
+    assert_eq!(diagnostics[0].artifact_id, "summary");
     assert!(
         diagnostics[0]
             .message

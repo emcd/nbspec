@@ -75,7 +75,7 @@ fn active_tree_mapping_emits_proposal_spec_design_work_decisions_meta() {
     );
     let active = ActiveTree {
         root: root.join("add-foo"),
-        change_id: "add-foo".to_string(),
+        proposal_id: "add-foo".to_string(),
     };
     let (writes, warnings, meta) = import_active_tree(&active, &[])
         .expect("import_active_tree should succeed");
@@ -135,7 +135,7 @@ fn active_tree_mapping_normalizes_proposal_h1() {
     );
     let active = ActiveTree {
         root: root.join("add-foo"),
-        change_id: "add-foo".to_string(),
+        proposal_id: "add-foo".to_string(),
     };
     let (writes, _, _) =
         import_active_tree(&active, &[]).expect("import should succeed");
@@ -163,7 +163,7 @@ fn active_tree_mapping_preserves_decision_filename() {
     );
     let active = ActiveTree {
         root: root.join("add-foo"),
-        change_id: "add-foo".to_string(),
+        proposal_id: "add-foo".to_string(),
     };
     let (writes, _, _) =
         import_active_tree(&active, &[]).expect("import should succeed");
@@ -187,7 +187,7 @@ fn active_tree_mapping_warns_on_modified_delta() {
     );
     let active = ActiveTree {
         root: root.join("add-foo"),
-        change_id: "add-foo".to_string(),
+        proposal_id: "add-foo".to_string(),
     };
     let (writes, warnings, _) =
         import_active_tree(&active, &[]).expect("import should succeed");
@@ -211,7 +211,7 @@ fn active_tree_refuses_change_id_collision() {
     write_file(&root, "add-foo/proposal.md", "# add-foo\n");
     let active = ActiveTree {
         root: root.join("add-foo"),
-        change_id: "add-foo".to_string(),
+        proposal_id: "add-foo".to_string(),
     };
     let result = import_active_tree(&active, &["add-foo".to_string()]);
     assert!(
@@ -235,7 +235,7 @@ fn active_tree_refuses_unparseable_tasks_md() {
     );
     let active = ActiveTree {
         root: root.join("add-foo"),
-        change_id: "add-foo".to_string(),
+        proposal_id: "add-foo".to_string(),
     };
     let result = import_active_tree(&active, &[]);
     assert!(
@@ -260,7 +260,7 @@ fn active_tree_preserves_checkbox_state_in_work_note() {
     );
     let active = ActiveTree {
         root: root.join("add-foo"),
-        change_id: "add-foo".to_string(),
+        proposal_id: "add-foo".to_string(),
     };
     let (writes, _, _) =
         import_active_tree(&active, &[]).expect("import should succeed");

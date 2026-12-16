@@ -11,7 +11,7 @@ Active change trees are detected and reported as paused: the
 execute arm is a no-op that leaves the source tree untouched,
 pending a notebook transaction/checkpoint primitive. Legacy
 archive trees under `openspec/changes/archive/` convert to
-deterministic `documentation/archives/<change-id>.tar.zst`
+deterministic `documentation/archives/<proposal-id>.tar.zst`
 archives. `--delete-original` is gated on a clean round-trip
 proof; paused active sources are never deleted.
 

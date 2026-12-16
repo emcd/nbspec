@@ -58,7 +58,7 @@ fn default_structure_carries_default_artifact_set_forward() {
         .collect();
     assert_eq!(
         ids,
-        vec!["proposal", "specifications", "designs", "decisions"]
+        vec!["summary", "specifications", "designs", "decisions"]
     );
     let specifications = structure
         .artifacts
@@ -74,8 +74,8 @@ fn default_structure_carries_default_artifact_set_forward() {
     let (_, part) = artifact_pair(&structure, "specifications").unwrap();
     assert_eq!(part.class_id, "specifications");
     assert_eq!(
-        layout_for(&structure, "proposal"),
-        Some(ArtifactLayout::Note("proposal".to_string()))
+        layout_for(&structure, "summary"),
+        Some(ArtifactLayout::Note("summary".to_string()))
     );
     assert_eq!(
         layout_for(&structure, "specifications"),
@@ -83,7 +83,7 @@ fn default_structure_carries_default_artifact_set_forward() {
     );
     assert_eq!(
         namespace_notes(&structure, "demo").unwrap(),
-        vec!["proposal"]
+        vec!["summary"]
     );
     assert_eq!(
         namespace_folders(&structure, "demo").unwrap(),
@@ -95,7 +95,7 @@ fn default_structure_carries_default_artifact_set_forward() {
         .collect();
     assert_eq!(
         order,
-        vec!["proposal", "specifications", "designs", "decisions"]
+        vec!["summary", "specifications", "designs", "decisions"]
     );
 }
 

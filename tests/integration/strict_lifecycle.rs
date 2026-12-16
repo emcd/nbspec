@@ -48,9 +48,9 @@ The system SHALL authenticate users.
         assert!(created.status.success(), "{}", stderr_of(&created));
         let dir = fixture.notebook_path().join("proposals").join(id);
         let mut proposal =
-            std::fs::read_to_string(dir.join("proposal.md")).unwrap();
+            std::fs::read_to_string(dir.join("summary.md")).unwrap();
         proposal.push_str("\n## Why\n\nProve scenario-drop.\n\n## What Changes\n\nProve scenario-drop.\n");
-        std::fs::write(dir.join("proposal.md"), proposal).unwrap();
+        std::fs::write(dir.join("summary.md"), proposal).unwrap();
         std::fs::write(dir.join("specifications/user-auth.md"), spec).unwrap();
         let valid = nbspec(&fixture, &["validate", "proposal", id]);
         assert!(valid.status.success(), "{}", stderr_of(&valid));
@@ -104,9 +104,9 @@ The system SHALL authenticate users.
         assert!(created.status.success(), "{}", stderr_of(&created));
         let dir = fixture2.notebook_path().join("proposals").join(id);
         let mut proposal =
-            std::fs::read_to_string(dir.join("proposal.md")).unwrap();
+            std::fs::read_to_string(dir.join("summary.md")).unwrap();
         proposal.push_str("\n## Why\n\nProve strict refusal.\n");
-        std::fs::write(dir.join("proposal.md"), proposal).unwrap();
+        std::fs::write(dir.join("summary.md"), proposal).unwrap();
         std::fs::write(dir.join("specifications/user-auth.md"), spec).unwrap();
         let approved = nbspec(
             &fixture2,
@@ -160,9 +160,9 @@ fn strict_archives_disabled_clean_merges_and_refusal_retires_nothing() {
     assert!(created.status.success(), "{}", stderr_of(&created));
     let dir = fixture.notebook_path().join("proposals").join(CHANGE_ID);
     let mut proposal =
-        std::fs::read_to_string(dir.join("proposal.md")).unwrap();
+        std::fs::read_to_string(dir.join("summary.md")).unwrap();
     proposal.push_str("\n## Why\n\nProve strict with archives disabled.\n");
-    std::fs::write(dir.join("proposal.md"), proposal).unwrap();
+    std::fs::write(dir.join("summary.md"), proposal).unwrap();
     std::fs::write(
         dir.join("specifications/user-auth.md"),
         "# user-auth\n\n## ADDED Requirements\n\n### Requirement: Clean\nThe system SHALL stay clean.\n",
@@ -223,9 +223,9 @@ fn strict_archives_disabled_clean_merges_and_refusal_retires_nothing() {
     assert!(created2.status.success(), "{}", stderr_of(&created2));
     let dir2 = fixture2.notebook_path().join("proposals").join(CHANGE_ID);
     let mut proposal2 =
-        std::fs::read_to_string(dir2.join("proposal.md")).unwrap();
+        std::fs::read_to_string(dir2.join("summary.md")).unwrap();
     proposal2.push_str("\n## Why\n\nProve refusal side effects.\n");
-    std::fs::write(dir2.join("proposal.md"), proposal2).unwrap();
+    std::fs::write(dir2.join("summary.md"), proposal2).unwrap();
     std::fs::write(
         dir2.join("specifications/user-auth.md"),
         "# user-auth\n\n## ADDED Requirements\n\n### Requirement: New\nText.\n\n## REMOVED Requirements\n\n### Requirement: Ghost\n",

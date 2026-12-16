@@ -18,22 +18,22 @@ use thiserror::Error;
 pub const PROPOSALS_FOLDER: &str = "proposals";
 
 /// Note name of the per-change proposal document.
-pub const PROPOSAL_NOTE: &str = "proposal";
+pub const PROPOSAL_NOTE: &str = "summary";
 
 /// Note name of the per-change JSON control plane.
-pub const META_NOTE: &str = "meta";
+pub const META_NOTE: &str = "RECORD";
 
 /// Note name of the per-change todo checklist.
-pub const WORK_NOTE: &str = "work";
+pub const WORK_NOTE: &str = "tasks";
 
 /// Version of the meta note format written by this crate.
-pub const META_FORMAT_VERSION: u32 = 1;
+pub const RECORD_FORMAT_VERSION: u32 = 1;
 
 /// Errors from namespace and meta note handling.
 #[derive(Debug, Error)]
 pub enum ChangeError {
     #[error(
-        "invalid change id: {0} (expected kebab-case: lowercase alphanumerics and hyphens)"
+        "invalid proposal id: {0} (expected kebab-case: lowercase alphanumerics and hyphens)"
     )]
     InvalidChangeId(String),
 
@@ -54,24 +54,24 @@ pub enum ChangeError {
 /// Returns [`ChangeError::InvalidChangeId`] for empty ids, uppercase or
 /// non-alphanumeric characters, and leading, trailing, or doubled
 /// hyphens.
-pub fn validate_change_id(change_id: &str) -> Result<(), ChangeError> {
-    let valid = !change_id.is_empty()
-        && !change_id.starts_with('-')
-        && !change_id.ends_with('-')
-        && !change_id.contains("--")
-        && change_id
+pub fn validate_change_id(proposal_id: &str) -> Result<(), ChangeError> {
+    let valid = !proposal_id.is_empty()
+        && !proposal_id.starts_with('-')
+        && !proposal_id.ends_with('-')
+        && !proposal_id.contains("--")
+        && proposal_id
             .chars()
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
     if valid {
         Ok(())
     } else {
-        Err(ChangeError::InvalidChangeId(change_id.to_string()))
+        Err(ChangeError::InvalidChangeId(proposal_id.to_string()))
     }
 }
 
 /// Returns the notebook folder holding a change: `proposals/<change-id>`.
-pub fn change_folder(change_id: &str) -> String {
-    format!("{PROPOSALS_FOLDER}/{change_id}")
+pub fn change_folder(proposal_id: &str) -> String {
+    format!("{PROPOSALS_FOLDER}/{proposal_id}")
 }
 
 /// Reports whether note content goes beyond its title heading and
@@ -386,15 +386,15 @@ pub struct RepositoryCommit {
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
 pub struct ChangeMetadata {
     /// Meta note format version.
-    pub meta_version: u32,
+    pub record_version: u32,
     /// Change identifier (the namespace folder name).
-    pub change_id: String,
+    pub proposal_id: String,
     /// Human-readable title.
     pub title: Option<String>,
     /// Lifecycle status.
     pub status: ChangeStatus,
     /// Structure name resolved for this change.
-    pub schema: String,
+    pub structure: String,
     /// Source notebook holding the change.
     pub notebook: String,
     /// Creation time.
@@ -414,19 +414,19 @@ impl ChangeMetadata {
     ///
     /// Returns [`ChangeError::InvalidChangeId`] for non-kebab-case ids.
     pub fn new(
-        change_id: &str,
+        proposal_id: &str,
         title: Option<&str>,
-        schema: &str,
+        structure: &str,
         notebook: &str,
     ) -> Result<Self, ChangeError> {
-        validate_change_id(change_id)?;
+        validate_change_id(proposal_id)?;
         let now = Timestamp::now();
         Ok(Self {
-            meta_version: META_FORMAT_VERSION,
-            change_id: change_id.to_string(),
+            record_version: RECORD_FORMAT_VERSION,
+            proposal_id: proposal_id.to_string(),
             title: title.map(String::from),
             status: ChangeStatus::Draft,
-            schema: schema.to_string(),
+            structure: structure.to_string(),
             notebook: notebook.to_string(),
             created_at: now,
             updated_at: now,

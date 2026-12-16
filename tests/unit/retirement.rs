@@ -3,8 +3,9 @@ use std::path::{Path, PathBuf};
 use nbspec::archives::{ArchiveEntry, build_archive};
 use nbspec::changes::{ChangeMetadata, render_meta_note};
 use nbspec::retirement::{
-    capture_snapshot, classify_commit_outcome, namespace_entries,
-    validate_archive_identity, verify_persisted_archive, verify_snapshot,
+    ArchiveIdentityFormat, capture_snapshot, classify_commit_outcome,
+    namespace_entries, validate_archive_identity, verify_persisted_archive,
+    verify_snapshot,
 };
 
 const TEMP_TEST_ROOT: &str = ".auxiliary/temporary/tests";
@@ -126,16 +127,16 @@ fn namespace_entries_carry_original_paths_as_raw_bytes() {
     std::fs::remove_dir_all(&root).ok();
 }
 
-fn valid_tarball_bytes(change_id: &str) -> Vec<u8> {
+fn valid_tarball_bytes(proposal_id: &str) -> Vec<u8> {
     let metadata = ChangeMetadata::new(
-        change_id,
+        proposal_id,
         Some("Demo"),
         "nbspec-default",
         "nbspec",
     )
     .unwrap();
     let entries = vec![ArchiveEntry {
-        path: PathBuf::from(format!("{change_id}/meta.md")),
+        path: PathBuf::from(format!("{proposal_id}/RECORD.md")),
         content: render_meta_note(&metadata).unwrap().into_bytes(),
     }];
     build_archive(&entries).unwrap()
@@ -144,7 +145,55 @@ fn valid_tarball_bytes(change_id: &str) -> Vec<u8> {
 #[test]
 fn archive_identity_accepts_matching_and_rejects_the_rest() {
     let good = valid_tarball_bytes("add-demo");
-    validate_archive_identity(&good, "add-demo").unwrap();
+    assert_eq!(
+        validate_archive_identity(&good, "add-demo").unwrap(),
+        ArchiveIdentityFormat::Current
+    );
+    // Historical format: meta.md snapshot naming change_id.
+    let legacy = vec![ArchiveEntry {
+        path: PathBuf::from("add-demo/meta.md"),
+        content: "```json\n{\"meta_version\":1,\"change_id\":\"add-demo\",\"title\":null,\"status\":\"draft\",\"schema\":\"nbspec-default\",\"notebook\":\"nbspec\",\"created_at\":\"2026-01-01T00:00:00Z\",\"updated_at\":\"2026-01-01T00:00:00Z\",\"repository_commits\":[]}\n```\n"
+            .as_bytes()
+            .to_vec(),
+    }];
+    let legacy_bytes = build_archive(&legacy).unwrap();
+    assert_eq!(
+        validate_archive_identity(&legacy_bytes, "add-demo").unwrap(),
+        ArchiveIdentityFormat::Historical
+    );
+    assert!(
+        validate_archive_identity(&legacy_bytes, "other-id").is_err(),
+        "foreign historical meta refuses"
+    );
+    // Partial payloads, typed-field violations, wrong fence tags,
+    // and unterminated fences refuse: the pre-rename parser
+    // required a complete typed payload in a closed supported
+    // fence. The unterminated case carries a complete payload so
+    // the fence alone is the defect.
+    let complete = "{\"meta_version\":1,\"change_id\":\"add-demo\",\"title\":null,\"status\":\"draft\",\"schema\":\"nbspec-default\",\"notebook\":\"nbspec\",\"created_at\":\"2026-01-01T00:00:00Z\",\"updated_at\":\"2026-01-01T00:00:00Z\",\"repository_commits\":[]}";
+    for malformed in [
+        "{\"change_id\":\"add-demo\"}".to_string(),
+        format!("```json\n{complete}\n"),
+        format!(
+            "```json\n{}\n```\n",
+            complete.replace("\"draft\"", "\"merged\"")
+        ),
+        format!(
+            "```json\n{}\n```\n",
+            complete.replace("\"2026-01-01T00:00:00Z\"", "null")
+        ),
+        format!("```yaml\n{complete}\n```\n"),
+    ] {
+        let bad = vec![ArchiveEntry {
+            path: PathBuf::from("add-demo/meta.md"),
+            content: malformed.as_bytes().to_vec(),
+        }];
+        let bad_bytes = build_archive(&bad).unwrap();
+        assert!(
+            validate_archive_identity(&bad_bytes, "add-demo").is_err(),
+            "malformed historical snapshot must refuse"
+        );
+    }
     assert!(
         validate_archive_identity(&good, "other-id").is_err(),
         "wrong change refuses"

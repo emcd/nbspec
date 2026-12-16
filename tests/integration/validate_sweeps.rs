@@ -46,9 +46,9 @@ fn author_change(fixture: &Fixture, id: &str, specification: &str) {
     assert!(created.status.success(), "{}", stderr_of(&created));
     let change_directory = fixture.notebook_path().join("proposals").join(id);
     let mut proposal =
-        std::fs::read_to_string(change_directory.join("proposal.md")).unwrap();
+        std::fs::read_to_string(change_directory.join("summary.md")).unwrap();
     proposal.push_str("\n## Why\n\nProve the sweep.\n\n## What Changes\n\nProve the sweep.\n");
-    std::fs::write(change_directory.join("proposal.md"), proposal).unwrap();
+    std::fs::write(change_directory.join("summary.md"), proposal).unwrap();
     std::fs::write(
         change_directory.join("specifications/user-auth.md"),
         specification,
@@ -100,7 +100,9 @@ fn proposals_sweep_continues_after_load_failure() {
     author_change(&fixture, "add-alpha", SPECIFICATION);
     author_change(&fixture, "add-middle", SPECIFICATION);
     author_change(&fixture, "add-zeta", SPECIFICATION);
-    let meta = fixture.notebook_path().join("proposals/add-middle/meta.md");
+    let meta = fixture
+        .notebook_path()
+        .join("proposals/add-middle/RECORD.md");
     std::fs::write(&meta, "not json at all\n").unwrap();
 
     let swept = nbspec(&fixture, &["validate", "proposals"]);
@@ -244,11 +246,11 @@ async fn mcp_validate_target_matrix_and_sweep_payload() {
     assert_eq!(structured["results"][0]["id"], "add-alpha");
     assert_eq!(structured["results"][0]["valid"], true);
 
-    // Bare change_id without target refuses (migration required).
+    // Bare proposal_id without target refuses (migration required).
     let response = harness
         .call_tool(
             "validate",
-            json!({"change_id": "add-alpha"})
+            json!({"proposal_id": "add-alpha"})
                 .as_object()
                 .cloned()
                 .expect("validate args object"),
@@ -257,7 +259,7 @@ async fn mcp_validate_target_matrix_and_sweep_payload() {
     let text = first_text(assert_tool_error(&response));
     assert!(text.contains("requires target proposal"), "{text}");
 
-    // Proposal target without change_id refuses.
+    // Proposal target without proposal_id refuses.
     let response = harness
         .call_tool(
             "validate",
@@ -268,13 +270,13 @@ async fn mcp_validate_target_matrix_and_sweep_payload() {
         )
         .await;
     let text = first_text(assert_tool_error(&response));
-    assert!(text.contains("requires change_id"), "{text}");
+    assert!(text.contains("requires proposal_id"), "{text}");
 
-    // change_id with a sweep target refuses.
+    // proposal_id with a sweep target refuses.
     let response = harness
         .call_tool(
             "validate",
-            json!({"target": "artifacts", "change_id": "add-alpha"})
+            json!({"target": "artifacts", "proposal_id": "add-alpha"})
                 .as_object()
                 .cloned()
                 .expect("validate args object"),
@@ -306,7 +308,7 @@ async fn mcp_validate_target_matrix_and_sweep_payload() {
     let response = harness
         .call_tool(
             "validate",
-            json!({"target": "proposal", "change_id": "add-alpha"})
+            json!({"target": "proposal", "proposal_id": "add-alpha"})
                 .as_object()
                 .cloned()
                 .expect("validate args object"),
@@ -317,7 +319,7 @@ async fn mcp_validate_target_matrix_and_sweep_payload() {
         .get("structuredContent")
         .expect("single structuredContent");
     assert_eq!(structured["valid"], true);
-    assert_eq!(structured["change_id"], "add-alpha");
+    assert_eq!(structured["proposal_id"], "add-alpha");
     assert_eq!(structured["documents_checked"], 2);
     assert_eq!(structured["structure"], "nbspec-default");
 }
@@ -637,4 +639,65 @@ contract = \"doc-contract\"
         1,
         "ambiguous file must be reported exactly once: {report}"
     );
+}
+
+#[test]
+fn mixed_layout_namespace_refuses_at_load() {
+    let fixture = Fixture::new();
+    author_change(&fixture, "add-alpha", SPECIFICATION);
+    let ns = fixture.notebook_path().join("proposals/add-alpha");
+    // Old-layout control-plane file beside RECORD.md: mixed.
+    std::fs::write(ns.join("meta.md"), "{}\n").unwrap();
+    let shown = nbspec(&fixture, &["display", "status", "add-alpha"]);
+    assert!(!shown.status.success(), "mixed layout must refuse");
+    let report = format!("{}{}", stdout_of(&shown), stderr_of(&shown));
+    assert!(report.contains("mixed notebook layout"), "{report}");
+    assert!(report.contains("meta.md"), "{report}");
+    std::fs::remove_file(ns.join("meta.md")).unwrap();
+
+    // Old-title fallback todo beside RECORD.md: also mixed, so an
+    // unchecked old checklist can never read as verified absence.
+    std::fs::write(ns.join("notes.todo.md"), "# [x] work\n\n- [x] Done\n")
+        .unwrap();
+    let shown = nbspec(&fixture, &["display", "status", "add-alpha"]);
+    assert!(!shown.status.success(), "mixed fallback must refuse");
+    let report = format!("{}{}", stdout_of(&shown), stderr_of(&shown));
+    assert!(report.contains("mixed notebook layout"), "{report}");
+    assert!(report.contains("notes.todo.md"), "{report}");
+    std::fs::remove_file(ns.join("notes.todo.md")).unwrap();
+
+    // Preamble before the old title line: byte-level detection
+    // anywhere in the file, not only the first line.
+    std::fs::write(
+        ns.join("preamble.todo.md"),
+        "some preamble\n# [ ] work\n\n- [ ] Task\n",
+    )
+    .unwrap();
+    let shown = display_alpha(&fixture);
+    assert!(shown.contains("preamble.todo.md"), "{shown}");
+    std::fs::remove_file(ns.join("preamble.todo.md")).unwrap();
+
+    // Work title at the future canonical basename: still old
+    // fallback evidence, never canonical tasks content.
+    let tasks_path = ns.join("tasks.todo.md");
+    let original_tasks = std::fs::read(&tasks_path).unwrap();
+    std::fs::write(&tasks_path, b"# [ ] work\n\n- [ ] Task\n").unwrap();
+    let shown = display_alpha(&fixture);
+    assert!(shown.contains("tasks.todo.md"), "{shown}");
+    std::fs::write(&tasks_path, &original_tasks).unwrap();
+
+    // Invalid UTF-8 body with an ASCII work-title line: still
+    // recognizable at the byte level, never verified absence.
+    let mut bytes = b"# [ ] work\n\n- [ ] Task ".to_vec();
+    bytes.push(0xff);
+    bytes.push(b'\n');
+    std::fs::write(ns.join("bad.todo.md"), bytes).unwrap();
+    let shown = display_alpha(&fixture);
+    assert!(shown.contains("bad.todo.md"), "{shown}");
+}
+
+fn display_alpha(fixture: &Fixture) -> String {
+    let shown = nbspec(fixture, &["display", "status", "add-alpha"]);
+    assert!(!shown.status.success(), "mixed layout must refuse");
+    format!("{}{}", stdout_of(&shown), stderr_of(&shown))
 }

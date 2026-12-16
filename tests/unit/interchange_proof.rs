@@ -299,7 +299,7 @@ fn round_trip_dirty_when_source_contains_non_utf8_filename() {
 #[test]
 fn render_export_plan_text_notes_verdict_omission() {
     let plan = nbspec::interchange::ExportPlan {
-        change_id: "add-foo".to_string(),
+        proposal_id: "add-foo".to_string(),
         notebook: "nbspec".to_string(),
         target: Path::new("/tmp/example").to_path_buf(),
         entries: Vec::new(),
@@ -322,7 +322,7 @@ fn execute_export_does_not_write_verdict_files() {
     // plan's entries: even when verdicts exist as `proposal`,
     // `tasks.md`, etc., the plan must not enumerate them.
     let plan = nbspec::interchange::ExportPlan {
-        change_id: "add-foo".to_string(),
+        proposal_id: "add-foo".to_string(),
         notebook: "nbspec".to_string(),
         target: Path::new("/tmp/example").to_path_buf(),
         entries: Vec::new(),

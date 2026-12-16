@@ -140,8 +140,8 @@ fn validation_failure_result(failure: ValidationFailure) -> CallToolResult {
     let mut structured = Map::new();
     structured.insert("valid".to_string(), Value::Bool(false));
     structured.insert(
-        "change_id".to_string(),
-        Value::String(failure.change_id.clone()),
+        "proposal_id".to_string(),
+        Value::String(failure.proposal_id.clone()),
     );
     structured.insert("diagnostics".to_string(), Value::Array(diagnostics));
     text_and_structured(failure.to_string(), structured, true)
@@ -209,10 +209,10 @@ mod tests {
     #[test]
     fn outcome_with_object_payload_carries_structured_content() {
         let outcome = OperationOutcome::new(
-            "created change add-foo",
+            "created proposal add-foo",
             json!({
-                "change_id": "add-foo",
-                "schema": "nbspec-default",
+                "proposal_id": "add-foo",
+                "structure": "nbspec-default",
                 "folder": "proposals/add-foo",
                 "notebook": "nbspec",
             }),
@@ -221,8 +221,8 @@ mod tests {
         assert_eq!(result.is_error, Some(false));
         let structured =
             result.structured_content.expect("structured payload");
-        assert_eq!(structured["change_id"], json!("add-foo"));
-        assert_eq!(structured["schema"], json!("nbspec-default"));
+        assert_eq!(structured["proposal_id"], json!("add-foo"));
+        assert_eq!(structured["structure"], json!("nbspec-default"));
     }
 
     #[test]
@@ -237,7 +237,7 @@ mod tests {
     #[test]
     fn validation_failure_carries_diagnostics_serialized_from_diagnostic() {
         let failure = ValidationFailure {
-            change_id: "add-foo".to_string(),
+            proposal_id: "add-foo".to_string(),
             diagnostics: vec![
                 Diagnostic {
                     note: "proposals/add-foo/proposal.md".to_string(),
@@ -263,7 +263,7 @@ mod tests {
         let structured =
             result.structured_content.expect("structured payload");
         assert_eq!(structured.get("valid"), Some(&json!(false)));
-        assert_eq!(structured.get("change_id"), Some(&json!("add-foo")));
+        assert_eq!(structured.get("proposal_id"), Some(&json!("add-foo")));
         let diagnostics = structured
             .get("diagnostics")
             .and_then(|v| v.as_array())
@@ -300,7 +300,7 @@ mod tests {
     #[test]
     fn validation_failure_text_matches_failure_display() {
         let failure = ValidationFailure {
-            change_id: "add-foo".to_string(),
+            proposal_id: "add-foo".to_string(),
             diagnostics: vec![Diagnostic {
                 note: "proposals/add-foo/proposal.md".to_string(),
                 artifact_id: "proposal".to_string(),
@@ -317,7 +317,7 @@ mod tests {
             .and_then(|c| c.as_text())
             .map(|t| t.text.as_str())
             .expect("text content");
-        assert!(text.starts_with("change add-foo is invalid: 1 violation"));
+        assert!(text.starts_with("proposal add-foo is invalid: 1 violation"));
         assert!(text.contains(
             "proposals/add-foo/proposal.md:3: [proposal] missing H1"
         ));

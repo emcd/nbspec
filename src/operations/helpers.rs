@@ -243,7 +243,7 @@ pub(crate) fn read_work_note(
 }
 
 /// Deterministic work-note capture for the merge work gate: the
-/// scaffolded `work.todo.md` when present, else a unique
+/// scaffolded `tasks.todo.md` when present, else a unique
 /// exact-title `.todo.md` note, with ambiguity and verified
 /// absence kept distinct. Unlike [`read_work_note`] (display's
 /// forgiving reader), inventory/read failures here are hard
@@ -270,7 +270,7 @@ pub(crate) fn capture_work_note(
     // is a hard error in both capture modes: snapshot walks do not
     // register directories, so without this probe the canonical
     // path would read as verified absence.
-    let canonical_path = change_directory.join("work.todo.md");
+    let canonical_path = change_directory.join("tasks.todo.md");
     match std::fs::symlink_metadata(&canonical_path) {
         Ok(metadata)
             if metadata.is_file() && !metadata.file_type().is_symlink() => {},
@@ -279,7 +279,7 @@ pub(crate) fn capture_work_note(
                 path: canonical_path,
                 source: std::io::Error::new(
                     std::io::ErrorKind::InvalidInput,
-                    "canonical work note is not a regular file; refusing",
+                    "canonical tasks note is not a regular file; refusing",
                 ),
             });
         },
@@ -337,7 +337,7 @@ pub(crate) fn capture_work_note(
                         path,
                         source: std::io::Error::new(
                             std::io::ErrorKind::InvalidInput,
-                            "work note is a symlink; refusing",
+                            "tasks note is a symlink; refusing",
                         ),
                     });
                 }
@@ -356,7 +356,7 @@ pub(crate) fn capture_work_note(
         },
     };
     if let Some((relative, bytes)) =
-        inventory.iter().find(|(name, _)| name == "work.todo.md")
+        inventory.iter().find(|(name, _)| name == "tasks.todo.md")
     {
         return Ok(WorkCapture::Captured {
             relative: relative.clone(),
@@ -390,7 +390,7 @@ pub(crate) fn capture_work_note(
 fn is_work_title_bytes(bytes: &[u8]) -> bool {
     bytes.split(|byte| *byte == b'\n').any(|line| {
         let line = line.strip_suffix(b"\r").unwrap_or(line);
-        line == b"# [ ] work" || line == b"# [x] work"
+        line == b"# [ ] tasks" || line == b"# [x] tasks"
     })
 }
 
@@ -403,7 +403,7 @@ pub(crate) fn work_gate_state(capture: &WorkCapture) -> Option<String> {
     match capture {
         WorkCapture::Absent => None,
         WorkCapture::Ambiguous(names) => Some(format!(
-            "ambiguous work note: multiple exact-title candidates ({})",
+            "ambiguous tasks note: multiple exact-title candidates ({})",
             names.join(", ")
         )),
         WorkCapture::Captured { relative, bytes } => {
@@ -411,21 +411,21 @@ pub(crate) fn work_gate_state(capture: &WorkCapture) -> Option<String> {
                 Ok(text) => text,
                 Err(_) => {
                     return Some(format!(
-                        "work note {relative} is not valid UTF-8"
+                        "tasks note {relative} is not valid UTF-8"
                     ));
                 },
             };
             if !text
                 .lines()
-                .any(|line| line == "# [ ] work" || line == "# [x] work")
+                .any(|line| line == "# [ ] tasks" || line == "# [x] tasks")
             {
                 return Some(format!(
-                    "work note {relative} has no work title"
+                    "tasks note {relative} has no tasks title"
                 ));
             }
             match parse_work_note(&text) {
                 Err(error) => {
-                    Some(format!("work note {relative} unparseable: {error}"))
+                    Some(format!("tasks note {relative} unparseable: {error}"))
                 },
                 Ok(checklist) => {
                     let (complete, total) = checklist.progress();
@@ -501,7 +501,7 @@ pub(crate) fn structure_for(
     let configuration =
         crate::configuration::load_configuration(&project_root())?;
     Ok(crate::structures::resolve_structure(
-        Some(&metadata.schema),
+        Some(&metadata.structure),
         &configuration,
     )?)
 }
@@ -511,13 +511,84 @@ pub(crate) fn metadata_summary(
 ) -> String {
     let title = metadata.title.as_deref().unwrap_or("(untitled)");
     format!(
-        "Change: {id}\nTitle: {title}\nStatus: {status}\nStructure: {structure}\nNotebook: {notebook}\nUpdated: {updated}\n",
-        id = metadata.change_id,
+        "Proposal: {id}\nTitle: {title}\nStatus: {status}\nStructure: {structure}\nNotebook: {notebook}\nUpdated: {updated}\n",
+        id = metadata.proposal_id,
         status = metadata.status,
-        structure = metadata.schema,
+        structure = metadata.structure,
         notebook = metadata.notebook,
         updated = metadata.updated_at,
     )
+}
+
+/// Refuses a partially migrated namespace: `RECORD.md`
+/// present alongside any old-layout evidence (`meta.md`,
+/// `work.todo.md`, `proposal.md`, or a root todo note still
+/// titled `work`). Without this, a half-migrated unchecked
+/// `work` checklist could read as verified absence once the
+/// new tasks selector runs. Old layout alone (no `RECORD.md`)
+/// is left to each loader's fail-closed RECORD lookup.
+pub(crate) fn refuse_mixed_layout(
+    change_directory: &std::path::Path,
+) -> Result<(), OperationError> {
+    let Ok(read) = std::fs::read_dir(change_directory) else {
+        return Ok(());
+    };
+    let mut names: Vec<String> = Vec::new();
+    for entry in read.flatten() {
+        names.push(entry.file_name().to_string_lossy().into_owned());
+    }
+    if !names.iter().any(|name| name == "RECORD.md") {
+        return Ok(());
+    }
+    let mut mixture: Vec<String> = Vec::new();
+    for old in ["meta.md", "work.todo.md", "proposal.md"] {
+        if names.iter().any(|name| name == old) {
+            mixture.push(old.to_string());
+        }
+    }
+    // Prior fallback detection at the byte level, mirroring the
+    // baseline gate selector: exact work-title lines anywhere in
+    // the raw bytes (preamble tolerated, invalid UTF-8 elsewhere
+    // still recognizable), with no basename exception — a
+    // work-titled note at the future canonical basename is still
+    // old-layout evidence. Uninspectable noncanonical entries
+    // fail closed as mixture rather than reading as absence; a
+    // non-regular canonical tasks occupant is left to the gate's
+    // own hard error downstream.
+    for name in &names {
+        if !name.ends_with(".todo.md") {
+            continue;
+        }
+        let path = change_directory.join(name);
+        let canonical = name == "tasks.todo.md";
+        let recognizable = match std::fs::symlink_metadata(&path) {
+            Ok(meta) if meta.is_file() && !meta.file_type().is_symlink() => {
+                match std::fs::read(&path) {
+                    Ok(bytes) => {
+                        bytes.split(|byte| *byte == b'\n').any(|line| {
+                            let line =
+                                line.strip_suffix(b"\r").unwrap_or(line);
+                            line == b"# [ ] work" || line == b"# [x] work"
+                        })
+                    },
+                    Err(_) => true,
+                }
+            },
+            Ok(_) => !canonical,
+            Err(_) => !canonical,
+        };
+        if recognizable && !mixture.contains(name) {
+            mixture.push(name.clone());
+        }
+    }
+    if mixture.is_empty() {
+        return Ok(());
+    }
+    Err(OperationError::InvalidArgument(format!(
+        "mixed notebook layout in {}: RECORD.md present alongside          old-layout {}; complete the migration before proceeding",
+        change_directory.display(),
+        mixture.join(", ")
+    )))
 }
 
 pub(crate) async fn load_metadata(
@@ -526,6 +597,9 @@ pub(crate) async fn load_metadata(
     notebook: Option<&str>,
 ) -> Result<crate::changes::ChangeMetadata, OperationError> {
     use crate::changes::{META_NOTE, parse_meta_note};
+    let change_directory =
+        client.show_notebook_path(notebook).await?.join(folder);
+    refuse_mixed_layout(&change_directory)?;
     let show = client
         .show_note(&format!("{folder}/{META_NOTE}.md"), notebook)
         .await?;

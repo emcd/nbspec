@@ -523,7 +523,7 @@ pub struct AppliedSection {
 pub fn complete_change_diff(
     documents: &[RenderedDocument],
     project_root: &Path,
-    change_id: &str,
+    proposal_id: &str,
     tasks_content: Option<&str>,
     applied: &std::collections::HashMap<String, Option<AppliedSection>>,
 ) -> Result<String, RenderError> {
@@ -569,7 +569,10 @@ pub fn complete_change_diff(
                 });
             },
             None => sections.push(EmittedSection {
-                path: format!("proposals/{change_id}/{}", document.tree_path),
+                path: format!(
+                    "proposals/{proposal_id}/{}",
+                    document.tree_path
+                ),
                 old: None,
                 new_content: document.content.clone(),
                 source: document.source_note.clone(),
@@ -578,10 +581,10 @@ pub fn complete_change_diff(
     }
     if let Some(tasks) = tasks_content {
         sections.push(EmittedSection {
-            path: format!("proposals/{change_id}/tasks.md"),
+            path: format!("proposals/{proposal_id}/tasks.md"),
             old: None,
             new_content: tasks.to_string(),
-            source: format!("proposals/{change_id}/work.todo.md"),
+            source: format!("proposals/{proposal_id}/tasks.todo.md"),
         });
     }
     check_emitted_collisions(&sections)?;

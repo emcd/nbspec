@@ -179,14 +179,14 @@ async fn validate_notebook_exists(
 
 #[tool_router]
 impl McpServer {
-    /// Creates a change namespace in the project notebook (CLI:
+    /// Creates a proposal namespace in the project notebook (CLI:
     /// `nbspec create`).
     #[tool(
         name = "create",
-        description = "Creates a change namespace in the project notebook. \
+        description = "Creates a proposal namespace in the project notebook. \
                        Maps to the `nbspec create` CLI verb. Scaffolds \
-                       proposals/<change-id>/ with a populated meta note, a \
-                       work todo note, artifact notes, and artifact \
+                       proposals/<proposal-id>/ with a populated RECORD note, a \
+                       tasks todo note, artifact notes, and artifact \
                        subfolders per the resolved structure. Writes nothing \
                        to the repository working tree."
     )]
@@ -198,20 +198,20 @@ impl McpServer {
         let output = crate::operations::create(
             &self.context.client,
             Some(&self.context.notebook),
-            &args.change_id,
+            &args.proposal_id,
             args.title.as_deref(),
         )
         .await;
         operation_result(output)
     }
 
-    /// Displays a change through one of two views (CLI:
+    /// Displays a proposal through one of two views (CLI:
     /// `nbspec display status|instructions`).
     #[tool(
         name = "display",
-        description = "Displays a change. view=status (default) reports \
-                       the meta summary, artifact readiness against the \
-                       structure requires graph, work todo progress, and \
+        description = "Displays a proposal. view=status (default) reports \
+                       the RECORD summary, artifact readiness against the \
+                       structure requires graph, tasks progress, and \
                        drift; include_contents=true also includes artifact \
                        note contents and folder listings. \
                        view=instructions requires part_id (a proposal-part \
@@ -251,7 +251,7 @@ impl McpServer {
                             crate::operations::display_status(
                                 &self.context.client,
                                 Some(&self.context.notebook),
-                                &args.change_id,
+                                &args.proposal_id,
                                 false,
                             )
                             .await
@@ -263,7 +263,7 @@ impl McpServer {
                             crate::operations::display_status(
                                 &self.context.client,
                                 Some(&self.context.notebook),
-                                &args.change_id,
+                                &args.proposal_id,
                                 include_contents,
                             )
                             .await
@@ -288,7 +288,7 @@ impl McpServer {
                             crate::operations::display_instructions(
                                 &self.context.client,
                                 Some(&self.context.notebook),
-                                &args.change_id,
+                                &args.proposal_id,
                                 part_id,
                             )
                             .await
@@ -305,14 +305,14 @@ impl McpServer {
     #[tool(
         name = "validate",
         description = "Validates against the OpenSpec grammar and \
-                       structure. target=proposal (requires change_id) \
-                       validates one change; target=proposals sweeps every \
-                       change namespace; target=artifacts sweeps durable \
+                       structure. target=proposal (requires proposal_id) \
+                       validates one proposal; target=proposals sweeps every \
+                       proposal namespace; target=artifacts sweeps durable \
                        documents at the configured structure locations; \
-                       target omitted with no change_id sweeps both. \
+                       target omitted with no proposal_id sweeps both. \
                        Maps to the `nbspec validate` CLI verb. Returns \
                        text plus structured data on both paths: single \
-                       validation carries valid/change_id/diagnostics; \
+                       validation carries valid/proposal_id/diagnostics; \
                        sweeps carry scope/total/passed/failed/results. \
                        Use this to dry-run changes before render or merge."
     )]
@@ -322,15 +322,15 @@ impl McpServer {
     ) -> Result<CallToolResult, McpError> {
         let _dispatch = self.context.dispatch.lock().await;
         // Presence matrix (see Supplied): omitted target with an
-        // omitted change_id sweeps both collections; a supplied
-        // change_id requires target proposal; explicit nulls
+        // omitted proposal_id sweeps both collections; a supplied
+        // proposal_id requires target proposal; explicit nulls
         // refuse as untyped.
         let invalid = |message: &str| {
             Err(crate::operations::OperationError::InvalidArgument(
                 message.to_string(),
             ))
         };
-        let output = match (&args.target, &args.change_id) {
+        let output = match (&args.target, &args.proposal_id) {
             (Supplied::Absent, Supplied::Absent) => {
                 crate::operations::validate_all(
                     &self.context.client,
@@ -339,9 +339,9 @@ impl McpServer {
                 .await
             },
             (Supplied::Absent, _) => invalid(
-                "change_id requires target proposal; use \
-                 {\"target\": \"proposal\", \"change_id\": ...} to \
-                 validate one change",
+                "proposal_id requires target proposal; use \
+                 {\"target\": \"proposal\", \"proposal_id\": ...} to \
+                 validate one proposal",
             ),
             (Supplied::Null, _) => invalid(
                 "target must be proposal, proposals, or artifacts when supplied",
@@ -349,9 +349,9 @@ impl McpServer {
             (
                 Supplied::Value(ValidateTargetArg::Proposal),
                 Supplied::Absent,
-            ) => invalid("target proposal requires change_id"),
+            ) => invalid("target proposal requires proposal_id"),
             (Supplied::Value(ValidateTargetArg::Proposal), Supplied::Null) => {
-                invalid("change_id must be a string when supplied")
+                invalid("proposal_id must be a string when supplied")
             },
             (
                 Supplied::Value(ValidateTargetArg::Proposal),
@@ -385,17 +385,17 @@ impl McpServer {
                 .await
             },
             (Supplied::Value(_), _) => {
-                invalid("change_id is only accepted with target proposal")
+                invalid("proposal_id is only accepted with target proposal")
             },
         };
         validation_result(output)
     }
 
-    /// Renders a change to a scratch workspace for review (CLI:
+    /// Renders a proposal to a scratch workspace for review (CLI:
     /// `nbspec render [--diff]`).
     #[tool(
         name = "render",
-        description = "Renders a change to a scratch workspace for review. \
+        description = "Renders a proposal to a scratch workspace for review. \
                        Maps to the `nbspec render` CLI verb. The diff=true \
                        parameter emits one complete-change unified diff \
                        (every rendered document, plus synthesized tasks; \
@@ -413,19 +413,19 @@ impl McpServer {
         let output = crate::operations::render(
             &self.context.client,
             Some(&self.context.notebook),
-            &args.change_id,
+            &args.proposal_id,
             args.diff,
         )
         .await;
         operation_result(output)
     }
 
-    /// Transfers a change's durable artifacts into the repository
+    /// Transfers a proposal's durable artifacts into the repository
     /// (CLI: `nbspec merge [--force] [--strict]`). This is the only nbspec
     /// operation that writes to the repository.
     #[tool(
         name = "merge",
-        description = "Transfers a change's durable artifacts into the \
+        description = "Transfers a proposal's durable artifacts into the \
                        repository. Maps to the `nbspec merge` CLI verb. \
                        This is the only nbspec operation that writes to \
                        the repository working tree. Documents carrying \
@@ -462,7 +462,7 @@ impl McpServer {
         let output = crate::operations::merge(
             &self.context.client,
             Some(&self.context.notebook),
-            &args.change_id,
+            &args.proposal_id,
             args.force,
             args.strict,
         )
@@ -470,16 +470,16 @@ impl McpServer {
         operation_result(output)
     }
 
-    /// Records a review verdict binding the change's current content
+    /// Records a review verdict binding the proposal's current content
     /// (CLI: `nbspec review`).
     #[tool(
         name = "review",
-        description = "Records a review verdict binding the change's \
+        description = "Records a review verdict binding the proposal's \
                        current rendered content. Maps to the `nbspec \
                        review` CLI verb. The verdict binds the aggregate \
                        content hash of the full rendered artifact set; \
                        any subsequent edit stales it. Each verdict is \
-                       one immutable note under the change's verdicts/ \
+                       one immutable note under the proposal's verdicts/ \
                        subfolder; recording never modifies existing \
                        verdicts and never transitions change lifecycle. A \
                        revise verdict REQUIRES a comment naming the \
@@ -494,7 +494,7 @@ impl McpServer {
         let output = crate::operations::review(
             &self.context.client,
             Some(&self.context.notebook),
-            &args.change_id,
+            &args.proposal_id,
             &args.gate,
             args.verdict,
             args.reviewer.as_deref(),
@@ -504,10 +504,10 @@ impl McpServer {
         operation_result(output)
     }
 
-    /// Brings a filesystem OpenSpec-style change tree into the
+    /// Brings a filesystem OpenSpec-style proposal tree into the
     /// notebook-resident model (CLI: `nbspec import <root>`).
     ///
-    /// Detects active change trees and legacy archive trees under
+    /// Detects active proposal trees and legacy archive trees under
     /// `root`. Active trees are emitted with a `paused` status:
     /// the v0.3.0 execute arm is a no-op that leaves the source
     /// filesystem tree untouched, pending an NbApi 0.3 notebook
@@ -518,9 +518,9 @@ impl McpServer {
     /// write.
     #[tool(
         name = "import",
-        description = "Brings a filesystem OpenSpec-style change tree \
+        description = "Brings a filesystem OpenSpec-style proposal tree \
                        into the notebook-resident model. Maps to the \
-                       `nbspec import` CLI verb. Active change trees \
+                       `nbspec import` CLI verb. Active proposal trees \
                        are detected and emitted with a `paused` \
                        status — v0.3.0 does not mutate the notebook \
                        for active trees (the source is left \
@@ -552,7 +552,7 @@ impl McpServer {
         operation_result(output)
     }
 
-    /// Writes a notebook change back out as a filesystem OpenSpec
+    /// Writes a notebook proposal back out as a filesystem OpenSpec
     /// tree (CLI: `nbspec export <change-id> <target>`).
     ///
     /// Inverse of `import`: notebook `proposal`, `specifications/`,
@@ -562,7 +562,7 @@ impl McpServer {
     /// `<target>/<change-id>/` tree unless `overwrite=true`.
     #[tool(
         name = "export",
-        description = "Writes a notebook change back out as a \
+        description = "Writes a notebook proposal back out as a \
                        filesystem OpenSpec tree. Maps to the `nbspec \
                        export` CLI verb. Inverse of `import`: \
                        notebook notes become a filesystem tree, and \
@@ -581,7 +581,7 @@ impl McpServer {
         let output = crate::interchange::export(
             &self.context.client,
             Some(&self.context.notebook),
-            &args.change_id,
+            &args.proposal_id,
             &args.target,
             crate::interchange::ExportOptions {
                 dry_run: args.dry_run,
@@ -606,8 +606,8 @@ impl rmcp::ServerHandler for McpServer {
              lifetime; per-call notebook overrides are not honored. \
              `render` and `merge` mutate the scratch workspace and \
              the repository working tree respectively; `import` and \
-             `export` perform filesystem ↔ notebook change \
-             interchange. Use `validate` to dry-run a change before \
+             `export` perform filesystem ↔ notebook proposal \
+             interchange. Use `validate` to dry-run a proposal before \
              either, and `review` to record the content-bound \
              verdict that merge's review gate requires.",
             )

@@ -15,7 +15,7 @@ pub const HEADER_PREFIX: &str = "<!-- nbspec:";
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Provenance {
     /// Generating change identifier.
-    pub change_id: String,
+    pub proposal_id: String,
     /// Source notebook name.
     pub notebook: String,
     /// Notebook-relative source note file.
@@ -35,23 +35,23 @@ pub fn render_header(provenance: &Provenance) -> String {
     format!(
         "{HEADER_PREFIX} change={change} notebook={notebook} note={note} \
          hash=sha256:{hash} -->",
-        change = provenance.change_id,
+        change = provenance.proposal_id,
         notebook = provenance.notebook,
         note = provenance.note,
         hash = provenance.hash,
     )
 }
 
-/// Stamps a document body with a provenance header for `change_id`,
+/// Stamps a document body with a provenance header for `proposal_id`,
 /// hashing the body as given.
 pub fn stamp(
     body: &str,
-    change_id: &str,
+    proposal_id: &str,
     notebook: &str,
     note: &str,
 ) -> String {
     let provenance = Provenance {
-        change_id: change_id.to_string(),
+        proposal_id: proposal_id.to_string(),
         notebook: notebook.to_string(),
         note: note.to_string(),
         hash: content_hash(body),
@@ -84,14 +84,14 @@ fn parse_header(line: &str) -> Option<Provenance> {
         .trim_end()
         .strip_prefix(HEADER_PREFIX)?
         .strip_suffix("-->")?;
-    let mut change_id = None;
+    let mut proposal_id = None;
     let mut notebook = None;
     let mut note = None;
     let mut hash = None;
     for token in inner.split_whitespace() {
         let (key, value) = token.split_once('=')?;
         match key {
-            "change" => change_id = Some(value.to_string()),
+            "change" => proposal_id = Some(value.to_string()),
             "notebook" => notebook = Some(value.to_string()),
             "note" => note = Some(value.to_string()),
             "hash" => hash = Some(value.strip_prefix("sha256:")?.to_string()),
@@ -99,7 +99,7 @@ fn parse_header(line: &str) -> Option<Provenance> {
         }
     }
     Some(Provenance {
-        change_id: change_id?,
+        proposal_id: proposal_id?,
         notebook: notebook?,
         note: note?,
         hash: hash?,

@@ -106,11 +106,11 @@ pub fn commit_archive_staging(
 /// multi-entry atomicity should use `stage_archive_file` and
 /// `commit_archive_staging` directly.
 pub fn write_archive_file(
-    change_id: &str,
+    proposal_id: &str,
     target: &Path,
     bytes: &[u8],
 ) -> Result<(), crate::operations::OperationError> {
-    let staging = stage_archive_file(change_id, target, bytes)?;
+    let staging = stage_archive_file(proposal_id, target, bytes)?;
     commit_archive_staging(staging)
 }
 
@@ -118,10 +118,10 @@ pub fn write_archive_file(
 /// tree and records that the archive came from a legacy opsx layout
 /// rather than a notebook-resident change. Stored as JSON inside
 /// the archive under `<change-id>/meta.json`.
-fn render_archive_meta(change_id: &str, source_root: &Path) -> Vec<u8> {
+fn render_archive_meta(proposal_id: &str, source_root: &Path) -> Vec<u8> {
     use serde_json::json;
     let payload = json!({
-        "change_id": change_id,
+        "proposal_id": proposal_id,
         "migrated": true,
         "source_path": source_root.display().to_string(),
         "kind": "legacy-archive",
@@ -352,7 +352,7 @@ pub fn import_archive_tree(
     tree: &ArchiveTree,
 ) -> Result<Vec<u8>, InterchangeError> {
     let mut entries = collect_archive_entries(tree)?;
-    let meta = render_archive_meta(&tree.change_id, &tree.root);
+    let meta = render_archive_meta(&tree.proposal_id, &tree.root);
     entries.push(ArchiveEntry {
         path: PathBuf::from("meta.json"),
         content: meta,
@@ -364,7 +364,7 @@ pub fn import_archive_tree(
     let prefixed: Vec<ArchiveEntry> = entries
         .into_iter()
         .map(|mut entry| {
-            let mut new_path = PathBuf::from(&tree.change_id);
+            let mut new_path = PathBuf::from(&tree.proposal_id);
             new_path.push(entry.path);
             entry.path = new_path;
             entry
@@ -394,15 +394,15 @@ pub fn import_archive_tree(
 ///
 /// R2'''''/ F7 third re-review 2026-07-25: the source change
 /// root is now passed directly (rather than reconstructed as
-/// `<source_root>/<change_id>/`). The quarantine is a renamed
-/// sibling that no longer contains a `<change_id>/`
+/// `<source_root>/<proposal_id>/`). The quarantine is a renamed
+/// sibling that no longer contains a `<proposal_id>/`
 /// subdirectory, so the previous reconstruction was reading the
 /// wrong path and any clean archive quarantine could not pass.
 /// The empty-dir validation is re-run on the exact quarantine;
 /// the build-time check at the original source no longer
 /// covers state changes between build and proof.
 pub fn archive_fidelity_proof(
-    change_id: &str,
+    proposal_id: &str,
     source_change_root: &Path,
     archive_path: &Path,
 ) -> Result<(), InterchangeError> {
@@ -417,10 +417,10 @@ pub fn archive_fidelity_proof(
         .map(|duration| duration.as_nanos())
         .unwrap_or(0);
     let scratch = std::env::temp_dir().join(format!(
-        "nbspec-archive-fidelity-{change_id}-{}-{nanos}",
+        "nbspec-archive-fidelity-{proposal_id}-{}-{nanos}",
         std::process::id()
     ));
-    let extract_root = scratch.join(change_id);
+    let extract_root = scratch.join(proposal_id);
     if let Err(error) = std::fs::create_dir_all(&scratch) {
         return Err(InterchangeError::SourceRead {
             path: scratch.clone(),
@@ -430,11 +430,11 @@ pub fn archive_fidelity_proof(
     if let Err(error) = crate::archives::extract_archive(
         &archive_bytes,
         &extract_root,
-        Some(&format!("{change_id}/tree/")),
+        Some(&format!("{proposal_id}/tree/")),
     ) {
         let _ = std::fs::remove_dir_all(&scratch);
         return Err(InterchangeError::ArchiveFidelity {
-            change_id: change_id.to_string(),
+            proposal_id: proposal_id.to_string(),
             divergences: vec![format!(
                 "cannot extract persisted archive: {error}"
             )],
@@ -448,7 +448,7 @@ pub fn archive_fidelity_proof(
     if let Err(error) = refuse_empty_directories(source_change_root) {
         let _ = std::fs::remove_dir_all(&scratch);
         return Err(InterchangeError::ArchiveFidelity {
-            change_id: change_id.to_string(),
+            proposal_id: proposal_id.to_string(),
             divergences: vec![format!(
                 "source rejected at proof time: {error}"
             )],
@@ -501,7 +501,7 @@ pub fn archive_fidelity_proof(
     }
     if !divergences.is_empty() {
         return Err(InterchangeError::ArchiveFidelity {
-            change_id: change_id.to_string(),
+            proposal_id: proposal_id.to_string(),
             divergences,
         });
     }

@@ -164,9 +164,9 @@ impl std::fmt::Display for RefusalReason {
                 "an unmanaged file occupies the target (no nbspec \
                  provenance); rerun with --force to overwrite"
             ),
-            RefusalReason::ForeignDrifted(change_id) => write!(
+            RefusalReason::ForeignDrifted(proposal_id) => write!(
                 formatter,
-                "owned by change {change_id} and drifted from its recorded \
+                "owned by change {proposal_id} and drifted from its recorded \
                  provenance; rerun with --force to take over"
             ),
             RefusalReason::NonFileTarget => write!(

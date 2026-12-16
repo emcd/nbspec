@@ -61,7 +61,7 @@ fn detects_active_tree_with_proposal_md() {
     assert_eq!(detected.len(), 1);
     match &detected[0] {
         DetectedTree::Active(tree) => {
-            assert_eq!(tree.change_id, "add-foo");
+            assert_eq!(tree.proposal_id, "add-foo");
             assert!(tree.root.ends_with("add-foo"));
         },
         other => panic!("expected Active, got {other:?}"),
@@ -99,7 +99,7 @@ fn detects_archive_tree_under_openspec_changes_archive() {
     assert_eq!(detected.len(), 1);
     match &detected[0] {
         DetectedTree::Archive(tree) => {
-            assert_eq!(tree.change_id, "legacy-feature");
+            assert_eq!(tree.proposal_id, "legacy-feature");
             assert!(tree.root.ends_with("legacy-feature"));
         },
         other => panic!("expected Archive, got {other:?}"),
@@ -122,8 +122,8 @@ fn detects_active_and_archive_trees_in_one_pass() {
     let ids: Vec<&str> = detected
         .iter()
         .map(|tree| match tree {
-            DetectedTree::Active(t) => t.change_id.as_str(),
-            DetectedTree::Archive(t) => t.change_id.as_str(),
+            DetectedTree::Active(t) => t.proposal_id.as_str(),
+            DetectedTree::Archive(t) => t.proposal_id.as_str(),
         })
         .collect();
     assert_eq!(ids, vec!["add-bar", "add-foo", "legacy-feature"]);

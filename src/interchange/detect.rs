@@ -54,7 +54,7 @@ pub struct ActiveTree {
     /// `<root>/<change-id>` — absolute path to the change folder.
     pub root: PathBuf,
     /// Change identifier (the `<change-id>` folder name).
-    pub change_id: String,
+    pub proposal_id: String,
 }
 
 /// A detected legacy archive tree at
@@ -65,7 +65,7 @@ pub struct ArchiveTree {
     /// to the legacy archive folder.
     pub root: PathBuf,
     /// Change identifier (the `<change-id>` folder name).
-    pub change_id: String,
+    pub proposal_id: String,
 }
 
 /// Atomically renames `src` to `dst` without replacing an
@@ -254,12 +254,12 @@ pub fn detect_trees(root: &Path) -> Vec<DetectedTree> {
 
     trees.sort_by(|left, right| {
         let left_id = match left {
-            DetectedTree::Active(tree) => &tree.change_id,
-            DetectedTree::Archive(tree) => &tree.change_id,
+            DetectedTree::Active(tree) => &tree.proposal_id,
+            DetectedTree::Archive(tree) => &tree.proposal_id,
         };
         let right_id = match right {
-            DetectedTree::Active(tree) => &tree.change_id,
-            DetectedTree::Archive(tree) => &tree.change_id,
+            DetectedTree::Active(tree) => &tree.proposal_id,
+            DetectedTree::Archive(tree) => &tree.proposal_id,
         };
         left_id.cmp(right_id)
     });
@@ -292,7 +292,7 @@ fn detect_archive_trees(openspec_root: &Path) -> Vec<DetectedTree> {
         }
         trees.push(DetectedTree::Archive(ArchiveTree {
             root: path,
-            change_id: name,
+            proposal_id: name,
         }));
     }
     trees
@@ -314,6 +314,6 @@ fn detect_active_tree(folder: &Path, name: &str) -> Option<ActiveTree> {
     }
     Some(ActiveTree {
         root: folder.to_path_buf(),
-        change_id: name.to_string(),
+        proposal_id: name.to_string(),
     })
 }

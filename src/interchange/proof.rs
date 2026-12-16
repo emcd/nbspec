@@ -34,10 +34,10 @@ use crate::interchange::plan::RoundTripProof;
 ///
 /// R7''' / F7 second re-review 2026-07-25: the proof now takes
 /// the source change root and scratch change root directly,
-/// rather than deriving them from `<root>/<change_id>/`. This
+/// rather than deriving them from `<root>/<proposal_id>/`. This
 /// lets the caller point the proof at a quarantined snapshot
 /// (which is renamed to a sibling path that no longer contains
-/// a `<change_id>/` subdirectory) without restructuring the
+/// a `<proposal_id>/` subdirectory) without restructuring the
 /// quarantine layout.
 pub fn round_trip_proof(
     imported_change_id: &str,

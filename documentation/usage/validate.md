@@ -35,6 +35,6 @@ removed when the target subcommands landed; there is no
 compatibility path.
 
 MCP: the `validate` tool takes `target` (`proposal`,
-`proposals`, `artifacts`; omitted with no `change_id` sweeps
-both) and `change_id` (required with `target=proposal`, refused
+`proposals`, `artifacts`; omitted with no `proposal_id` sweeps
+both) and `proposal_id` (required with `target=proposal`, refused
 otherwise, including explicit nulls).

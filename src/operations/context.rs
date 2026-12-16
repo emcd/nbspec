@@ -37,13 +37,13 @@ pub(crate) struct ChangeContext {
 pub(crate) async fn load_change_context(
     client: &nb_api::NbClient,
     notebook: Option<&str>,
-    change_id: &str,
+    proposal_id: &str,
 ) -> Result<ChangeContext, OperationError> {
-    validate_change_id(change_id)?;
+    validate_change_id(proposal_id)?;
     let notebook_name = resolve_notebook_name(notebook)?;
     let root = project_root();
     let configuration = load_configuration(&root)?;
-    let folder = change_folder(change_id);
+    let folder = change_folder(proposal_id);
     let change_directory = client
         .show_notebook_path(Some(notebook_name.as_str()))
         .await?
@@ -51,15 +51,17 @@ pub(crate) async fn load_change_context(
     if !change_directory.is_dir() {
         return Err(OperationError::ChangeNotFound {
             notebook: notebook_name,
-            change_id: change_id.to_string(),
+            proposal_id: proposal_id.to_string(),
         });
     }
+    super::helpers::refuse_mixed_layout(&change_directory)?;
     let metadata = read_metadata(&change_directory)?;
     // Structures own the live workflow: the selected structure is
     // resolved from actual metadata and configuration (persisted
     // `nbspec-default` names resolve to the embedded default; unknown
     // names refuse), and rendering plans from its bindings directly.
-    let structure = resolve_structure(Some(&metadata.schema), &configuration)?;
+    let structure =
+        resolve_structure(Some(&metadata.structure), &configuration)?;
     let documents = render_documents(&change_directory, &folder, &structure)?;
     Ok(ChangeContext {
         notebook_name,
@@ -111,7 +113,7 @@ pub(crate) fn read_metadata(
 pub(crate) fn render_destination(
     configuration: &Configuration,
     notebook_name: &str,
-    change_id: &str,
+    proposal_id: &str,
 ) -> PathBuf {
     use approots::{DirectoryClass, platform_root};
     /// Render segment beneath the platform cache root. Matches the
@@ -129,5 +131,5 @@ pub(crate) fn render_destination(
                 PathBuf::from(".auxiliary/temporary/nbspec/renders")
             })
     });
-    base.join(notebook_name).join(change_id)
+    base.join(notebook_name).join(proposal_id)
 }

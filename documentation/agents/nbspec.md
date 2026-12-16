@@ -65,7 +65,7 @@ this file is the procedure reference, not the implementation.
 - **`work` tasks are updated as implementation progresses.** The
   work note is the live execution record. Mark each task `[x]`
   as it completes, not all at once at the end. Reviewers and the
-  operator use `nbspec display status <change-id>` to check progress
+  operator use `nbspec display status <proposal-id>` to check progress
   during review; tasks not marked are tasks not done.
 
 - **`nbspec merge` runs only after a fresh implementation review
@@ -94,15 +94,15 @@ this file is the procedure reference, not the implementation.
 
 ## CLI surface
 
-- `nbspec create <change-id>` — scaffold a notebook change namespace.
+- `nbspec create <proposal-id>` — scaffold a notebook change namespace.
 - `nbspec display status [--include-contents] <proposal-id>` — show
   change state and artifacts; `nbspec display instructions
   <proposal-id> <proposal-part-class-id>` — print the authoring
   instruction for one proposal part.
-- `nbspec merge <change-id>` — transfer durable documents with
+- `nbspec merge <proposal-id>` — transfer durable documents with
   provenance and drift protection.
-- `nbspec render <change-id>` — deterministic scratch-tree render.
-- `nbspec review <change-id>` — record a verdict against a rendered set.
+- `nbspec render <proposal-id>` — deterministic scratch-tree render.
+- `nbspec review <proposal-id>` — record a verdict against a rendered set.
 - `nbspec validate proposal <proposal-id>` — OpenSpec grammar
   validation for one change with note-level diagnostics;
   `validate proposals` sweeps every change, `validate artifacts`
@@ -113,9 +113,9 @@ this file is the procedure reference, not the implementation.
   v0.3.0 execute arm is a no-op that leaves the source
   filesystem tree untouched, pending an NbApi 0.3 notebook
   transaction/checkpoint primitive. Legacy archive trees become
-  deterministic `documentation/archives/<change-id>.tar.zst`
+  deterministic `documentation/archives/<proposal-id>.tar.zst`
   archives (the v0.3.0 default write path).
-- `nbspec export <change-id> <path>` (v0.3.0) — notebook →
+- `nbspec export <proposal-id> <path>` (v0.3.0) — notebook →
   filesystem change interchange.
 - `nbspec serve mcp` — start the MCP server (one tool per CLI verb).
 
@@ -134,11 +134,19 @@ Terms differ between OpenSpec and nbspec; map them deliberately:
 | OpenSpec | Nbspec |
 |---|---|
 | change (whole proposal folder) | proposal — the collection under `proposals/<proposal-id>/` |
-| proposal (the `proposal.md` document) | summary — the introduction part (class-id `proposal` in the default structure, file `proposal.md` until the tracked rename) |
+| proposal (the `proposal.md` document) | summary — the introduction part (class-id `summary` in the default structure, file `summary.md`) |
 | artifact | proposal part when authoring (what you write in the notebook); artifact when durable (the repository document class it pairs with) |
 | delta spec / delta | change entry — the differential specifications note applying operations to one durable document |
 | schema | structure |
-| tasks.md | work todo note (`work.todo.md`) |
+| tasks.md | tasks todo note (`tasks.todo.md`) |
+
+Existing namespaces migrate mechanically: rename `meta.md`
+to `RECORD.md` (JSON keys `proposal_id`, `record_version`,
+`structure`), `proposal.md` to `summary.md`, and
+`work.todo.md` to `tasks.todo.md` (title `tasks`), resolving
+the prior effective checklist first; mixed layouts refuse
+at load. Published archives keep their historical formats
+for retired lookup.
 
 Two kinds of template also differ: a **location template** is an
 interpolant-bearing path pattern in a storage location
@@ -168,11 +176,11 @@ templates ship none today; location templates derive all layout.
 
 ## Authoring workflow
 
-Treat Nbspec proposals like code: `nbspec display status <change-id>`
+Treat Nbspec proposals like code: `nbspec display status <proposal-id>`
 is the review surface (notebook content with state, work progress, and
 per-artifact readiness). For filesystem-tooling reviewers,
-`nbspec render <change-id>` emits a deterministic scratch tree and
-`nbspec render <change-id> --diff` emits a complete change diff
+`nbspec render <proposal-id>` emits a deterministic scratch tree and
+`nbspec render <proposal-id> --diff` emits a complete proposal diff
 without writing a scratch tree — it includes proposal content and
 synthesized work tasks when present, and native differential parts
 show the applied result (operations applied in memory; parts

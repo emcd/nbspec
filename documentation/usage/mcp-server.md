@@ -41,8 +41,8 @@ etc.) by adding an entry to its `mcpServers` configuration:
 ```
 
 The `validate` tool returns text plus structured diagnostics: on
-success, `{ valid: true, change_id, documents_checked, structure }`;
-on failure, `{ valid: false, change_id, diagnostics: [...] }` where
+success, `{ valid: true, proposal_id, documents_checked, structure }`;
+on failure, `{ valid: false, proposal_id, diagnostics: [...] }` where
 each entry carries `note`, `artifact_id`, `line` (nullable), and
 `message`. Clients branch on the structured payload; agents that
 prefer text can still scrape the conventional

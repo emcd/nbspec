@@ -60,11 +60,14 @@ pub(crate) const META_TAG: &str = "nbspec";
 /// Errors from nbspec core operations.
 #[derive(Debug, Error)]
 pub enum OperationError {
-    #[error("change already exists: {0}")]
+    #[error("proposal already exists: {0}")]
     AlreadyExists(String),
 
-    #[error("change not found in notebook {notebook}: {change_id}")]
-    ChangeNotFound { notebook: String, change_id: String },
+    #[error("proposal not found in notebook {notebook}: {proposal_id}")]
+    ChangeNotFound {
+        notebook: String,
+        proposal_id: String,
+    },
 
     #[error("cannot read note file {path}: {source}")]
     NoteRead {
