@@ -177,7 +177,7 @@ async fn mcp_server_drives_change_lifecycle() {
     let invalid = harness
         .call_tool(
             "validate",
-            json!({"change_id": CHANGE_ID})
+            json!({"change_id": CHANGE_ID, "target": "proposal"})
                 .as_object()
                 .cloned()
                 .expect("validate args object"),
@@ -224,7 +224,7 @@ async fn mcp_server_drives_change_lifecycle() {
     let valid = harness
         .call_tool(
             "validate",
-            json!({"change_id": CHANGE_ID})
+            json!({"change_id": CHANGE_ID, "target": "proposal"})
                 .as_object()
                 .cloned()
                 .expect("validate args object"),

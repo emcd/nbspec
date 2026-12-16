@@ -19,7 +19,7 @@ use rmcp::model::{CallToolResult, ContentBlock};
 use serde_json::{Map, Value};
 
 use crate::operations::{OperationError, OperationOutcome};
-use crate::validation::ValidationFailure;
+use crate::validation::{BulkValidationFailure, ValidationFailure};
 
 /// Maps a non-validation operation outcome to a tool result with text
 /// plus the structured payload the operation produced. `validate`
@@ -105,6 +105,9 @@ pub fn validation_result(
         Err(OperationError::Invalid(failure)) => {
             Ok(validation_failure_result(failure))
         },
+        Err(OperationError::BulkInvalid(failure)) => {
+            Ok(bulk_failure_result(&failure))
+        },
         Err(error) => Ok(tool_error(error.to_string())),
     }
 }
@@ -142,6 +145,22 @@ fn validation_failure_result(failure: ValidationFailure) -> CallToolResult {
     );
     structured.insert("diagnostics".to_string(), Value::Array(diagnostics));
     text_and_structured(failure.to_string(), structured, true)
+}
+
+/// Wraps a bulk validation failure as a tool-level result: the
+/// totals-first report text plus the sweep structured payload
+/// (counts and per-item results with diagnostics).
+fn bulk_failure_result(failure: &BulkValidationFailure) -> CallToolResult {
+    let structured = failure.structured();
+    let object = match structured {
+        Value::Object(map) => map,
+        other => {
+            let mut map = Map::new();
+            map.insert("value".to_string(), other);
+            map
+        },
+    };
+    text_and_structured(failure.report(), object, true)
 }
 
 fn text_and_structured(

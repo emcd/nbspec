@@ -302,6 +302,41 @@ pub fn has_requirements_section(content: &str) -> bool {
         })
 }
 
+/// Reports whether content carries the normalized durable
+/// container: a `## Requirements` section (exact title,
+/// case-insensitive). Repeated containers all count, matching
+/// `parse_target_blocks` merge semantics.
+pub fn has_exact_requirements_section(content: &str) -> bool {
+    let normalized = normalize_line_endings(content);
+    let lines: Vec<&str> = normalized.split('\n').collect();
+    let mask = mask_fenced_lines(&lines);
+    split_top_level_sections(&lines, &mask)
+        .iter()
+        .any(|section| section.title_lowercase == "requirements")
+}
+
+/// Parses every requirement block under every normalized
+/// `## Requirements` container, in source order. Repeated
+/// containers contribute all their blocks, matching
+/// `parse_target_blocks`.
+pub fn parse_requirements_container(content: &str) -> Vec<Requirement> {
+    let normalized = normalize_line_endings(content);
+    let lines: Vec<&str> = normalized.split('\n').collect();
+    let mask = mask_fenced_lines(&lines);
+    let mut requirements = Vec::new();
+    for section in split_top_level_sections(&lines, &mask) {
+        if section.title_lowercase == "requirements" {
+            requirements.extend(parse_requirement_blocks(
+                &lines,
+                &mask,
+                section.body_start,
+                section.body_end,
+            ));
+        }
+    }
+    requirements
+}
+
 /// Presence of each delta section, independent of section content.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct SectionPresence {

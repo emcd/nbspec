@@ -156,11 +156,33 @@ where
     }
 }
 
+/// Validate target selector for the MCP `validate` tool.
+/// Mirrors the CLI `nbspec validate` subcommands; omitted
+/// (with no change_id) sweeps both collections.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, JsonSchema, PartialEq)]
+#[serde(rename_all = "kebab-case")]
+pub enum ValidateTargetArg {
+    /// Validate one change (requires change_id).
+    Proposal,
+    /// Sweep every change namespace in the notebook.
+    Proposals,
+    /// Sweep durable artifact documents.
+    Artifacts,
+}
+
 #[derive(Debug, Default, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ValidateArgs {
     /// Change identifier (notebook folder under `proposals/`).
-    pub change_id: String,
+    /// Required with target `proposal`; refused with any other
+    /// target or with target omitted.
+    #[serde(default)]
+    pub change_id: Supplied<String>,
+
+    /// Validation target: `proposal`, `proposals`, or
+    /// `artifacts`. Omittable, but typed when supplied.
+    #[serde(default)]
+    pub target: Supplied<ValidateTargetArg>,
 }
 
 #[derive(Debug, Default, Deserialize, JsonSchema)]

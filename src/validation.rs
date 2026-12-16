@@ -16,7 +16,10 @@ use serde::Serialize;
 use crate::changes::{
     first_h1_title, h2_section_content, note_has_authored_content,
 };
-use crate::grammar::{Requirement, parse_delta_specification};
+use crate::grammar::{
+    Requirement, has_exact_requirements_section, parse_delta_specification,
+    parse_requirements_container,
+};
 use crate::rendering::RenderedDocument;
 use crate::structure_layout::{
     ArtifactLayout, artifact_pair, contract_for, layout_for, part_layout,
@@ -116,6 +119,155 @@ impl fmt::Display for ValidationFailure {
 }
 
 impl std::error::Error for ValidationFailure {}
+
+/// One item of a bulk validation sweep: a change namespace or a
+/// durable artifact document, with its outcome. `error` carries
+/// load/parse/enumeration failures; grammar failures carry
+/// `diagnostics`. Both are empty/null on a valid item.
+#[derive(Clone, Debug, Serialize)]
+pub struct BulkItemResult {
+    /// Item kind: `proposal` or `artifact`.
+    pub kind: String,
+    /// Change-id for proposals; repository-relative path (or the
+    /// enumeration identity) for artifacts.
+    pub id: String,
+    /// Whether the item passed.
+    pub valid: bool,
+    /// Grammar diagnostics; empty when valid or on error items.
+    pub diagnostics: Vec<Diagnostic>,
+    /// Load/parse/enumeration error text; null when valid.
+    pub error: Option<String>,
+}
+
+impl BulkItemResult {
+    /// A passing item.
+    pub fn valid(kind: &str, id: &str) -> Self {
+        Self {
+            kind: kind.to_string(),
+            id: id.to_string(),
+            valid: true,
+            diagnostics: Vec::new(),
+            error: None,
+        }
+    }
+
+    /// An item failing grammar checks.
+    pub fn invalid(
+        kind: &str,
+        id: &str,
+        diagnostics: Vec<Diagnostic>,
+    ) -> Self {
+        Self {
+            kind: kind.to_string(),
+            id: id.to_string(),
+            valid: false,
+            diagnostics,
+            error: None,
+        }
+    }
+
+    /// An item failing to load, parse, or enumerate.
+    pub fn error(kind: &str, id: &str, error: String) -> Self {
+        Self {
+            kind: kind.to_string(),
+            id: id.to_string(),
+            valid: false,
+            diagnostics: Vec::new(),
+            error: Some(error),
+        }
+    }
+}
+
+/// A failed bulk validation sweep, carrying every item result.
+/// Display renders the full report: totals line first, one line
+/// per item, then invalid items' diagnostics in the existing
+/// `note:line: [artifact] message` form.
+#[derive(Clone, Debug)]
+pub struct BulkValidationFailure {
+    /// Sweep scope: `proposals`, `artifacts`, or `all`.
+    pub scope: String,
+    /// Per-item results in report order.
+    pub results: Vec<BulkItemResult>,
+}
+
+impl BulkValidationFailure {
+    /// (passed, failed, total) counts over the results.
+    pub fn totals(&self) -> (usize, usize, usize) {
+        let failed = self.results.iter().filter(|item| !item.valid).count();
+        let total = self.results.len();
+        (total - failed, failed, total)
+    }
+
+    /// The full text report shared by CLI failure and success.
+    pub fn report(&self) -> String {
+        let (passed, failed, total) = self.totals();
+        let mut text = format!(
+            "validate: {passed} passed, {failed} failed ({total} items)"
+        );
+        for item in &self.results {
+            if item.valid {
+                text.push_str(&format!(
+                    "\n- {} {}: valid",
+                    item.kind, item.id
+                ));
+            } else if let Some(error) = &item.error {
+                let first_line = error.lines().next().unwrap_or_default();
+                text.push_str(&format!(
+                    "\n- {} {}: error ({first_line})",
+                    item.kind, item.id
+                ));
+            } else {
+                let count = item.diagnostics.len();
+                let noun = if count == 1 {
+                    "diagnostic"
+                } else {
+                    "diagnostics"
+                };
+                text.push_str(&format!(
+                    "\n- {} {}: invalid ({count} {noun})",
+                    item.kind, item.id
+                ));
+                for diagnostic in &item.diagnostics {
+                    text.push_str(&format!("\n{diagnostic}"));
+                }
+            }
+        }
+        text
+    }
+}
+
+impl BulkValidationFailure {
+    /// Structured sweep payload shared by CLI success and MCP
+    /// results on both outcomes.
+    pub fn structured(&self) -> serde_json::Value {
+        let (passed, failed, total) = self.totals();
+        serde_json::json!({
+            "valid": failed == 0,
+            "scope": self.scope,
+            "total": total,
+            "passed": passed,
+            "failed": failed,
+            "results": self.results.iter().map(|item| {
+                serde_json::json!({
+                    "kind": item.kind,
+                    "id": item.id,
+                    "valid": item.valid,
+                    "diagnostics": serde_json::to_value(&item.diagnostics)
+                        .unwrap_or(serde_json::json!([])),
+                    "error": item.error,
+                })
+            }).collect::<Vec<_>>(),
+        })
+    }
+}
+
+impl fmt::Display for BulkValidationFailure {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(&self.report())
+    }
+}
+
+impl std::error::Error for BulkValidationFailure {}
 
 /// Validates a change's rendered documents against its structure.
 ///
@@ -402,4 +554,99 @@ fn document_diagnostic(
         code,
         detail: detail.to_string(),
     }
+}
+
+/// Validates one integral target document (a durable artifact)
+/// against the delta-specification target grammar: authored
+/// content, the normalized `## Requirements` container (repeated
+/// containers follow standing target-parser semantics), and the
+/// per-requirement normative/scenario rules. `path` is the
+/// repository-relative document path carried in diagnostics.
+pub fn validate_target_document(
+    content: &str,
+    artifact_id: &str,
+    path: &str,
+) -> Vec<Diagnostic> {
+    let make =
+        |line: Option<usize>, detail: &str, message: String| Diagnostic {
+            note: path.to_string(),
+            artifact_id: artifact_id.to_string(),
+            line,
+            message,
+            code: DiagnosticCode::InvalidContentInterpretation,
+            detail: detail.to_string(),
+        };
+    // Container recognition comes first: a heading-only
+    // document carrying the container is an empty container, not
+    // an empty document (the generic authored-content heuristic
+    // treats all-heading content as unauthored).
+    if !has_exact_requirements_section(content) {
+        if !note_has_authored_content(content) {
+            return vec![make(
+                None,
+                "empty-document",
+                "document has no authored content".to_string(),
+            )];
+        }
+        return vec![make(
+            None,
+            "missing-requirements-container",
+            "document has no ## Requirements section".to_string(),
+        )];
+    }
+    let requirements = parse_requirements_container(content);
+    if requirements.is_empty() {
+        return vec![make(
+            None,
+            "empty-section",
+            "Requirements section declares no requirements".to_string(),
+        )];
+    }
+    let mut diagnostics = Vec::new();
+    let mut seen: HashSet<&str> = HashSet::new();
+    for requirement in &requirements {
+        if !seen.insert(requirement.name.as_str()) {
+            diagnostics.push(make(
+                Some(requirement.line),
+                "duplicate-requirement",
+                format!(
+                    "duplicate requirement name in Requirements: {}",
+                    requirement.name
+                ),
+            ));
+        }
+        if requirement.text.is_none() {
+            diagnostics.push(make(
+                Some(requirement.line),
+                "missing-normative-text",
+                format!(
+                    "requirement {} has no normative text",
+                    requirement.name
+                ),
+            ));
+        }
+        if requirement.scenarios.is_empty() {
+            diagnostics.push(make(
+                Some(requirement.line),
+                "missing-scenario",
+                format!(
+                    "requirement {} has no #### Scenario: block",
+                    requirement.name
+                ),
+            ));
+        }
+        for scenario in &requirement.scenarios {
+            if scenario.body.is_empty() {
+                diagnostics.push(make(
+                    Some(scenario.line),
+                    "empty-scenario",
+                    format!(
+                        "scenario {} has no WHEN/THEN content",
+                        scenario.name
+                    ),
+                ));
+            }
+        }
+    }
+    diagnostics
 }

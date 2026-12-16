@@ -43,7 +43,7 @@ in-flight trees in the repository. The flow:
 nbspec create add-foo --title "Add the foo capability"
 # Author proposal, specifications, and designs as notebook notes with
 # ordinary nb tooling; check work items off with `nb tasks do`.
-nbspec validate add-foo
+nbspec validate proposal add-foo
 nbspec render add-foo --diff | difit --clean   # review the complete change
 nbspec review add-foo --verdict approve        # or --verdict revise --comment-file findings.md
 nbspec merge add-foo                           # materializes durable documents, archives, retires the namespace

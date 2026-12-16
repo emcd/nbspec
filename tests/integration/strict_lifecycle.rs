@@ -52,7 +52,7 @@ The system SHALL authenticate users.
         proposal.push_str("\n## Why\n\nProve scenario-drop.\n\n## What Changes\n\nProve scenario-drop.\n");
         std::fs::write(dir.join("proposal.md"), proposal).unwrap();
         std::fs::write(dir.join("specifications/user-auth.md"), spec).unwrap();
-        let valid = nbspec(&fixture, &["validate", id]);
+        let valid = nbspec(&fixture, &["validate", "proposal", id]);
         assert!(valid.status.success(), "{}", stderr_of(&valid));
         let approved = nbspec(
             &fixture,

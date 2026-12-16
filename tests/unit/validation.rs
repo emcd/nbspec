@@ -2,6 +2,7 @@ use nbspec::rendering::RenderedDocument;
 use nbspec::structures::default_structure;
 use nbspec::validation::{
     Diagnostic, DiagnosticCode, ValidationFailure, validate_change,
+    validate_target_document,
 };
 
 const CHANGE_FOLDER: &str = "proposals/add-demo";
@@ -656,4 +657,92 @@ contract = "proposal-contract"
         ),
         Vec::new()
     );
+}
+
+#[test]
+fn target_document_empty_file_is_empty_document() {
+    let diagnostics =
+        validate_target_document("", "specifications", "docs/spec.md");
+    assert_eq!(diagnostics.len(), 1);
+    assert_eq!(diagnostics[0].detail, "empty-document");
+    assert_eq!(diagnostics[0].line, None);
+    assert_eq!(
+        diagnostics[0].code,
+        DiagnosticCode::InvalidContentInterpretation
+    );
+}
+
+#[test]
+fn target_document_heading_only_container_is_empty_section() {
+    let diagnostics = validate_target_document(
+        "# spec\n\n## Requirements\n",
+        "specifications",
+        "docs/spec.md",
+    );
+    assert_eq!(diagnostics.len(), 1);
+    assert_eq!(diagnostics[0].detail, "empty-section");
+    assert_eq!(diagnostics[0].line, None);
+}
+
+#[test]
+fn target_document_authored_without_container_is_missing_container() {
+    let diagnostics = validate_target_document(
+        "# spec\n\nSome authored prose without the container.\n",
+        "specifications",
+        "docs/spec.md",
+    );
+    assert_eq!(diagnostics.len(), 1);
+    assert_eq!(diagnostics[0].detail, "missing-requirements-container");
+}
+
+#[test]
+fn target_document_repeated_containers_validate_and_anchor_lines() {
+    let valid = "\
+# spec
+
+## Requirements
+
+### Requirement: One
+The system SHALL one.
+
+#### Scenario: S1
+- **WHEN** a
+- **THEN** b
+
+## Requirements
+
+### Requirement: Two
+The system SHALL two.
+
+#### Scenario: S2
+- **WHEN** c
+- **THEN** d
+";
+    assert!(
+        validate_target_document(valid, "specifications", "docs/spec.md")
+            .is_empty()
+    );
+
+    let broken = "\
+# spec
+
+## Requirements
+
+### Requirement: One
+The system SHALL one.
+
+#### Scenario: S1
+- **WHEN** a
+- **THEN** b
+
+## Requirements
+
+### Requirement: Two
+The system SHALL two.
+";
+    let diagnostics =
+        validate_target_document(broken, "specifications", "docs/spec.md");
+    assert_eq!(diagnostics.len(), 1);
+    assert_eq!(diagnostics[0].detail, "missing-scenario");
+    assert_eq!(diagnostics[0].line, Some(14));
 }

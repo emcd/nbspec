@@ -23,6 +23,7 @@ use crate::mcp::errors::{operation_result, validation_result};
 use crate::mcp::params::{
     CreateArgs, DisplayArgs, DisplayViewArg, ExportArgs, ImportArgs,
     MergeArgs, RenderArgs, ReviewArgs, Supplied, ValidateArgs,
+    ValidateTargetArg,
 };
 
 /// Configuration provided when booting the MCP stdio service.
@@ -299,31 +300,94 @@ impl McpServer {
         operation_result(output)
     }
 
-    /// Validates a change against the OpenSpec grammar and its structure
-    /// (CLI: `nbspec validate`). Returns text + structured data on
-    /// both success and failure paths.
+    /// Validates proposals and/or durable artifacts (CLI:
+    /// `nbspec validate [proposal|proposals|artifacts]`).
     #[tool(
         name = "validate",
-        description = "Validates a change against the OpenSpec grammar and \
-                       its structure. Maps to the `nbspec validate` CLI verb. \
-                       Returns text plus structured data: on success, a \
-                       valid:true payload with summary counts; on failure, \
-                       valid:false plus a diagnostics array carrying one \
-                       entry per violation in note:line: [artifact] message \
-                       form, anchored to notebook notes. Use this to \
-                       dry-run a change before render or merge."
+        description = "Validates against the OpenSpec grammar and \
+                       structure. target=proposal (requires change_id) \
+                       validates one change; target=proposals sweeps every \
+                       change namespace; target=artifacts sweeps durable \
+                       documents at the configured structure locations; \
+                       target omitted with no change_id sweeps both. \
+                       Maps to the `nbspec validate` CLI verb. Returns \
+                       text plus structured data on both paths: single \
+                       validation carries valid/change_id/diagnostics; \
+                       sweeps carry scope/total/passed/failed/results. \
+                       Use this to dry-run changes before render or merge."
     )]
     async fn validate(
         &self,
         Parameters(args): Parameters<ValidateArgs>,
     ) -> Result<CallToolResult, McpError> {
         let _dispatch = self.context.dispatch.lock().await;
-        let output = crate::operations::validate(
-            &self.context.client,
-            Some(&self.context.notebook),
-            &args.change_id,
-        )
-        .await;
+        // Presence matrix (see Supplied): omitted target with an
+        // omitted change_id sweeps both collections; a supplied
+        // change_id requires target proposal; explicit nulls
+        // refuse as untyped.
+        let invalid = |message: &str| {
+            Err(crate::operations::OperationError::InvalidArgument(
+                message.to_string(),
+            ))
+        };
+        let output = match (&args.target, &args.change_id) {
+            (Supplied::Absent, Supplied::Absent) => {
+                crate::operations::validate_all(
+                    &self.context.client,
+                    Some(&self.context.notebook),
+                )
+                .await
+            },
+            (Supplied::Absent, _) => invalid(
+                "change_id requires target proposal; use \
+                 {\"target\": \"proposal\", \"change_id\": ...} to \
+                 validate one change",
+            ),
+            (Supplied::Null, _) => invalid(
+                "target must be proposal, proposals, or artifacts when supplied",
+            ),
+            (
+                Supplied::Value(ValidateTargetArg::Proposal),
+                Supplied::Absent,
+            ) => invalid("target proposal requires change_id"),
+            (Supplied::Value(ValidateTargetArg::Proposal), Supplied::Null) => {
+                invalid("change_id must be a string when supplied")
+            },
+            (
+                Supplied::Value(ValidateTargetArg::Proposal),
+                Supplied::Value(id),
+            ) => {
+                crate::operations::validate(
+                    &self.context.client,
+                    Some(&self.context.notebook),
+                    id,
+                )
+                .await
+            },
+            (
+                Supplied::Value(ValidateTargetArg::Proposals),
+                Supplied::Absent,
+            ) => {
+                crate::operations::validate_proposals(
+                    &self.context.client,
+                    Some(&self.context.notebook),
+                )
+                .await
+            },
+            (
+                Supplied::Value(ValidateTargetArg::Artifacts),
+                Supplied::Absent,
+            ) => {
+                crate::operations::validate_artifacts(
+                    &self.context.client,
+                    Some(&self.context.notebook),
+                )
+                .await
+            },
+            (Supplied::Value(_), _) => {
+                invalid("change_id is only accepted with target proposal")
+            },
+        };
         validation_result(output)
     }
 

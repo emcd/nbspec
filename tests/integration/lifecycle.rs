@@ -144,7 +144,7 @@ fn change_lifecycle_end_to_end() {
 
     // A fresh change is invalid: both required artifacts unauthored.
     // Contract: exit 1, empty stdout, banner-free report on stderr.
-    let invalid = nbspec(&fixture, &["validate", CHANGE_ID]);
+    let invalid = nbspec(&fixture, &["validate", "proposal", CHANGE_ID]);
     assert_eq!(invalid.status.code(), Some(1));
     assert_eq!(stdout_of(&invalid), "");
     let report = stderr_of(&invalid);
@@ -173,7 +173,7 @@ fn change_lifecycle_end_to_end() {
     std::fs::write(&specification_note, SPECIFICATION).unwrap();
 
     // The authored change validates: exit 0 and a one-line summary.
-    let valid = nbspec(&fixture, &["validate", CHANGE_ID]);
+    let valid = nbspec(&fixture, &["validate", "proposal", CHANGE_ID]);
     assert!(valid.status.success(), "{}", stderr_of(&valid));
     assert!(
         stdout_of(&valid).contains(
@@ -762,7 +762,7 @@ The system SHALL refresh sessions.
         proposal.push_str("\n## Why\n\nProve surgical merge.\n\n## What Changes\n\nProve surgical merge.\n");
         std::fs::write(dir.join("proposal.md"), proposal).unwrap();
         std::fs::write(dir.join("specifications/user-auth.md"), spec).unwrap();
-        let valid = nbspec(&fixture, &["validate", id]);
+        let valid = nbspec(&fixture, &["validate", "proposal", id]);
         assert!(valid.status.success(), "{}", stderr_of(&valid));
         let approved = nbspec(
             &fixture,

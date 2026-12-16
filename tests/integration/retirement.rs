@@ -112,7 +112,7 @@ fn archives_disabled_merge_warns_and_retains_namespace() {
         .unwrap()
         .to_string();
     std::fs::write(&specification_note, broken).unwrap();
-    let rebroken = nbspec(&fixture, &["validate", CHANGE_ID]);
+    let rebroken = nbspec(&fixture, &["validate", "proposal", CHANGE_ID]);
     assert_eq!(rebroken.status.code(), Some(1));
     assert!(stderr_of(&rebroken).contains(
         "proposals/add-demo/specifications/user-auth.md:5: [specifications] \

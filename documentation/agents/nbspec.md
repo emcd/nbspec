@@ -103,8 +103,10 @@ this file is the procedure reference, not the implementation.
   provenance and drift protection.
 - `nbspec render <change-id>` — deterministic scratch-tree render.
 - `nbspec review <change-id>` — record a verdict against a rendered set.
-- `nbspec validate <change-id>` — OpenSpec grammar validation with
-  note-level diagnostics.
+- `nbspec validate proposal <proposal-id>` — OpenSpec grammar
+  validation for one change with note-level diagnostics;
+  `validate proposals` sweeps every change, `validate artifacts`
+  sweeps durable documents, bare `validate` sweeps both.
 - `nbspec import <path>` (v0.3.0) — filesystem → notebook
   change interchange. Active change trees are detected and
   emitted as `ActiveWrite` entries with a `paused` status: the

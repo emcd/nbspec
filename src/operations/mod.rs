@@ -25,7 +25,7 @@ use crate::merging::MergeError;
 use crate::rendering::RenderError;
 use crate::reviews::VerdictError;
 use crate::structures::StructureError;
-use crate::validation::ValidationFailure;
+use crate::validation::{BulkValidationFailure, ValidationFailure};
 use crate::worknotes::WorkNoteError;
 
 pub mod context;
@@ -50,7 +50,9 @@ pub use helpers::{
 pub use merge::merge;
 pub use render::render;
 pub use review::review;
-pub use validate::validate;
+pub use validate::{
+    validate, validate_all, validate_artifacts, validate_proposals,
+};
 
 /// Tag applied to nbspec-managed control-plane notes.
 pub(crate) const META_TAG: &str = "nbspec";
@@ -102,6 +104,9 @@ pub enum OperationError {
 
     #[error(transparent)]
     Invalid(#[from] ValidationFailure),
+
+    #[error(transparent)]
+    BulkInvalid(Box<BulkValidationFailure>),
 
     #[error("retirement refused: {reason} ({guidance})")]
     RetirementRefused { reason: String, guidance: String },

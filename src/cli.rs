@@ -19,6 +19,7 @@ use crate::reviews::VerdictValue;
 pub fn failure_report(error: &OperationError) -> String {
     match error {
         OperationError::Invalid(failure) => failure.to_string(),
+        OperationError::BulkInvalid(failure) => failure.to_string(),
         OperationError::ImportFailed { outcome, .. } => {
             // Even on import failure, surface the complete plan output so
             // callers see the per-entry writes, refusals, and structured
@@ -90,15 +91,12 @@ pub enum Command {
         strict: bool,
     },
 
-    /// Validates a change against the OpenSpec grammar and its structure.
-    ///
-    /// Exits zero with a one-line summary when the change is valid.
-    /// Otherwise exits nonzero with a summary line followed by one
-    /// diagnostic per line in `note:line: [artifact] message` form,
-    /// each anchored to a notebook note.
+    /// Validates proposals and/or durable artifacts against
+    /// their structures. With a target subcommand, validates that
+    /// collection (or one proposal); bare, both collections.
     Validate {
-        /// Change identifier (notebook folder under `proposals/`).
-        change_id: String,
+        #[command(subcommand)]
+        view: Option<ValidateView>,
     },
 
     /// Records a review verdict binding the change's current content.
@@ -244,6 +242,28 @@ pub enum DisplayView {
         #[arg(value_name = "proposal-part-class-id")]
         proposal_part_class_id: String,
     },
+}
+
+/// Targets of `nbspec validate`. Bare `validate` (no subcommand)
+/// sweeps both collections.
+#[derive(Debug, Subcommand)]
+pub enum ValidateView {
+    /// Validates one change against the OpenSpec grammar and its
+    /// structure. Exits zero with a one-line summary when valid;
+    /// otherwise exits nonzero with diagnostics in
+    /// `note:line: [artifact] message` form.
+    Proposal {
+        /// Proposal identifier (notebook folder under `proposals/`).
+        #[arg(value_name = "proposal-id")]
+        proposal_id: String,
+    },
+
+    /// Sweeps every change namespace in the notebook.
+    Proposals,
+
+    /// Sweeps durable artifact documents at the configured
+    /// structure's storage locations.
+    Artifacts,
 }
 
 /// Verdict values accepted by `nbspec review --verdict`.

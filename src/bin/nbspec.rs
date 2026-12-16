@@ -3,7 +3,9 @@
 use std::process::ExitCode;
 
 use clap::Parser;
-use nbspec::cli::{Cli, Command, DisplayView, ServeService, failure_report};
+use nbspec::cli::{
+    Cli, Command, DisplayView, ServeService, ValidateView, failure_report,
+};
 use nbspec::interchange::{self, ExportOptions, ImportOptions};
 use nbspec::mcp::{self, McpConfiguration};
 use nbspec::operations::{self, OperationError};
@@ -149,8 +151,17 @@ async fn run_change_verb(
             operations::merge(&client, notebook, change_id, *force, *strict)
                 .await
         },
-        Command::Validate { change_id } => {
-            operations::validate(&client, notebook, change_id).await
+        Command::Validate { view } => match view {
+            Some(ValidateView::Proposal { proposal_id }) => {
+                operations::validate(&client, notebook, proposal_id).await
+            },
+            Some(ValidateView::Proposals) => {
+                operations::validate_proposals(&client, notebook).await
+            },
+            Some(ValidateView::Artifacts) => {
+                operations::validate_artifacts(&client, notebook).await
+            },
+            None => operations::validate_all(&client, notebook).await,
         },
         Command::Review {
             change_id,
