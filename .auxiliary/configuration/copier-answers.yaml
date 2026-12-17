@@ -9,7 +9,7 @@ crate_name: nbspec
 crate_shape:
 - library
 - executable
-description: Notebook-first OpenSpec orchestration for spec-driven development
+description: Notebook-first spec-driven development
 enable_benchmarking: false
 enable_cargo_deny: false
 enable_custom_ci: true

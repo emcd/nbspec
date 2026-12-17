@@ -4,8 +4,7 @@
 [![Project License](https://img.shields.io/github/license/emcd/nbspec)](https://github.com/emcd/nbspec/blob/master/LICENSE.txt)
 [![Package Version](https://img.shields.io/crates/v/nbspec)](https://crates.io/crates/nbspec/)
 [![Documentation](https://docs.rs/nbspec/badge.svg)](https://docs.rs/nbspec/)
-
-📐 **Notebook-first OpenSpec orchestration for spec-driven development.**
+📐 **Notebook-first spec-driven development.**
 
 `nbspec` makes [nb](https://github.com/xwmx/nb) notebooks the sole home of
 in-flight change proposals: proposal text, delta specifications, and design
