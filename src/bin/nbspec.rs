@@ -1,4 +1,4 @@
-//! Notebook-first OpenSpec orchestration.
+//! Notebook-first spec-driven development.
 
 use std::process::ExitCode;
 

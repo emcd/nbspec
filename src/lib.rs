@@ -1,4 +1,4 @@
-//! Core library for nbspec: notebook-first OpenSpec orchestration.
+//! Core library for nbspec: notebook-first spec-driven development.
 //!
 //! Exposes change operations behind a library boundary so that the CLI
 //! binary and the planned MCP surface are both thin wrappers over the

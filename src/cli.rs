@@ -30,7 +30,7 @@ pub fn failure_report(error: &OperationError) -> String {
     }
 }
 
-/// Notebook-first OpenSpec orchestration.
+/// Notebook-first spec-driven development.
 #[derive(Debug, Parser)]
 #[command(name = "nbspec", version, about)]
 pub struct Cli {
