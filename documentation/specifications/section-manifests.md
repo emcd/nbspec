@@ -1,11 +1,11 @@
-<!-- nbspec: change=rename-change-terminology notebook=nbspec note=proposals/rename-change-terminology/specifications/section-manifests.md hash=sha256:e0d37c27f58a1f40f03782ee9a661014914078a772395c159a893b4925def681 -->
+<!-- nbspec: change=un-defer-decisions notebook=nbspec note=proposals/un-defer-decisions/specifications/section_manifests.md hash=sha256:16646fb9bb67648b6ded90561b28cfb97a563d02e22aeb589e94ce7bae17b4f3 -->
 # Section manifests
 
 ## Requirements
 
 ### Requirement: Framework defines bindings; the default ships as product detail
 
-The framework defines artifacts, proposal parts, contracts, and storage profiles with class-id keys, storage locations and profiles, integral and differential modes, templates, and contract arguments. It does not hardcode any artifact inventory. The default structure ships as product detail (nbspec-default.toml) with summary, specifications, designs, and reserved decisions; no tasks artifact (the tasks todo note is the live execution record). Persisted references resolve against known names (including `nbspec-default`); an unknown name refuses with a diagnostic naming the name. No migration machinery ships. The default is product detail and may change; breaking changes to the default are allowed.
+The framework defines artifacts, proposal parts, contracts, and storage profiles with class-id keys, storage locations and profiles, integral and differential modes, templates, and contract arguments. It does not hardcode any artifact inventory. The default structure ships as product detail (nbspec-default.toml) with summary, specifications, designs, and decisions; no tasks artifact (the tasks todo note is the live execution record). Decisions ship as authorable architecture decision records materialized whole under a proposal; they are not a reserved namespace. Persisted references resolve against known names (including `nbspec-default`); an unknown name refuses with a diagnostic naming the name. No migration machinery ships. The default is product detail and may change; breaking changes to the default are allowed.
 
 #### Scenario: Existing default records resolve by name under current rules
 
@@ -335,3 +335,27 @@ migration step. A root todo note still titled `work` beside
   namespace is exposed to merges; ambiguity or a collision
   with an existing tasks note refuses the migration step
   without deleting either note
+
+### Requirement: Default decision records require ADR sections
+
+Under the default structure, an authored decision record SHALL carry nonempty `## Status`, `## Context`, `## Decision`, `## Alternatives Considered`, and `## Consequences` sections. The default `decision-contract` declares exactly those sections as required, and proposal validation (`validate proposal`, or the proposal portion of a sweep) refuses an authored decision record that omits any of them or leaves any empty, through the contract diagnostic details already registered for required sections. This enforcement is scoped to proposal validation: durable artifact sweeps check native integral records for presence only, and merge materializes integral decision records whole without rerunning the section checks. Decision records remain integral: each record materializes whole as one durable document, and reversal is authored as a new record superseding the prior ruling.
+
+#### Scenario: Complete authored decision record passes proposal validation
+
+- **WHEN** proposal validation evaluates an authored decision record with an H1 heading and all five required sections carrying content
+- **THEN** proposal validation reports no diagnostic for that record
+
+#### Scenario: Proposal validation refuses decision record missing a required section
+
+- **WHEN** proposal validation evaluates an authored decision record omitting `## Alternatives Considered`
+- **THEN** proposal validation refuses with `code` = `invalid-content-interpretation` and `detail` = `missing-required-section` naming the missing section
+
+#### Scenario: Proposal validation refuses empty required decision section
+
+- **WHEN** proposal validation evaluates an authored decision record whose required section heading carries no content
+- **THEN** proposal validation refuses with `detail` = `empty-required-section` for that section
+
+#### Scenario: Durable sweeps and merge do not recheck decision sections
+
+- **WHEN** an artifacts sweep evaluates a durable decision record, or merge materializes an integral decision record
+- **THEN** neither reruns the required-section checks: the sweep remains presence-only for native integral records and merge writes the record whole
