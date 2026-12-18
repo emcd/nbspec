@@ -3,7 +3,7 @@ version = 1
 description = """
 nbspec default structure - product default detail (not framework
 architecture): summary, differential specifications, integral designs,
-and reserved decisions; no tasks artifact (the work todo note is the
+and integral decisions; no tasks artifact (the work todo note is the
 live execution record)"""
 
 [[contracts]]
@@ -28,6 +28,9 @@ severity = "advisory"
 id = "decision-contract"
 interpretation = "decision-record"
 severity = "advisory"
+
+[contracts.arguments]
+require = ["Status", "Context", "Decision", "Alternatives Considered", "Consequences"]
 
 [[artifacts]]
 class-id = "summary"
@@ -118,11 +121,34 @@ class-id = "decisions"
 source = "decisions"
 contract = "decision-contract"
 requires = ["summary"]
-description = "Architecture decision records (reserved; authoring workflow deferred)"
+description = "Architecture decision records: durable cross-cutting rulings and rejected alternatives"
 instruction = """
-Reserved namespace for architecture decision records. The ADR
-authoring workflow is deferred to a later proposal; do not author
-decision notes yet.
+Write one architecture decision record per durable ruling as a
+single Markdown note at `decisions/<name>.md` in the proposal (one
+flat note per record; do not nest records in subfolders). Start
+the note with an H1 title, then give each required section its own
+level-2 heading. A decision record is the hot-stove record: a
+cross-cutting ruling future contributors must not undo casually,
+together with the alternatives that were rejected.
+
+Sections:
+- **`## Status`**: Accepted, Superseded, or Deprecated. When a
+  later record supersedes this one, name that record here.
+- **`## Context`**: The forces at play — problem, constraints, and
+  trade-offs the ruling answers.
+- **`## Decision`**: The ruling itself, stated plainly.
+- **`## Alternatives Considered`**: The options that were rejected
+  and why each lost.
+- **`## Consequences`**: What follows from the ruling, including
+  the costs accepted.
+
+Use `decisions/` only for rulings that outlive any single design
+or proposal. Implementation-local choices belong in a design
+note's Decisions section instead.
+
+Accepted records are historical. Reverse a ruling by authoring a
+new record that supersedes it and updating the prior record's
+Status; never silently rewrite an accepted record's rationale.
 """
 
 [artifacts.storage]

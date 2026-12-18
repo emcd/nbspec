@@ -19,7 +19,7 @@ directory is relocatable via `NBSPEC_CONFIG_DIR` or the user-global
 Structures (artifact sets, bindings, contracts, storage profiles)
 follow the OpenSpec 1.x change-namespace model as
 `structures/<name>.toml` beside the project settings. The default
-structure ships proposal, specifications, designs, and reserved
+structure ships proposal, specifications, designs, and
 decisions artifacts targeting
 `documentation/{specifications,designs,decisions}` — and no tasks
 artifact: the `work` todo note is the live execution record and ends

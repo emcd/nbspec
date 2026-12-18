@@ -51,6 +51,42 @@ fn design_document(content: &str) -> RenderedDocument {
     }
 }
 
+const COMPLETE_DECISION: &str = "\
+# Use json payloads
+
+## Status
+
+Accepted.
+
+## Context
+
+Payloads cross process boundaries.
+
+## Decision
+
+All extension payloads are JSON.
+
+## Alternatives Considered
+
+TOON was rejected for tooling support.
+
+## Consequences
+
+Reviewers gain a single wire shape.
+";
+
+fn decision_document(content: &str) -> RenderedDocument {
+    RenderedDocument {
+        artifact_id: "decisions".to_string(),
+        tree_path: "decisions/json-payloads.md".to_string(),
+        target_path: Some(
+            "documentation/decisions/json-payloads.md".to_string(),
+        ),
+        source_note: format!("{CHANGE_FOLDER}/decisions/json-payloads.md"),
+        content: content.to_string(),
+    }
+}
+
 fn validate(documents: &[RenderedDocument]) -> Vec<Diagnostic> {
     validate_change(documents, &default_structure(), CHANGE_FOLDER)
 }
@@ -410,6 +446,119 @@ fn proposal_missing_why_section_is_reported() {
         DiagnosticCode::InvalidContentInterpretation
     );
     assert_eq!(diagnostics[0].detail, "missing-required-section");
+}
+
+#[test]
+fn complete_decision_record_passes_proposal_validation() {
+    let documents = vec![
+        proposal_document(),
+        specification_document("user-auth", VALID_SPECIFICATION),
+        decision_document(COMPLETE_DECISION),
+    ];
+    assert_eq!(validate(&documents), Vec::new());
+}
+
+#[test]
+fn decision_missing_alternatives_section_is_reported() {
+    let mut decision = decision_document(COMPLETE_DECISION);
+    decision.content = decision.content.replace(
+        "## Alternatives Considered\n\nTOON was rejected for tooling support.\n\n",
+        "",
+    );
+    let documents = vec![
+        proposal_document(),
+        specification_document("user-auth", VALID_SPECIFICATION),
+        decision,
+    ];
+    let diagnostics = validate(&documents);
+    assert_eq!(diagnostics.len(), 1);
+    assert_eq!(diagnostics[0].artifact_id, "decisions");
+    assert!(
+        diagnostics[0]
+            .message
+            .contains("missing required ## Alternatives Considered section")
+    );
+    assert_eq!(
+        diagnostics[0].code,
+        DiagnosticCode::InvalidContentInterpretation
+    );
+    assert_eq!(diagnostics[0].detail, "missing-required-section");
+}
+
+#[test]
+fn decision_with_empty_consequences_section_is_reported() {
+    let mut decision = decision_document(COMPLETE_DECISION);
+    decision.content = decision.content.replace(
+        "## Consequences\n\nReviewers gain a single wire shape.\n",
+        "## Consequences\n",
+    );
+    let documents = vec![
+        proposal_document(),
+        specification_document("user-auth", VALID_SPECIFICATION),
+        decision,
+    ];
+    let diagnostics = validate(&documents);
+    assert_eq!(diagnostics.len(), 1);
+    assert_eq!(diagnostics[0].artifact_id, "decisions");
+    assert!(
+        diagnostics[0]
+            .message
+            .contains("required ## Consequences section is empty")
+    );
+    assert_eq!(
+        diagnostics[0].code,
+        DiagnosticCode::InvalidContentInterpretation
+    );
+    assert_eq!(diagnostics[0].detail, "empty-required-section");
+}
+
+#[test]
+fn default_decision_contract_and_instruction_enable_authoring() {
+    let structure = default_structure();
+    let contract = structure
+        .contracts
+        .iter()
+        .find(|contract| contract.id == "decision-contract")
+        .expect("default structure declares decision-contract");
+    assert_eq!(
+        contract.arguments.require,
+        vec![
+            "Status",
+            "Context",
+            "Decision",
+            "Alternatives Considered",
+            "Consequences",
+        ]
+    );
+    let artifact = structure
+        .artifacts
+        .iter()
+        .find(|artifact| artifact.class_id == "decisions")
+        .expect("default structure declares decisions artifact");
+    let instruction = artifact.instruction.as_deref().unwrap_or_default();
+    assert!(instruction.contains("decisions/<name>.md"));
+    assert!(instruction.contains("H1"));
+    for heading in [
+        "## Status",
+        "## Context",
+        "## Decision",
+        "## Alternatives Considered",
+        "## Consequences",
+    ] {
+        assert!(
+            instruction.contains(heading),
+            "instruction names required heading {heading}"
+        );
+    }
+    assert!(!instruction.to_lowercase().contains("do not author"));
+    assert!(!instruction.contains("Reserved namespace"));
+    assert!(
+        !artifact
+            .description
+            .as_deref()
+            .unwrap_or_default()
+            .contains("reserved")
+    );
 }
 
 #[test]
