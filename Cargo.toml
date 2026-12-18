@@ -43,7 +43,7 @@ path = "src/bin/nbspec.rs"
 
 [dependencies]
 # nb API primitives
-nb-api = "0.4.6"
+nb-api = "0.5"
 
 # Directory locations (platform tiers, local roots, declared env).
 approots = "0.4.1"
@@ -122,4 +122,4 @@ live-nb = []
 # Hermetic nb fixtures for integration-style unit tests that must
 # observe real nb 7.24.0 diagnostics without touching the operator
 # notebook root.
-nb-api = { version = "0.4.6", features = ["testing", "testing-tokio"] }
+nb-api = { version = "0.5", features = ["testing", "testing-tokio"] }

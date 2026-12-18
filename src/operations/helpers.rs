@@ -33,16 +33,16 @@ pub(crate) async fn folder_listing(
     folder: &str,
     notebook: Option<&str>,
 ) -> Result<String, String> {
-    // Fast path on disk before paying for `nb list`: a missing
+    // Fast path on disk before the typed listing: a missing
     // directory is `(empty)`, and so is a directory whose full
-    // inspection finds no note-like entries — `nb list` fails
-    // silently on exactly those folders under `.index` trees, which
-    // display must report as empty rather than unreadable.
-    // Inspection faults other than absence (permissions, a
-    // non-directory occupant, mid-scan I/O) propagate as errors so
-    // display reports the established `unreadable` state instead of
-    // masking them as empty. Non-empty directories go through `nb
-    // list` passthrough as before.
+    // inspection finds no note-like entries. Inspection faults
+    // other than absence (permissions, a non-directory occupant,
+    // mid-scan I/O) propagate as errors so display reports the
+    // established `unreadable` state instead of masking them as
+    // empty. When the notebook root itself does not resolve, the
+    // probe is skipped and the typed listing fails at notebook
+    // resolution, which classify maps to unreadable — an absent
+    // notebook never reads as `(empty)`.
     if let Ok(root) = client.show_notebook_path(notebook).await {
         let directory = root.join(folder);
         match dir_has_notes(&directory) {
@@ -59,23 +59,24 @@ pub(crate) async fn folder_listing(
             },
         }
     }
-    classify_folder_listing(
-        client.list_notes(Some(folder), &[], None, notebook).await,
-        folder,
-    )
+    let notes = client
+        .list_notes_typed(Some(folder), &[], None, notebook)
+        .await;
+    let folders = client.list_folders_typed(Some(folder), notebook).await;
+    classify_folder_listing(notes, folders)
 }
 
 /// Reports whether a notebook directory holds note-like entries:
-/// subdirectories (surfaced as folder entries by `nb list`) or
-/// visible files other than Git/notebook bookkeeping (`.gitkeep`,
-/// `.index`, dotfiles), which `nb list` itself does not count.
+/// subdirectories (listed as folder entries) or visible files
+/// other than Git/notebook bookkeeping (`.gitkeep`, `.index`,
+/// dotfiles), which the typed listings do not count.
 ///
 /// Fallible by design: only absence (`NotFound`) and a fully,
 /// successfully inspected note-less directory read as empty. Any
 /// other inspection fault propagates so callers report `unreadable`
 /// rather than masking it. An unrepresentable (non-UTF-8) entry name
-/// conservatively counts as a note, routing to `nb list`
-/// passthrough instead of claiming an inspected-empty directory.
+/// conservatively counts as a note, routing to the typed listing
+/// instead of claiming an inspected-empty directory.
 fn dir_has_notes(directory: &Path) -> Result<bool, std::io::Error> {
     let mut has_notes = false;
     for entry in std::fs::read_dir(directory)? {
@@ -96,29 +97,35 @@ fn dir_has_notes(directory: &Path) -> Result<bool, std::io::Error> {
     Ok(has_notes)
 }
 
-/// Maps a `list_notes` result to display text: real listings pass
-/// through, genuine absence becomes `(empty)`, and any other failure
-/// becomes `Err` for the display unreadable path.
+/// Maps typed note and folder listings to display text: one
+/// `[<selector>] <path>` line per entry, notes and folders
+/// together ordered lexically by path; an empty combined listing
+/// becomes `(empty)`, and any listing failure becomes `Err` for
+/// the display unreadable path. Genuine scope absence is handled
+/// by the filesystem probe in [`folder_listing`] before this
+/// point, so a typed `NotFound` here (absent notebook, or a
+/// scope removed mid-listing) is never flattened to `(empty)`.
 pub fn classify_folder_listing(
-    result: Result<String, NbError>,
-    folder: &str,
+    notes: Result<Vec<nb_api::ListEntry>, NbError>,
+    folders: Result<Vec<nb_api::ListEntry>, NbError>,
 ) -> Result<String, String> {
-    match result {
-        Ok(listing) => {
-            let trimmed = listing.trim();
-            if trimmed.is_empty() || trimmed.starts_with("0 items") {
-                Ok("(empty)".to_string())
-            } else {
-                Ok(trimmed.to_string())
-            }
+    let mut entries = match (notes, folders) {
+        (Ok(mut notes), Ok(folders)) => {
+            notes.extend(folders);
+            notes
         },
-        Err(NbError::CommandFailed { stderr, .. })
-            if is_nb_missing_item(&stderr, folder) =>
-        {
-            Ok("(empty)".to_string())
-        },
-        Err(error) => Err(error.to_string()),
+        (Err(error), _) => return Err(error.to_string()),
+        (_, Err(error)) => return Err(error.to_string()),
+    };
+    if entries.is_empty() {
+        return Ok("(empty)".to_string());
     }
+    entries.sort_by(|left, right| left.path.cmp(&right.path));
+    Ok(entries
+        .iter()
+        .map(|entry| format!("[{}] {}", entry.selector, entry.path))
+        .collect::<Vec<_>>()
+        .join("\n"))
 }
 
 /// Maps a `show_note` result to authored-content detection: genuine
@@ -597,8 +604,25 @@ pub(crate) async fn load_metadata(
     notebook: Option<&str>,
 ) -> Result<crate::changes::ChangeMetadata, OperationError> {
     use crate::changes::{META_NOTE, parse_meta_note};
-    let change_directory =
-        client.show_notebook_path(notebook).await?.join(folder);
+    // Missing-notebook lifecycle (pinned): display enters here
+    // rather than through load_change_context, so genuine
+    // notebook absence maps to the same proposal-not-found
+    // outcome at this seam. Other failures — and missing or
+    // malformed RECORD handling below — are unchanged.
+    let notebook_root = match client.show_notebook_path(notebook).await {
+        Ok(root) => root,
+        Err(NbError::NotFound { .. }) => {
+            return Err(OperationError::ChangeNotFound {
+                notebook: notebook.unwrap_or_default().to_string(),
+                proposal_id: folder
+                    .strip_prefix("proposals/")
+                    .unwrap_or(folder)
+                    .to_string(),
+            });
+        },
+        Err(error) => return Err(error.into()),
+    };
+    let change_directory = notebook_root.join(folder);
     refuse_mixed_layout(&change_directory)?;
     let show = client
         .show_note(&format!("{folder}/{META_NOTE}.md"), notebook)

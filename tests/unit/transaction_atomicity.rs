@@ -18,8 +18,8 @@ use std::ffi::OsString;
 use std::process::Command;
 use std::sync::Mutex;
 
+use nb_api::NbClient;
 use nb_api::testing::{NbTestEnv, fixture_child_path};
-use nb_api::{Config, NbClient};
 
 use nbspec::operations;
 use nbspec::reviews::VerdictValue;
@@ -118,7 +118,7 @@ impl Drop for FixtureEnv {
 #[cfg(unix)]
 fn fixture_env_restores_inherited_git_config() {
     let _lock = ENV_LOCK.lock().unwrap();
-    let env = NbTestEnv::new().expect("NbTestEnv");
+    let env = NbTestEnv::new_nb_wrapper().expect("NbTestEnv");
 
     let inherited_count = std::env::var("GIT_CONFIG_COUNT").ok();
     let inherited_key = std::env::var("GIT_CONFIG_KEY_0").ok();
@@ -175,10 +175,9 @@ fn fixture_env_restores_inherited_git_config() {
 
 /// Client bound to the fixture notebook by name.
 fn client(env: &NbTestEnv) -> NbClient {
-    NbClient::new(&Config {
-        notebook: Some(env.notebook().to_string()),
-        ..Config::default()
-    })
+    NbClient::new(&operations::context::pinned_nb_config(Some(
+        env.notebook().to_string(),
+    )))
     .expect("client construction is pure configuration")
 }
 
@@ -204,7 +203,7 @@ fn notebook_head(env: &NbTestEnv) -> Option<String> {
 #[cfg(unix)]
 fn first_create_failure_leaves_no_proposals_folder_or_checkpoint() {
     let _lock = ENV_LOCK.lock().unwrap();
-    let env = NbTestEnv::new().expect("NbTestEnv");
+    let env = NbTestEnv::new_nb_wrapper().expect("NbTestEnv");
     let _guard = FixtureEnv::apply(&env);
     let client = client(&env);
     let before = notebook_head(&env);
@@ -244,7 +243,7 @@ fn first_create_failure_leaves_no_proposals_folder_or_checkpoint() {
 #[cfg(unix)]
 fn first_review_failure_leaves_no_verdicts_folder_or_checkpoint() {
     let _lock = ENV_LOCK.lock().unwrap();
-    let env = NbTestEnv::new().expect("NbTestEnv");
+    let env = NbTestEnv::new_nb_wrapper().expect("NbTestEnv");
     let _guard = FixtureEnv::apply(&env);
     let client = client(&env);
 

@@ -34,6 +34,16 @@ The system SHALL authenticate users before granting access.
 /// `GIT_*`, sets `NB_DIR`/`HOME`/`PATH`/git identity, and `cwd` to the
 /// project root).
 pub(super) fn nbspec(fixture: &Fixture, arguments: &[&str]) -> Output {
+    nbspec_with_notebook(fixture, fixture.notebook(), arguments)
+}
+
+/// Like [`nbspec`], but targets an explicit notebook name instead
+/// of the fixture's own — for missing-notebook lifecycle pins.
+pub(super) fn nbspec_with_notebook(
+    fixture: &Fixture,
+    notebook: &str,
+    arguments: &[&str],
+) -> Output {
     // Commit direct notebook edits first (see commit_notebook):
     // without nb's former auto-checkpoint side effect, a
     // transaction refuses a dirty baseline.
@@ -42,7 +52,7 @@ pub(super) fn nbspec(fixture: &Fixture, arguments: &[&str]) -> Output {
     fixture.configure_std(&mut command);
     command
         .env("NBSPEC_CONFIG_DIR", fixture.configuration_directory())
-        .args(["--notebook", fixture.notebook()])
+        .args(["--notebook", notebook])
         .args(arguments)
         .output()
         .unwrap()

@@ -1,5 +1,5 @@
-//! Observes pinned nb 7.24.0 diagnostics through nb-api's hermetic
-//! [`NbTestEnv`] harness. Locks the absence shapes that
+//! Observes pinned nb 7.24.0 diagnostics through nb-api's
+//! true-`nb` wrapper [`NbTestEnv`] harness. Locks the absence shapes that
 //! `operations::is_nb_missing_item` depends on.
 //!
 //! Pure classifier edge cases run on every platform. Live probes are
@@ -78,7 +78,7 @@ mod live_nb {
 
     #[test]
     fn show_note_missing_emits_pinned_not_found_for_selector() {
-        let env = NbTestEnv::new().expect("NbTestEnv");
+        let env = NbTestEnv::new_nb_wrapper().expect("NbTestEnv");
         let notebook = env.notebook();
         let selector = "proposals/add-demo/proposal.md";
         let qualified = format!("{notebook}:{selector}");
@@ -99,7 +99,7 @@ mod live_nb {
 
     #[test]
     fn list_notes_missing_folder_emits_pinned_not_found() {
-        let env = NbTestEnv::new().expect("NbTestEnv");
+        let env = NbTestEnv::new_nb_wrapper().expect("NbTestEnv");
         let notebook = env.notebook();
         let folder = "proposals/add-demo/specifications";
         let qualified = format!("{notebook}:{folder}/");
@@ -120,7 +120,7 @@ mod live_nb {
 
     #[test]
     fn show_note_on_directory_is_not_classified_as_missing() {
-        let env = NbTestEnv::new().expect("NbTestEnv");
+        let env = NbTestEnv::new_nb_wrapper().expect("NbTestEnv");
         let notebook = env.notebook();
 
         // Materialize a directory where a note file is expected.

@@ -132,10 +132,19 @@ async fn sweep_proposals(
     notebook: Option<&str>,
 ) -> Result<Vec<BulkItemResult>, OperationError> {
     let notebook_name = resolve_notebook_name(notebook)?;
-    let proposals_dir = client
+    // Missing-notebook lifecycle (pinned): an absent notebook
+    // contributes zero proposal items — exactly like an absent
+    // proposals directory — and creates nothing; bare validate
+    // still sweeps durable artifacts afterwards. Other notebook
+    // failures remain hard errors.
+    let proposals_dir = match client
         .show_notebook_path(Some(notebook_name.as_str()))
-        .await?
-        .join("proposals");
+        .await
+    {
+        Ok(path) => path.join("proposals"),
+        Err(nb_api::NbError::NotFound { .. }) => return Ok(Vec::new()),
+        Err(error) => return Err(error.into()),
+    };
     let read = match std::fs::read_dir(&proposals_dir) {
         Ok(read) => read,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {

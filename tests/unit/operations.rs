@@ -7,7 +7,7 @@
 //! real scratch notebook. Absence classification is pure string
 //! matching against the pinned nb 7.24.0 diagnostic shape.
 
-use nb_api::{Config, NbClient, NbError};
+use nb_api::{NbClient, NbError};
 use nbspec::operations::{
     self, OperationError, classify_folder_listing, classify_note_content,
     is_nb_missing_item,
@@ -15,7 +15,7 @@ use nbspec::operations::{
 use nbspec::reviews::VerdictValue;
 
 fn client() -> NbClient {
-    NbClient::new(&Config::default())
+    NbClient::new(&operations::context::pinned_nb_config(None))
         .expect("client construction is pure configuration")
 }
 
@@ -174,39 +174,92 @@ fn classify_note_content_maps_absence_and_failures() {
     assert!(err.contains("permission denied"), "{err}");
 }
 
+fn list_entry(
+    selector: &str,
+    path: &str,
+    kind: nb_api::EntityKind,
+) -> nb_api::ListEntry {
+    nb_api::ListEntry {
+        selector: selector.to_string(),
+        path: path.to_string(),
+        kind,
+        numeric_id: None,
+    }
+}
+
 #[test]
 fn classify_folder_listing_maps_absence_and_failures() {
-    let folder = "proposals/x/specifications";
+    // Entryless combined listings render (empty).
     assert_eq!(
-        classify_folder_listing(Ok("0 items.\n".into()), folder).unwrap(),
+        classify_folder_listing(Ok(vec![]), Ok(vec![])).unwrap(),
         "(empty)"
     );
-    assert_eq!(
-        classify_folder_listing(
-            Err(NbError::CommandFailed {
-                command: "nb ls".into(),
-                stderr:
-                    "!\u{0f} Not found: home:proposals/x/specifications/\n"
-                        .into(),
-                exit_code: Some(1),
-            }),
-            folder
-        )
-        .unwrap(),
-        "(empty)"
-    );
+    // Typed failures never flatten to (empty): genuine scope
+    // absence is resolved by the filesystem probe before classify,
+    // so a typed NotFound here is the unreadable path.
     let err = classify_folder_listing(
+        Err(NbError::NotFound {
+            selector: "home:proposals/x/specifications".into(),
+        }),
+        Ok(vec![]),
+    )
+    .unwrap_err();
+    assert!(err.contains("proposals/x/specifications"), "{err}");
+    let err = classify_folder_listing(
+        Ok(vec![]),
         Err(NbError::CommandFailed {
             command: "nb ls".into(),
             stderr: "backend exploded".into(),
             exit_code: Some(1),
         }),
-        folder,
     )
     .unwrap_err();
     assert!(err.contains("backend exploded"), "{err}");
-    let listing =
-        classify_folder_listing(Ok("[home:1] alpha.md\n".into()), folder)
-            .unwrap();
-    assert!(listing.contains("alpha.md"), "{listing}");
+}
+
+#[test]
+fn classify_folder_listing_renders_mixed_entries_in_path_order() {
+    let listing = classify_folder_listing(
+        Ok(vec![list_entry(
+            "home:proposals/x/b.md",
+            "proposals/x/b.md",
+            nb_api::EntityKind::Note,
+        )]),
+        Ok(vec![list_entry(
+            "home:proposals/x/a-dir",
+            "proposals/x/a-dir",
+            nb_api::EntityKind::Folder,
+        )]),
+    )
+    .unwrap();
+    assert_eq!(
+        listing,
+        "[home:proposals/x/a-dir] proposals/x/a-dir\n\
+         [home:proposals/x/b.md] proposals/x/b.md"
+    );
+    // A folders-only scope lists its folders instead of (empty).
+    let folders_only = classify_folder_listing(
+        Ok(vec![]),
+        Ok(vec![list_entry(
+            "home:proposals/x/only-dir",
+            "proposals/x/only-dir",
+            nb_api::EntityKind::Folder,
+        )]),
+    )
+    .unwrap();
+    assert_eq!(
+        folders_only,
+        "[home:proposals/x/only-dir] proposals/x/only-dir"
+    );
+}
+
+#[test]
+fn pinned_config_uses_resolver_default_precedence() {
+    // No app-level precedence pin: the shared construction takes
+    // the resolver default, so store resolution (including rc
+    // parsing over the NB_DIR seed) is nb-api's authoritative
+    // behavior, exactly as real `nb` behaves.
+    let config = operations::context::pinned_nb_config(None);
+    assert_eq!(config.nbrc_mode, nb_api::ResolutionMode::ParseNbrc);
+    assert_eq!(config.nbrc_mode, nb_api::ResolutionMode::default());
 }

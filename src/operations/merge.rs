@@ -91,10 +91,22 @@ pub async fn merge(
         ));
     }
     let folder = change_folder(proposal_id);
-    let notebook_path = client
+    // Missing-notebook lifecycle (pinned): an absent notebook is
+    // an absent live namespace — never created on this path — and
+    // does not short-circuit the archive lookup below. A valid
+    // retired archive still reports already merged, an invalid
+    // occupant or archive still refuses, and no archive at all
+    // still reports the namespace absent.
+    let notebook_path = match client
         .show_notebook_path(Some(notebook_name.as_str()))
-        .await?;
-    let change_directory = notebook_path.join(&folder);
+        .await
+    {
+        Ok(path) => Some(path),
+        Err(nb_api::NbError::NotFound { .. }) => None,
+        Err(error) => return Err(error.into()),
+    };
+    let change_directory =
+        notebook_path.as_ref().map(|path| path.join(&folder));
 
     if !configuration.archives {
         let context =
@@ -134,7 +146,10 @@ pub async fn merge(
         },
     };
 
-    if !change_directory.is_dir() {
+    if !change_directory
+        .as_ref()
+        .is_some_and(|directory| directory.is_dir())
+    {
         return match tarball_bytes {
             None => Err(OperationError::ChangeNotFound {
                 notebook: notebook_name,
@@ -167,6 +182,12 @@ pub async fn merge(
             });
         }
     }
+    // Past the archive gate a live namespace exists, so both
+    // paths resolved above are present.
+    let notebook_path =
+        notebook_path.expect("live namespace implies resolved notebook path");
+    let change_directory = change_directory
+        .expect("live namespace implies resolved change directory");
     // Dead changes never merge: the status gate precedes every
     // repository effect, the review gate, and any deletion. Force
     // does not bypass it.

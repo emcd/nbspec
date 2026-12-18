@@ -10,8 +10,39 @@ use nbspec::interchange::{self, ExportOptions, ImportOptions};
 use nbspec::mcp::{self, McpConfiguration};
 use nbspec::operations::{self, OperationError};
 
-#[tokio::main]
-async fn main() -> ExitCode {
+fn main() -> ExitCode {
+    normalize_relative_nb_dir();
+    tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .expect("build tokio runtime")
+        .block_on(run())
+}
+
+/// Absolutizes a relative explicit `NB_DIR` against the current
+/// directory before the runtime starts: baseline store
+/// resolution accepted relative explicit stores, while nb-api
+/// 0.5.x requires absolute store paths. Executable-only
+/// normalization — the shared library constructor stays free of
+/// process-global writes for any embedded caller. Empty values
+/// keep their unset equivalence and are untouched.
+fn normalize_relative_nb_dir() {
+    let Some(value) = std::env::var_os("NB_DIR") else {
+        return;
+    };
+    let path = std::path::PathBuf::from(&value);
+    if !value.is_empty()
+        && path.is_relative()
+        && let Ok(absolute) = std::path::absolute(&path)
+    {
+        // SAFETY: this runs on the process main thread before
+        // the Tokio runtime exists, so no other thread can read
+        // the environment concurrently.
+        unsafe { std::env::set_var("NB_DIR", absolute) };
+    }
+}
+
+async fn run() -> ExitCode {
     let arguments = Cli::parse();
     match dispatch(arguments).await {
         Ok(()) => ExitCode::SUCCESS,
@@ -101,10 +132,8 @@ async fn run_change_verb(
     arguments: &Cli,
     command: &Command,
 ) -> Result<(), DispatchError> {
-    let config = nb_api::Config {
-        notebook: arguments.notebook.clone(),
-        ..nb_api::Config::default()
-    };
+    let config =
+        operations::context::pinned_nb_config(arguments.notebook.clone());
     let client = nb_api::NbClient::new(&config).map_err(|e| {
         DispatchError::Service(anyhow::Error::msg(e.to_string()))
     })?;

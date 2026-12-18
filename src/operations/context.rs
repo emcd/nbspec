@@ -44,10 +44,24 @@ pub(crate) async fn load_change_context(
     let root = project_root();
     let configuration = load_configuration(&root)?;
     let folder = change_folder(proposal_id);
-    let change_directory = client
+    // Missing-notebook lifecycle (pinned per entry point): reads
+    // never create a notebook; an absent notebook means the
+    // proposal namespace is absent, reported as such instead of
+    // a raw nb-api NotFound. Other failures propagate.
+    let notebook_root = match client
         .show_notebook_path(Some(notebook_name.as_str()))
-        .await?
-        .join(&folder);
+        .await
+    {
+        Ok(root) => root,
+        Err(nb_api::NbError::NotFound { .. }) => {
+            return Err(OperationError::ChangeNotFound {
+                notebook: notebook_name,
+                proposal_id: proposal_id.to_string(),
+            });
+        },
+        Err(error) => return Err(error.into()),
+    };
+    let change_directory = notebook_root.join(&folder);
     if !change_directory.is_dir() {
         return Err(OperationError::ChangeNotFound {
             notebook: notebook_name,
@@ -87,6 +101,23 @@ pub(crate) fn resolve_notebook_name(
         .map(String::from)
         .or_else(nb_api::derive_git_notebook_name)
         .ok_or(OperationError::NotebookUnresolved)
+}
+
+/// Builds the nb-api client configuration shared by the CLI, the
+/// MCP server, and tests. Notebook store resolution is nb-api's
+/// domain and is taken as-is (resolver-default precedence):
+/// an rc assignment may override the `NB_DIR` seed exactly as
+/// real `nb` behaves. No app-level precedence pin, probe, or
+/// validation is layered on top; the resolver is the single
+/// authoritative reader of the active rc. The one shim lives
+/// in the executable entry point (see the `nbspec` binary),
+/// which absolutizes a relative explicit `NB_DIR` before the
+/// runtime starts.
+pub fn pinned_nb_config(notebook: Option<String>) -> nb_api::Config {
+    nb_api::Config {
+        notebook,
+        ..nb_api::Config::default()
+    }
 }
 
 /// Resolves the project repository root, falling back to the current

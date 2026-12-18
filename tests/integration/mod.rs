@@ -21,6 +21,8 @@ mod mcp_lifecycle;
 #[cfg(all(unix, feature = "live-nb"))]
 mod retirement;
 #[cfg(all(unix, feature = "live-nb"))]
+mod store_parity;
+#[cfg(all(unix, feature = "live-nb"))]
 mod strict_lifecycle;
 #[cfg(all(unix, feature = "live-nb"))]
 mod validate_sweeps;

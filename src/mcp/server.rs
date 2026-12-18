@@ -10,7 +10,7 @@
 use std::sync::Arc;
 
 use anyhow::{Context as _, Result};
-use nb_api::{Config as NbConfig, NbClient, derive_git_notebook_name};
+use nb_api::{NbClient, derive_git_notebook_name};
 use rmcp::{
     ErrorData as McpError, ServiceExt,
     handler::server::wrapper::Parameters,
@@ -114,10 +114,9 @@ impl McpServer {
         // Logged once at startup so operators can see what the
         // server picked up. Goes to stderr (MCP stdio is separate).
         eprintln!("nbspec-mcp: notebook={notebook} source={source}");
-        let nb_config = NbConfig {
-            notebook: Some(notebook.clone()),
-            ..NbConfig::default()
-        };
+        let nb_config = crate::operations::context::pinned_nb_config(Some(
+            notebook.clone(),
+        ));
         let client = NbClient::new(&nb_config)
             .context("failed to construct nb client")?;
         validate_notebook_exists(&client, &notebook).await?;
@@ -159,16 +158,17 @@ pub fn resolve_notebook(
     }
 }
 
-/// Confirms the resolved notebook is known to `nb`. The check uses
-/// `notebooks()` rather than `notebook_path()` because the path
-/// lookup would silently succeed for any notebook name `nb` has
-/// ever seen, even one that has been removed.
+/// Confirms the resolved notebook is a ready notebook in the
+/// store. The check uses the typed notebook-name listing rather
+/// than the path lookup because the path lookup would silently
+/// succeed for any notebook name ever seen, even one that has
+/// been removed.
 async fn validate_notebook_exists(
     client: &NbClient,
     notebook: &str,
 ) -> Result<()> {
-    let listing = client.list_notebooks().await?;
-    if listing.lines().any(|line| line.trim() == notebook) {
+    let names = client.list_notebook_names().await?;
+    if names.iter().any(|name| name == notebook) {
         return Ok(());
     }
     Err(anyhow::anyhow!(

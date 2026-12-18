@@ -51,13 +51,52 @@ impl McpHarness {
         harness
     }
 
+    /// Like [`Self::spawn`], but applies environment overrides
+    /// after the fixture environment (a `None` value removes the
+    /// variable) — for notebook store-selection parity pins.
+    pub(crate) async fn spawn_with_overrides(
+        fixture: &Fixture,
+        overrides: &[(&str, Option<&str>)],
+    ) -> Self {
+        let mut harness =
+            Self::spawn_uninitialized_inner(fixture, overrides).await;
+        harness.initialize().await;
+        harness
+    }
+
     /// Spawns the server without running the MCP initialize handshake,
     /// so tests can prove pre-initialize requests (e.g. the SEP-2575
     /// `server/discover` probe) are answered instead of terminating
     /// the server.
     pub(crate) async fn spawn_uninitialized(fixture: &Fixture) -> Self {
+        Self::spawn_uninitialized_inner(fixture, &[]).await
+    }
+
+    /// Like [`Self::spawn_uninitialized`], with environment
+    /// overrides applied after the fixture environment.
+    pub(crate) async fn spawn_uninitialized_with_overrides(
+        fixture: &Fixture,
+        overrides: &[(&str, Option<&str>)],
+    ) -> Self {
+        Self::spawn_uninitialized_inner(fixture, overrides).await
+    }
+
+    async fn spawn_uninitialized_inner(
+        fixture: &Fixture,
+        overrides: &[(&str, Option<&str>)],
+    ) -> Self {
         let mut command = TokioCommand::new(env!("CARGO_BIN_EXE_nbspec"));
         fixture.configure_tokio(&mut command);
+        for (key, value) in overrides {
+            match value {
+                Some(text) => {
+                    command.env(key, text);
+                },
+                None => {
+                    command.env_remove(key);
+                },
+            }
+        }
         command
             .arg("serve")
             .arg("mcp")

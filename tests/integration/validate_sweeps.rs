@@ -6,7 +6,8 @@ use serde_json::{Value, json};
 
 use super::harness::Fixture;
 use super::lifecycle::{
-    SPECIFICATION, commit_notebook, nbspec, stderr_of, stdout_of,
+    SPECIFICATION, commit_notebook, nbspec, nbspec_with_notebook, stderr_of,
+    stdout_of,
 };
 use super::mcp_client::McpHarness;
 
@@ -214,6 +215,58 @@ fn empty_proposals_sweep_succeeds_with_zero_totals() {
         "{}",
         stdout_of(&swept)
     );
+}
+
+#[test]
+fn missing_notebook_proposals_sweep_is_zero_items_without_creation() {
+    let fixture = Fixture::new();
+    let missing = fixture
+        .notebook_path()
+        .parent()
+        .unwrap()
+        .join("no-such-notebook");
+    let swept = nbspec_with_notebook(
+        &fixture,
+        "no-such-notebook",
+        &["validate", "proposals"],
+    );
+    assert!(swept.status.success(), "{}", stderr_of(&swept));
+    assert!(
+        stdout_of(&swept)
+            .starts_with("validate: 0 passed, 0 failed (0 items)"),
+        "{}",
+        stdout_of(&swept)
+    );
+    assert!(!missing.exists(), "read must not create the notebook");
+}
+
+#[test]
+fn missing_notebook_bare_validate_still_sweeps_artifacts() {
+    let fixture = Fixture::new();
+    let specs = fixture.project_root().join("documentation/specifications");
+    std::fs::create_dir_all(&specs).unwrap();
+    std::fs::write(specs.join("good.md"), GOOD_ARTIFACT).unwrap();
+    let missing = fixture
+        .notebook_path()
+        .parent()
+        .unwrap()
+        .join("no-such-notebook");
+
+    let swept =
+        nbspec_with_notebook(&fixture, "no-such-notebook", &["validate"]);
+    assert!(swept.status.success(), "{}", stderr_of(&swept));
+    let output = stdout_of(&swept);
+    assert!(
+        output.starts_with("validate: 1 passed, 0 failed (1 items)"),
+        "{output}"
+    );
+    assert!(
+        output.contains(
+            "- artifact documentation/specifications/good.md: valid"
+        ),
+        "{output}"
+    );
+    assert!(!missing.exists(), "read must not create the notebook");
 }
 
 #[tokio::test]

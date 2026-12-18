@@ -6,7 +6,8 @@ use std::path::PathBuf;
 
 use super::harness::Fixture;
 use super::lifecycle::{
-    CHANGE_ID, SPECIFICATION, nbspec, stderr_of, stdout_of,
+    CHANGE_ID, SPECIFICATION, nbspec, nbspec_with_notebook, stderr_of,
+    stdout_of,
 };
 
 /// Merge with `archives = false` materializes, warns loudly, and
@@ -542,6 +543,82 @@ fn historical_archive_lookup_reports_already_merged() {
     assert!(
         output.contains("already merged"),
         "historical retired lookup must succeed: {output}"
+    );
+}
+
+fn missing_notebook_dir(fixture: &Fixture) -> PathBuf {
+    fixture
+        .notebook_path()
+        .parent()
+        .unwrap()
+        .join("no-such-notebook")
+}
+
+#[test]
+fn missing_notebook_merge_reports_already_merged_from_archive() {
+    let fixture = Fixture::new();
+    write_historical_archive(&fixture, CHANGE_ID);
+    let merged = nbspec_with_notebook(
+        &fixture,
+        "no-such-notebook",
+        &["merge", CHANGE_ID],
+    );
+    assert!(merged.status.success(), "{}", stderr_of(&merged));
+    let output = stdout_of(&merged);
+    assert!(
+        output.contains("already merged"),
+        "archive lookup must run without a notebook: {output}"
+    );
+    assert!(
+        !missing_notebook_dir(&fixture).exists(),
+        "merge read path must not create the notebook"
+    );
+}
+
+#[test]
+fn missing_notebook_merge_without_archive_reports_not_found() {
+    let fixture = Fixture::new();
+    let merged = nbspec_with_notebook(
+        &fixture,
+        "no-such-notebook",
+        &["merge", CHANGE_ID],
+    );
+    assert!(!merged.status.success(), "{}", stdout_of(&merged));
+    let combined = format!("{}{}", stdout_of(&merged), stderr_of(&merged));
+    assert!(
+        combined.contains("proposal not found"),
+        "absent notebook and archive must read as absent proposal: {combined}"
+    );
+    assert!(
+        !missing_notebook_dir(&fixture).exists(),
+        "merge read path must not create the notebook"
+    );
+}
+
+#[test]
+fn missing_notebook_merge_invalid_archive_occupant_refuses() {
+    let fixture = Fixture::new();
+    let archives = fixture.project_root().join("documentation/archives");
+    std::fs::create_dir_all(&archives).unwrap();
+    std::fs::write(
+        archives.join(format!("{CHANGE_ID}.tar.zst")),
+        b"not an archive",
+    )
+    .unwrap();
+    let merged = nbspec_with_notebook(
+        &fixture,
+        "no-such-notebook",
+        &["merge", CHANGE_ID],
+    );
+    assert!(!merged.status.success(), "{}", stdout_of(&merged));
+    let combined = format!("{}{}", stdout_of(&merged), stderr_of(&merged));
+    assert!(
+        combined.contains("archive"),
+        "invalid occupant must refuse by name: {combined}"
+    );
+    assert!(
+        !missing_notebook_dir(&fixture).exists(),
+        "merge read path must not create the notebook"
     );
 }
 

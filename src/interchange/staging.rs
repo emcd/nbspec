@@ -240,7 +240,7 @@ pub async fn ensure_folder(
     notebook: Option<&str>,
 ) -> Result<(), crate::operations::OperationError> {
     let listing = client
-        .list_notes(Some(folder), &[], Some(1), notebook)
+        .list_notes_typed(Some(folder), &[], Some(1), notebook)
         .await;
     if listing.is_ok() {
         return Ok(());

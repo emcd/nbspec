@@ -32,7 +32,7 @@ use nb_api::testing::NbTestEnv;
 
 pub use nbspec::git_env::scrub_git_env;
 
-/// Combines nb-api's hermetic [`NbTestEnv`] notebook fixture with a
+/// Combines nb-api's true-`nb` wrapper [`NbTestEnv`] notebook fixture with a
 /// scratch project repository rooted at the fixture's working
 /// directory. Spawned nbspec binaries (and their internal `nb`
 /// subprocesses) run with the fixture environment applied and
@@ -52,7 +52,7 @@ impl Fixture {
     /// initializes a scratch git repository with a pinned project
     /// configuration at the fixture's working directory.
     pub fn new() -> Self {
-        let env = NbTestEnv::new().expect("NbTestEnv");
+        let env = NbTestEnv::new_nb_wrapper().expect("NbTestEnv");
         let project_root = env.working_dir().to_path_buf();
         init_scratch_project(&project_root);
         Self { env, project_root }

@@ -6,7 +6,9 @@
 use serde_json::{Value, json};
 
 use super::harness::Fixture;
-use super::lifecycle::{CHANGE_ID, nbspec, stderr_of, stdout_of};
+use super::lifecycle::{
+    CHANGE_ID, nbspec, nbspec_with_notebook, stderr_of, stdout_of,
+};
 use super::mcp_client::McpHarness;
 
 fn first_text(result: &Value) -> String {
@@ -447,4 +449,89 @@ async fn custom_structure_instructions_payloads_are_exact() {
     assert!(structured["description"].is_null(), "{structured}");
     assert!(structured["instruction"].is_null(), "{structured}");
     assert_eq!(structured["requires"], json!([]));
+}
+
+#[test]
+fn display_missing_notebook_reports_proposal_not_found_without_creation() {
+    let fixture = Fixture::new();
+    let missing = fixture
+        .notebook_path()
+        .parent()
+        .unwrap()
+        .join("no-such-notebook");
+    for arguments in [
+        &["display", "status", "add-sample"][..],
+        &["display", "instructions", "add-sample", "summary"][..],
+    ] {
+        let shown =
+            nbspec_with_notebook(&fixture, "no-such-notebook", arguments);
+        assert!(!shown.status.success(), "{}", stdout_of(&shown));
+        let combined = format!("{}{}", stdout_of(&shown), stderr_of(&shown));
+        assert!(
+            combined.contains(
+                "proposal not found in notebook no-such-notebook: add-sample"
+            ),
+            "{combined}"
+        );
+        assert!(
+            !missing.exists(),
+            "display read must not create the notebook"
+        );
+    }
+}
+
+#[test]
+fn status_with_contents_lists_folders_and_files_together() {
+    let fixture = Fixture::new();
+    let created = nbspec(&fixture, &["create", CHANGE_ID, "--title", "Demo"]);
+    assert!(created.status.success(), "{}", stderr_of(&created));
+    let namespace = fixture.notebook_path().join("proposals").join(CHANGE_ID);
+    // Designs scope holds only a subfolder: the listing must
+    // render the folder entry, not (empty).
+    let nested = namespace.join("designs/nested");
+    std::fs::create_dir_all(&nested).unwrap();
+    std::fs::write(nested.join("notes.md"), "# Nested design\n").unwrap();
+    // Specifications scope mixes files and a subfolder.
+    let specs = namespace.join("specifications");
+    std::fs::write(specs.join("aaa.md"), "# Aaa\n").unwrap();
+    std::fs::write(specs.join("mmm.md"), "# Mmm\n").unwrap();
+    let inner = specs.join("zzz-dir");
+    std::fs::create_dir_all(&inner).unwrap();
+    std::fs::write(inner.join("inner.md"), "# Inner\n").unwrap();
+
+    let shown = nbspec(
+        &fixture,
+        &["display", "status", "--include-contents", CHANGE_ID],
+    );
+    assert!(shown.status.success(), "{}", stderr_of(&shown));
+    let output = stdout_of(&shown);
+    let designs_at = output.find("## designs/").unwrap_or_else(|| {
+        panic!("designs listing section missing: {output}")
+    });
+    let designs_end = output[designs_at + 1..]
+        .find("\n## ")
+        .map(|offset| designs_at + 1 + offset)
+        .unwrap_or(output.len());
+    let designs_section = &output[designs_at..designs_end];
+    assert!(
+        designs_section.contains("designs/nested"),
+        "folders-only scope must list the folder entry: {output}"
+    );
+    assert!(
+        !designs_section.contains("(empty)"),
+        "folders-only scope must not render (empty): {output}"
+    );
+    let aaa = output
+        .find("specifications/aaa.md")
+        .unwrap_or_else(|| panic!("aaa entry missing: {output}"));
+    let mmm = output
+        .find("specifications/mmm.md")
+        .unwrap_or_else(|| panic!("mmm entry missing: {output}"));
+    let zzz = output
+        .find("specifications/zzz-dir")
+        .unwrap_or_else(|| panic!("zzz-dir entry missing: {output}"));
+    assert!(
+        aaa < mmm && mmm < zzz,
+        "mixed entries must interleave in lexical path order: {output}"
+    );
 }
