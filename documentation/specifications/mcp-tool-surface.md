@@ -1,4 +1,4 @@
-<!-- nbspec: change=rename-change-terminology notebook=nbspec note=proposals/rename-change-terminology/specifications/mcp-tool-surface.md hash=sha256:18af9f295e1d212486e4a2179ee527471bc927a005a57959a51fe186de92aaa0 -->
+<!-- nbspec: change=adopt-nb-api-0-5 notebook=nbspec note=proposals/adopt-nb-api-0-5/specifications/mcp_tool_surface.md hash=sha256:4b46a4aebba4b2fd7e6d116f027b6b24b5a6a958d23d3ae299df68f14d007594 -->
 # mcp-tool-surface
 
 ## Requirements
@@ -438,3 +438,37 @@ to successfully read documents.
 - **WHEN** a durable document cannot be read as UTF-8
 - **THEN** the item fails with the read error and carries no
   grammar diagnostics
+
+### Requirement: Folder listings render typed entries
+
+Folder listings in the status-with-contents display SHALL render one line per typed notebook entry — notes and folders together — in the form `[<selector>] <path>`, ordered lexically by path across both kinds. A folder scope that exists and holds no entries, or an absent folder scope in an existing notebook, SHALL render `(empty)`. A scope that exists but is not a directory, a failed listing, or an absent notebook SHALL NOT render `(empty)`; those cases follow the display unreadable path. Listing text is rendered by nbspec from typed entries; it is no longer passed through from the `nb` binary's own listing output.
+
+#### Scenario: Listing renders selector and path per entry
+
+- **WHEN** an operator runs ``display status --include-contents add-foo`` and a listed folder holds entries
+- **THEN** each folder listing line carries the entry's selector in brackets followed by its path
+
+#### Scenario: Mixed notes and folders render together in path order
+
+- **WHEN** a listed folder holds both note files and subfolders
+- **THEN** the listing interleaves note and folder lines ordered lexically by path, with no kind dropped
+
+#### Scenario: Folders-only scope lists folders rather than empty
+
+- **WHEN** a listed folder holds only subfolders and no note files
+- **THEN** the listing renders the folder entries instead of `(empty)`
+
+#### Scenario: Empty or absent folder renders (empty)
+
+- **WHEN** the status-with-contents view lists a folder that holds no entries or does not exist
+- **THEN** the listing renders `(empty)` rather than failing
+
+#### Scenario: Non-directory scope is unreadable, not empty
+
+- **WHEN** a listed path exists as a regular file instead of a folder
+- **THEN** the display reports the listing as unreadable rather than `(empty)`
+
+#### Scenario: Absent notebook does not render empty
+
+- **WHEN** folder listings are classified against a notebook that does not exist
+- **THEN** the listing follows the unreadable path rather than rendering `(empty)`
