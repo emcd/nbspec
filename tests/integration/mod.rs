@@ -27,6 +27,8 @@ mod strict_lifecycle;
 #[cfg(all(unix, feature = "live-nb"))]
 mod survey;
 #[cfg(all(unix, feature = "live-nb"))]
+mod survey_views;
+#[cfg(all(unix, feature = "live-nb"))]
 mod validate_sweeps;
 #[cfg(all(unix, feature = "live-nb"))]
 mod work_gate;

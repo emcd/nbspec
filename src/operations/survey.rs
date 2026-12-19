@@ -1,9 +1,6 @@
-//! Survey: the read-only across-notebook overview. Composes the
-//! existing machines: validate candidate listing (with the survey
-//! no-follow confinement policy), verdict evaluation over confined
-//! reads, merge-gate strict work capture, `validate proposal`
-//! checks, and artifacts-sweep enumeration. Writes nothing, and a
-//! failing entry never sinks the report.
+//! Survey: read-only across-notebook overview and archives views.
+//! Composes validate listing/enumeration, confined verdict reads,
+//! strict work capture, and validation checks. Writes nothing.
 
 use std::collections::HashSet;
 use std::path::Path;
@@ -12,7 +9,8 @@ use jiff::Timestamp;
 use nb_api::NbClient;
 use serde_json::{Value, json};
 
-use crate::grammar::parse_requirements_container;
+use crate::format::{MarkdownFormat, StorageFormat};
+use crate::interpretations::{PrimaryUnitDescriptor, primary_unit_descriptor};
 use crate::merge_targets::probe_confined_directory;
 use crate::operations::helpers::{
     CapturedWork, capture_work_note, captured_work,
@@ -31,20 +29,71 @@ use super::validate::{
 };
 use super::{OperationError, OperationOutcome, OperationResult};
 
-/// Width of the text progress bars, in characters.
 const BAR_WIDTH: usize = 20;
 
-/// Terminal lifecycle statuses, classified before gate and work
-/// state but sorted last: merge refuses terminal proposals, so
-/// they are never actionable work.
+/// Terminal statuses (classified first, sorted last).
 const TERMINAL_STATUSES: [&str; 3] = ["archived", "superseded", "abandoned"];
 
-/// Renders the whole-notebook survey. Per-entry failures are
-/// report rows; only notebook-resolution, configuration/structure
-/// load, and notebook-root access failures (other than absence)
-/// fail before any report. Absent notebooks contribute zero
-/// proposal entries.
+/// Which survey view to render.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum SurveyView {
+    #[default]
+    Overview,
+    Archives,
+}
+
+/// Dispatches one survey view. The overview resolves and reads
+/// the notebook; the archives view is repository-only (see
+/// [`survey_archives`]).
 pub async fn survey(
+    client: &NbClient,
+    notebook: Option<&str>,
+    view: SurveyView,
+) -> OperationResult {
+    match view {
+        SurveyView::Overview => survey_overview(client, notebook).await,
+        SurveyView::Archives => survey_archives(notebook),
+    }
+}
+
+/// Renders the archives view (configuration load only: no
+/// structure resolution, no notebook access; best-effort label).
+fn survey_archives(notebook: Option<&str>) -> OperationResult {
+    let root = project_root();
+    let configuration = crate::configuration::load_configuration(&root)?;
+    let label = notebook
+        .map(str::to_string)
+        .or_else(nb_api::derive_git_notebook_name);
+    let (completed, completed_error) =
+        completed_changes(&root, &configuration);
+    let mut text = match &label {
+        Some(name) => format!("Survey archives of notebook {name}\n"),
+        None => "Survey archives\n".to_string(),
+    };
+    text.push_str(&"─".repeat(64));
+    let noun = pluralize(completed.len(), "proposal");
+    text.push_str(&format!("\n● {} completed {noun}\n", completed.len()));
+    if let Some(error) = &completed_error {
+        text.push_str(&format!("(unavailable: {})\n", first_line(error)));
+    }
+    if completed.is_empty() && completed_error.is_none() {
+        text.push_str("(none)\n");
+    }
+    for id in &completed {
+        text.push_str(&format!("● {id}\n"));
+    }
+    let structured = json!({
+        "notebook": label,
+        "completed": completed,
+        "completed_error": completed_error,
+    });
+    Ok(OperationOutcome::new(text, structured))
+}
+
+/// Renders the overview. Per-entry failures are report rows;
+/// only resolution/config/structure/root-access failures (bar
+/// absence) fail before any report.
+async fn survey_overview(
     client: &NbClient,
     notebook: Option<&str>,
 ) -> OperationResult {
@@ -54,7 +103,6 @@ pub async fn survey(
     let structure =
         crate::structures::resolve_structure(None, &configuration)?;
     let now = Timestamp::now();
-
     // Proposal entries: confined candidate listing, then a
     // confined RECORD precheck before the shared context loader
     // reads anything (the loader's own rendering confinement
@@ -87,31 +135,18 @@ pub async fn survey(
         ));
     }
     sort_proposals(&mut entries);
-
     let inventory = inventory(&root, &structure);
-    let (completed, completed_error) =
-        completed_changes(&root, &configuration);
-
-    let counts =
-        SurveyCounts::summarize(&entries, &inventory, &completed, &structure);
+    let counts = SurveyCounts::summarize(&entries, &inventory, &structure);
     let text = render_text(
         &notebook_name,
         &counts,
         &entries,
         &inventory,
         &structure,
-        &completed,
-        &completed_error,
         now,
     );
-    let structured = structured_payload(
-        &notebook_name,
-        &counts,
-        &entries,
-        &inventory,
-        &completed,
-        &completed_error,
-    );
+    let structured =
+        structured_payload(&notebook_name, &counts, &entries, &inventory);
     Ok(OperationOutcome::new(text, structured))
 }
 
@@ -353,29 +388,29 @@ fn sort_proposals(entries: &mut [ProposalEntry]) {
     });
 }
 
-/// One durable-inventory row: a counted document, a presence
-/// row, or a fail-closed error entry.
+/// One inventory row: counted, presence, or error entry.
 struct InventoryEntry {
     artifact_index: usize,
     class_id: Option<String>,
     artifact_id: Option<String>,
     path: String,
-    requirements: Option<usize>,
+    units: Option<usize>,
+    unit_name: Option<String>,
     error: Option<String>,
 }
 
-/// Per-kind durable counts over error-free entries.
+/// Per-kind artifact counts over error-free entries.
 struct KindSummary {
     class_id: String,
     documents: usize,
-    requirements: Option<usize>,
+    units: Option<usize>,
+    unit_name: Option<String>,
 }
 
 /// Summary counts; active/progress exclude error and terminal
 /// entries, kind counts exclude inventory error entries.
 struct SurveyCounts {
     active_proposals: usize,
-    completed_changes: usize,
     tasks_complete: usize,
     tasks_total: usize,
     kinds: Vec<KindSummary>,
@@ -385,7 +420,6 @@ impl SurveyCounts {
     fn summarize(
         entries: &[ProposalEntry],
         inventory: &[InventoryEntry],
-        completed: &[String],
         structure: &crate::structures::Structure,
     ) -> Self {
         let mut active = 0;
@@ -411,7 +445,6 @@ impl SurveyCounts {
         let kinds = kind_summaries(inventory, structure);
         Self {
             active_proposals: active,
-            completed_changes: completed.len(),
             tasks_complete,
             tasks_total,
             kinds,
@@ -423,13 +456,12 @@ impl SurveyCounts {
     }
 }
 
-fn is_delta_kind(
+fn unit_descriptor(
     structure: &crate::structures::Structure,
     artifact: &crate::structures::ArtifactDecl,
-) -> bool {
-    contract_for(structure, &artifact.contract).is_some_and(|contract| {
-        contract.interpretation == "delta-specification"
-    })
+) -> Option<PrimaryUnitDescriptor> {
+    contract_for(structure, &artifact.contract)
+        .and_then(|contract| primary_unit_descriptor(&contract.interpretation))
 }
 
 fn kind_summaries(
@@ -442,28 +474,33 @@ fn kind_summaries(
         .enumerate()
         .filter(|(_, artifact)| artifact.storage.location.is_some())
         .map(|(index, artifact)| {
-            let delta = is_delta_kind(structure, artifact);
+            // Numeric totals only when survey can count this kind
+            // (descriptor + same external guard as entries).
+            let countable =
+                unit_descriptor(structure, artifact).filter(|_| {
+                    external_artifact_error(artifact, structure, "the survey")
+                        .is_none()
+                });
             let mut documents = 0;
-            let mut requirements = 0usize;
+            let mut units = 0usize;
             for entry in inventory {
                 if entry.artifact_index == index && entry.error.is_none() {
                     documents += 1;
-                    requirements += entry.requirements.unwrap_or(0);
+                    units += entry.units.unwrap_or(0);
                 }
             }
             KindSummary {
                 class_id: artifact.class_id.clone(),
                 documents,
-                requirements: delta.then_some(requirements),
+                units: countable.map(|_| units),
+                unit_name: countable.map(|d| d.unit_name.to_string()),
             }
         })
         .collect()
 }
 
 /// Builds the inventory from shared confined enumeration.
-/// Rows are a census, not validation: missing/empty containers
-/// count zero, parsed blocks count regardless of scenario rules,
-/// unauthored non-spec documents are presence rows.
+/// Rows are a census, not validation (see spec).
 fn inventory(
     root: &Path,
     structure: &crate::structures::Structure,
@@ -476,7 +513,8 @@ fn inventory(
             class_id: error.class_id,
             artifact_id: None,
             path: error.id,
-            requirements: None,
+            units: None,
+            unit_name: None,
             error: Some(error.message),
         })
         .collect();
@@ -487,7 +525,8 @@ fn inventory(
             class_id: Some(document.class_id.clone()),
             artifact_id: Some(document.artifact_id.clone()),
             path: document.path.clone(),
-            requirements: None,
+            units: None,
+            unit_name: None,
             error: Some(message),
         };
         let Some(contract) = contract_for(structure, &artifact.contract)
@@ -506,15 +545,29 @@ fn inventory(
         }
         match std::fs::read_to_string(&document.absolute) {
             Ok(content) => {
-                let requirements = (contract.interpretation
-                    == "delta-specification")
-                    .then(|| parse_requirements_container(&content).len());
+                // No-launch guard ahead of count dispatch: the
+                // external check above returned for every
+                // profile-bound artifact, so only profile-less
+                // (native) artifacts reach counting, and they
+                // dispatch exclusively to the native in-process
+                // Markdown format — never to a subprocess format.
+                let descriptor =
+                    primary_unit_descriptor(&contract.interpretation);
+                let counted = descriptor.and_then(|descriptor| {
+                    MarkdownFormat
+                        .primary_unit_count(&content)
+                        .map(|count| (count, descriptor.unit_name))
+                });
+                let (units, unit_name) = counted
+                    .map(|(count, name)| (Some(count), Some(name.to_string())))
+                    .unwrap_or((None, None));
                 entries.push(InventoryEntry {
                     artifact_index: document.artifact_index,
                     class_id: Some(document.class_id.clone()),
                     artifact_id: Some(document.artifact_id.clone()),
                     path: document.path.clone(),
-                    requirements,
+                    units,
+                    unit_name,
                     error: None,
                 });
             },
@@ -533,11 +586,11 @@ fn sort_inventory(
     entries: &mut [InventoryEntry],
     structure: &crate::structures::Structure,
 ) {
-    let delta_kinds: HashSet<usize> = structure
+    let unit_kinds: HashSet<usize> = structure
         .artifacts
         .iter()
         .enumerate()
-        .filter(|(_, artifact)| is_delta_kind(structure, artifact))
+        .filter(|(_, artifact)| unit_descriptor(structure, artifact).is_some())
         .map(|(index, _)| index)
         .collect();
     entries.sort_by(|left, right| {
@@ -548,11 +601,11 @@ fn sort_inventory(
                 (Some(_), None) => std::cmp::Ordering::Greater,
                 (Some(_), Some(_)) => left.path.cmp(&right.path),
                 (None, None) => {
-                    if delta_kinds.contains(&left.artifact_index) {
+                    if unit_kinds.contains(&left.artifact_index) {
                         right
-                            .requirements
+                            .units
                             .unwrap_or(0)
-                            .cmp(&left.requirements.unwrap_or(0))
+                            .cmp(&left.units.unwrap_or(0))
                             .then_with(|| left.path.cmp(&right.path))
                     } else {
                         left.path.cmp(&right.path)
@@ -562,7 +615,7 @@ fn sort_inventory(
     });
 }
 
-/// Enumerates completed changes under confinement. Lexically
+/// Enumerates completed proposals under confinement. Lexically
 /// escaping configured directories are refused by configuration
 /// loading before this runs; runtime failures and symlinked
 /// occupants are `completed_error` outcomes.
@@ -673,15 +726,20 @@ fn first_line(text: &str) -> &str {
     text.lines().next().unwrap_or_default()
 }
 
-#[allow(clippy::too_many_arguments)]
+fn pluralize(count: usize, singular: &str) -> String {
+    if count == 1 {
+        singular.to_string()
+    } else {
+        format!("{singular}s")
+    }
+}
+
 fn render_text(
     notebook_name: &str,
     counts: &SurveyCounts,
     entries: &[ProposalEntry],
     inventory: &[InventoryEntry],
     structure: &crate::structures::Structure,
-    completed: &[String],
-    completed_error: &Option<String>,
     now: Timestamp,
 ) -> String {
     let mut text = format!("Survey of notebook {notebook_name}\n");
@@ -692,38 +750,33 @@ fn render_text(
         "proposals"
     };
     text.push_str(&format!(
-        "\n● {} active {proposal_noun} · {} completed changes\n",
-        counts.active_proposals, counts.completed_changes
+        "\n● {} active {proposal_noun}\n",
+        counts.active_proposals
     ));
     let kind_parts: Vec<String> = counts
         .kinds
         .iter()
-        .map(|kind| match kind.requirements {
-            Some(requirements) => {
-                let noun = if requirements == 1 {
-                    "requirement"
-                } else {
-                    "requirements"
-                };
+        .map(|kind| match kind.units {
+            Some(units) => {
+                let noun = pluralize(
+                    units,
+                    kind.unit_name.as_deref().unwrap_or("unit"),
+                );
                 format!(
-                    "{} {} ({requirements} {noun})",
+                    "{} {} ({units} {noun})",
                     kind.documents, kind.class_id
                 )
             },
             None => format!("{} {}", kind.documents, kind.class_id),
         })
         .collect();
-    text.push_str(&format!(
-        "● durable documents: {}\n",
-        kind_parts.join(", ")
-    ));
+    text.push_str(&format!("● artifacts: {}\n", kind_parts.join(", ")));
     text.push_str(&format!(
         "● tasks {} of {} ({}%)\n",
         counts.tasks_complete,
         counts.tasks_total,
         counts.tasks_percent()
     ));
-
     text.push_str("\n## proposals\n");
     if entries.is_empty() {
         text.push_str("(none)\n");
@@ -732,22 +785,8 @@ fn render_text(
         text.push_str(&render_proposal(entry, now));
     }
 
-    text.push_str("\n## durable documents\n");
+    text.push_str("\n## artifacts\n");
     render_inventory(&mut text, inventory, structure);
-
-    text.push_str("\n## completed changes\n");
-    if let Some(error) = completed_error {
-        text.push_str(&format!("(unavailable: {})\n", first_line(error)));
-    }
-    if completed.is_empty() {
-        if completed_error.is_none() {
-            text.push_str("(none)\n");
-        }
-    } else {
-        for id in completed {
-            text.push_str(&format!("● {id}\n"));
-        }
-    }
     text
 }
 
@@ -844,16 +883,15 @@ fn render_inventory(
                     entry.path,
                     first_line(error)
                 ));
-            } else if let Some(requirements) = entry.requirements {
-                let noun = if requirements == 1 {
-                    "requirement"
-                } else {
-                    "requirements"
-                };
+            } else if let Some(units) = entry.units {
+                let noun = pluralize(
+                    units,
+                    entry.unit_name.as_deref().unwrap_or("unit"),
+                );
                 text.push_str(&format!(
                     "▪ {} — {} {noun} — {}\n",
                     entry.artifact_id.as_deref().unwrap_or_default(),
-                    requirements,
+                    units,
                     entry.path
                 ));
             } else {
@@ -875,18 +913,17 @@ fn structured_payload(
     counts: &SurveyCounts,
     entries: &[ProposalEntry],
     inventory: &[InventoryEntry],
-    completed: &[String],
-    completed_error: &Option<String>,
 ) -> Value {
     let proposals: Vec<Value> = entries.iter().map(proposal_json).collect();
-    let durable_kinds: Vec<Value> = counts
+    let artifact_kinds: Vec<Value> = counts
         .kinds
         .iter()
         .map(|kind| {
             json!({
                 "class_id": kind.class_id,
                 "documents": kind.documents,
-                "requirements": kind.requirements,
+                "units": kind.units,
+                "unit_name": kind.unit_name,
             })
         })
         .collect();
@@ -897,7 +934,8 @@ fn structured_payload(
                 "class_id": entry.class_id,
                 "artifact_id": entry.artifact_id,
                 "path": entry.path,
-                "requirements": entry.requirements,
+                "units": entry.units,
+                "unit_name": entry.unit_name,
                 "error": entry.error,
             })
         })
@@ -906,7 +944,6 @@ fn structured_payload(
         "notebook": notebook_name,
         "counts": {
             "active_proposals": counts.active_proposals,
-            "completed_changes": counts.completed_changes,
             "tasks": {
                 "complete": counts.tasks_complete,
                 "total": counts.tasks_total,
@@ -914,10 +951,8 @@ fn structured_payload(
             },
         },
         "proposals": proposals,
-        "durable_kinds": durable_kinds,
+        "artifact_kinds": artifact_kinds,
         "inventory": inventory_json,
-        "completed": completed,
-        "completed_error": completed_error,
     })
 }
 

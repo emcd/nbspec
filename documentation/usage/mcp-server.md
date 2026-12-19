@@ -48,7 +48,8 @@ each entry carries `note`, `artifact_id`, `line` (nullable), and
 prefer text can still scrape the conventional
 `note:line: [artifact] message` lines.
 
-The `survey` tool takes no arguments and returns the
-whole-notebook overview (see [Survey](survey.md)): summary
-counts, proposal entries with typed work/valid/gate fields, the
-durable inventory rows, and completed changes.
+The `survey` tool takes a `view` parameter (`overview` by
+default, or `archives`; see [Survey](survey.md)). The overview
+returns summary counts, proposal entries with typed
+work/valid/gate fields, and the artifacts inventory rows; the
+archives view returns completed proposals only.

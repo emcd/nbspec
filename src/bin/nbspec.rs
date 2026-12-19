@@ -4,7 +4,8 @@ use std::process::ExitCode;
 
 use clap::Parser;
 use nbspec::cli::{
-    Cli, Command, DisplayView, ServeService, ValidateView, failure_report,
+    Cli, Command, DisplayView, ServeService, SurveyView, ValidateView,
+    failure_report,
 };
 use nbspec::interchange::{self, ExportOptions, ImportOptions};
 use nbspec::mcp::{self, McpConfiguration};
@@ -174,7 +175,15 @@ async fn run_change_verb(
                 .await
             },
         },
-        Command::Survey => operations::survey(&client, notebook).await,
+        Command::Survey { view } => {
+            let view = match view {
+                Some(SurveyView::Archives) => {
+                    operations::survey::SurveyView::Archives
+                },
+                _ => operations::survey::SurveyView::Overview,
+            };
+            operations::survey(&client, notebook, view).await
+        },
         Command::Render { proposal_id, diff } => {
             operations::render(&client, notebook, proposal_id, *diff).await
         },

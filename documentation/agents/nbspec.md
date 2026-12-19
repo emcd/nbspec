@@ -101,8 +101,10 @@ this file is the procedure reference, not the implementation.
   instruction for one proposal part.
 - `nbspec survey` — read-only whole-notebook overview:
   actionable-first proposal entries (gate, work, validation,
-  age), the durable-document inventory with requirement
-  counts, and completed changes.
+  age) and the artifacts inventory with primary-unit counts.
+  `nbspec survey archives` lists completed proposals from the
+  configured archive directory (repository-only; no notebook or
+  structure reads).
 - `nbspec merge <proposal-id>` — transfer durable documents with
   provenance and drift protection.
 - `nbspec render <proposal-id>` — deterministic scratch-tree render.

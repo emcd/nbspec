@@ -72,3 +72,82 @@ fn gate_status_maps_evaluations_and_names_reviewers() {
     );
     assert_eq!(gate_status_of(&GateEvaluation::NoVerdict), ("absent", None));
 }
+
+#[test]
+fn interpretation_registry_declares_delta_specification_units_only() {
+    use nbspec::interpretations::primary_unit_descriptor;
+    let descriptor = primary_unit_descriptor("delta-specification")
+        .expect("delta-specification declares primary units");
+    assert_eq!(descriptor.unit_name, "requirement");
+    assert_eq!(primary_unit_descriptor("design-note"), None);
+    assert_eq!(primary_unit_descriptor("decision-record"), None);
+    assert_eq!(primary_unit_descriptor("summary"), None);
+    assert_eq!(primary_unit_descriptor("bogus"), None);
+}
+
+#[test]
+fn markdown_format_counts_primary_units_census_style() {
+    use nbspec::format::{MarkdownFormat, StorageFormat};
+    let two = "# x\n\n## Requirements\n\n\
+               ### Requirement: Alpha\nThe system SHALL a.\n\n\
+               ### Requirement: Beta\nThe system SHALL b.\n\n\
+               ## Requirements\n\n\
+               ### Requirement: Gamma\nThe system SHALL c.\n";
+    assert_eq!(MarkdownFormat.primary_unit_count(two), Some(3));
+    // Missing container counts zero (census), never refuses.
+    assert_eq!(
+        MarkdownFormat.primary_unit_count("# x\n\nProse.\n"),
+        Some(0)
+    );
+}
+
+/// A format that offers no counting capability: its generic
+/// unit parser panics if called, modeling a subprocess-backed
+/// format whose parse would launch. The default
+/// `primary_unit_count` must report no capability without ever
+/// dispatching to `parse_target_units`.
+struct TripwireFormat;
+
+impl nbspec::format::StorageFormat for TripwireFormat {
+    fn format_name(&self) -> &'static str {
+        "tripwire"
+    }
+    fn normalize_unit_name(&self, name: &str) -> String {
+        name.to_string()
+    }
+    fn parse_target_units(
+        &self,
+        _content: &str,
+    ) -> Result<Vec<nbspec::format::TargetUnit>, nbspec::extension::NamedFailure>
+    {
+        panic!("generic unit parser must not be dispatched for counting")
+    }
+    fn parse_delta(
+        &self,
+        _content: &str,
+    ) -> Result<nbspec::format::DeltaPlan, nbspec::extension::NamedFailure>
+    {
+        panic!("unused in tripwire")
+    }
+    fn check_delta_coherence(&self, _content: &str) -> Result<(), String> {
+        Ok(())
+    }
+    fn reheader_unit(&self, name: &str, _current_header: &str) -> String {
+        name.to_string()
+    }
+    fn supports_nested_units(&self) -> bool {
+        false
+    }
+    fn document_frame(&self, _content: &str) -> nbspec::format::DocumentFrame {
+        nbspec::format::DocumentFrame::default()
+    }
+    fn structural_mask(&self, lines: &[&str]) -> Vec<bool> {
+        vec![false; lines.len()]
+    }
+}
+
+#[test]
+fn default_primary_unit_count_never_dispatches_generic_parser() {
+    use nbspec::format::StorageFormat;
+    assert_eq!(TripwireFormat.primary_unit_count("# x\n"), None);
+}

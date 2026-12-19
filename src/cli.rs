@@ -91,11 +91,15 @@ pub enum Command {
         strict: bool,
     },
 
-    /// Surveys the whole notebook: active proposals with gate,
-    /// work, and validation state in actionable-first order, the
-    /// durable-document inventory with requirement counts, and
-    /// completed changes. Read-only.
-    Survey,
+    /// Surveys the whole notebook. Bare (or `overview`) reports
+    /// active proposals with gate, work, and validation state in
+    /// actionable-first order plus the artifacts inventory with
+    /// primary-unit counts; `archives` lists completed proposals
+    /// from the configured archive directory. Read-only.
+    Survey {
+        #[command(subcommand)]
+        view: Option<SurveyView>,
+    },
 
     /// Validates proposals and/or durable artifacts against
     /// their structures. With a target subcommand, validates that
@@ -219,6 +223,20 @@ pub enum Command {
         #[command(subcommand)]
         service: ServeService,
     },
+}
+
+/// Views of `nbspec survey`. Bare `survey` (or the explicit
+/// `overview` subcommand) denotes the whole-notebook overview;
+/// `archives` lists completed proposals only.
+#[derive(Debug, Subcommand)]
+pub enum SurveyView {
+    /// Whole-notebook overview: active proposals and the
+    /// artifacts inventory. Equivalent to bare `survey`.
+    Overview,
+
+    /// Completed proposals from the configured archive
+    /// directory, sorted by proposal id.
+    Archives,
 }
 
 /// Views of `nbspec display`. The view is required: there is no

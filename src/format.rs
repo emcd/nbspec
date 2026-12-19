@@ -109,6 +109,22 @@ pub trait StorageFormat {
         &self,
         content: &str,
     ) -> Result<Vec<TargetUnit>, NamedFailure>;
+    /// Opt-in native primary-unit counting for census surfaces
+    /// (the survey inventory): `Some(count)` when this format
+    /// offers in-process counting of its primary units, `None`
+    /// by default when it does not. The default deliberately
+    /// does NOT fall back to [`Self::parse_target_units`]: that
+    /// generic parser may launch a subprocess (the extension
+    /// format implements it that way), so a no-launch caller
+    /// must never treat it as a counting path. Counting-capable
+    /// formats override this method only with an in-process
+    /// implementation; census tolerance (counting units in
+    /// otherwise invalid documents) is the implementer's
+    /// contract.
+    fn primary_unit_count(&self, content: &str) -> Option<usize> {
+        let _ = content;
+        None
+    }
     /// Parses the delta operations of a delta note. Operations
     /// naming empty units refuse; planning never applies
     /// unchecked operations.
@@ -195,6 +211,10 @@ impl StorageFormat for MarkdownFormat {
             .iter()
             .map(TargetUnit::from)
             .collect())
+    }
+
+    fn primary_unit_count(&self, content: &str) -> Option<usize> {
+        Some(parse_target_blocks(content).len())
     }
 
     fn parse_delta(&self, content: &str) -> Result<DeltaPlan, NamedFailure> {

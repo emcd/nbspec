@@ -22,8 +22,8 @@ use rmcp::{
 use crate::mcp::errors::{operation_result, validation_result};
 use crate::mcp::params::{
     CreateArgs, DisplayArgs, DisplayViewArg, ExportArgs, ImportArgs,
-    MergeArgs, RenderArgs, ReviewArgs, Supplied, SurveyArgs, ValidateArgs,
-    ValidateTargetArg,
+    MergeArgs, RenderArgs, ReviewArgs, Supplied, SurveyArgs, SurveyViewArg,
+    ValidateArgs, ValidateTargetArg,
 };
 
 /// Configuration provided when booting the MCP stdio service.
@@ -304,30 +304,60 @@ impl McpServer {
     #[tool(
         name = "survey",
         description = "Surveys the whole notebook. Maps to the \
-                       `nbspec survey` CLI verb. Takes no arguments. \
-                       Reports summary counts, then every active \
+                       `nbspec survey` CLI verb. view=overview (default) \
+                       reports summary counts, then every active \
                        proposal in actionable-first order (lifecycle \
                        status, humanized age, task progress, \
                        validation state, and per-gate review status \
                        current/stale/revise-outstanding/absent/\
-                       unreadable), then the durable-document \
-                       inventory grouped by artifact kind with \
-                       requirement counts, then completed changes. \
-                       Read-only: writes nothing and creates no \
-                       notebook; per-entry failures are error rows \
-                       inside the report, never a sunk survey."
+                       unreadable), then the artifacts inventory \
+                       grouped by kind with primary-unit counts; it \
+                       reports no completed proposals. \
+                       view=archives lists completed proposals from \
+                       the configured archive directory. Read-only: \
+                       writes nothing and creates no notebook; \
+                       per-entry failures are error rows inside the \
+                       overview report, never a sunk survey."
     )]
     async fn survey(
         &self,
         Parameters(args): Parameters<SurveyArgs>,
     ) -> Result<CallToolResult, McpError> {
         let _dispatch = self.context.dispatch.lock().await;
-        let SurveyArgs {} = args;
-        let output = crate::operations::survey(
-            &self.context.client,
-            Some(&self.context.notebook),
-        )
-        .await;
+        let invalid = |message: &str| {
+            Err(crate::operations::OperationError::InvalidArgument(
+                message.to_string(),
+            ))
+        };
+        let output = match args.view {
+            Supplied::Absent => {
+                crate::operations::survey(
+                    &self.context.client,
+                    Some(&self.context.notebook),
+                    crate::operations::survey::SurveyView::Overview,
+                )
+                .await
+            },
+            Supplied::Value(SurveyViewArg::Overview) => {
+                crate::operations::survey(
+                    &self.context.client,
+                    Some(&self.context.notebook),
+                    crate::operations::survey::SurveyView::Overview,
+                )
+                .await
+            },
+            Supplied::Value(SurveyViewArg::Archives) => {
+                crate::operations::survey(
+                    &self.context.client,
+                    Some(&self.context.notebook),
+                    crate::operations::survey::SurveyView::Archives,
+                )
+                .await
+            },
+            Supplied::Null => {
+                invalid("view must be overview or archives when supplied")
+            },
+        };
         operation_result(output)
     }
 

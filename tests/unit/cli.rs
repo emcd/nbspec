@@ -81,21 +81,42 @@ fn review_verb_parses_with_gate_default() {
 }
 
 #[test]
-fn survey_verb_parses_bare() {
+fn survey_verb_parses_bare_overview_and_archives_views() {
     use clap::Parser;
-    use nbspec::cli::{Cli, Command};
-    let cli = Cli::parse_from(["nbspec", "survey"]);
+    use nbspec::cli::{Cli, Command, SurveyView};
+    let bare = Cli::parse_from(["nbspec", "survey"]);
     assert!(
-        matches!(cli.command, Command::Survey),
-        "bare survey parses with no target or options"
+        matches!(bare.command, Command::Survey { view: None }),
+        "bare survey parses as the overview with no subcommand"
+    );
+    let overview = Cli::parse_from(["nbspec", "survey", "overview"]);
+    assert!(
+        matches!(
+            overview.command,
+            Command::Survey {
+                view: Some(SurveyView::Overview)
+            }
+        ),
+        "explicit overview subcommand parses"
+    );
+    let archives = Cli::parse_from(["nbspec", "survey", "archives"]);
+    assert!(
+        matches!(
+            archives.command,
+            Command::Survey {
+                view: Some(SurveyView::Archives)
+            }
+        ),
+        "archives subcommand parses"
     );
 }
 
 #[test]
-fn survey_verb_refuses_positional_and_unknown_arguments() {
+fn survey_verb_refuses_positional_unknown_arguments() {
     use clap::Parser;
     use nbspec::cli::Cli;
     assert!(Cli::try_parse_from(["nbspec", "survey", "add-demo"]).is_err());
+    assert!(Cli::try_parse_from(["nbspec", "survey", "bogus"]).is_err());
     assert!(Cli::try_parse_from(["nbspec", "survey", "--bogus"]).is_err());
 }
 

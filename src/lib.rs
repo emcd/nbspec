@@ -17,6 +17,7 @@ pub mod format;
 pub mod git_env;
 pub mod grammar;
 pub mod interchange;
+pub mod interpretations;
 pub mod mcp;
 pub mod merge_plan;
 pub mod merge_refusals;

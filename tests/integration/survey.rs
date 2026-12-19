@@ -5,15 +5,13 @@
 
 use std::process::Command;
 
-use serde_json::json;
-
 use super::harness::Fixture;
 use super::lifecycle::{
     SPECIFICATION, nbspec, nbspec_with_notebook, stderr_of, stdout_of,
 };
 use super::mcp_client::McpHarness;
 
-fn author_change(fixture: &Fixture, id: &str) {
+pub(super) fn author_change(fixture: &Fixture, id: &str) {
     let created = nbspec(fixture, &["create", id, "--title", "Demo"]);
     assert!(created.status.success(), "{}", stderr_of(&created));
     let dir = fixture.notebook_path().join("proposals").join(id);
@@ -26,7 +24,7 @@ fn author_change(fixture: &Fixture, id: &str) {
         .unwrap();
 }
 
-fn change_dir(fixture: &Fixture, id: &str) -> std::path::PathBuf {
+pub(super) fn change_dir(fixture: &Fixture, id: &str) -> std::path::PathBuf {
     fixture.notebook_path().join("proposals").join(id)
 }
 
@@ -67,8 +65,14 @@ fn set_updated_at(fixture: &Fixture, id: &str, timestamp: &str) {
     std::fs::write(&path, edited).unwrap();
 }
 
-fn survey_stdout(fixture: &Fixture) -> String {
+pub(super) fn survey_stdout(fixture: &Fixture) -> String {
     let surveyed = nbspec(fixture, &["survey"]);
+    assert!(surveyed.status.success(), "{}", stderr_of(&surveyed));
+    stdout_of(&surveyed)
+}
+
+pub(super) fn archives_stdout(fixture: &Fixture) -> String {
+    let surveyed = nbspec(fixture, &["survey", "archives"]);
     assert!(surveyed.status.success(), "{}", stderr_of(&surveyed));
     stdout_of(&surveyed)
 }
@@ -79,13 +83,13 @@ fn proposal_line<'a>(text: &'a str, id: &str) -> &'a str {
         .unwrap_or_else(|| panic!("no proposal line for {id}:\n{text}"))
 }
 
-fn write_durable(fixture: &Fixture, rel: &str, body: &str) {
+pub(super) fn write_durable(fixture: &Fixture, rel: &str, body: &str) {
     let path = fixture.project_root().join(rel);
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(path, body).unwrap();
 }
 
-fn spec_with_requirements(count: usize) -> String {
+pub(super) fn spec_with_requirements(count: usize) -> String {
     let mut body = "# demo\n\n## Requirements\n".to_string();
     for index in 0..count {
         body.push_str(&format!(
@@ -124,10 +128,12 @@ fn populated_survey_reports_counts_inventory_and_completed() {
     std::fs::write(archives.join("notes.txt"), b"x").unwrap();
 
     let text = survey_stdout(&fixture);
+    assert!(text.contains("● 2 active proposals\n"), "{text}");
     assert!(
-        text.contains("● 2 active proposals · 2 completed changes"),
-        "{text}"
+        !text.contains("completed"),
+        "overview omits completed entirely:\n{text}"
     );
+    assert!(text.contains("## artifacts"), "{text}");
     assert!(
         text.contains(
             "2 specifications (3 requirements), 1 designs, 0 decisions"
@@ -143,11 +149,21 @@ fn populated_survey_reports_counts_inventory_and_completed() {
         text.find("▪ alpha-spec").unwrap() < text.find("▪ beta-spec").unwrap(),
         "specs sort by requirement count descending:\n{text}"
     );
-    assert!(
-        text.find("● aaa").unwrap() < text.find("● zzz").unwrap(),
-        "{text}"
-    );
     assert!(!text.contains("notes.txt"), "{text}");
+
+    let archived = nbspec(&fixture, &["survey", "archives"]);
+    assert!(archived.status.success(), "{}", stderr_of(&archived));
+    let archives_text = stdout_of(&archived);
+    assert!(
+        archives_text.contains("● 2 completed proposals"),
+        "{archives_text}"
+    );
+    assert!(
+        archives_text.find("● aaa").unwrap()
+            < archives_text.find("● zzz").unwrap(),
+        "{archives_text}"
+    );
+    assert!(!archives_text.contains("## proposals"), "{archives_text}");
 }
 
 #[test]
@@ -342,7 +358,7 @@ fn malformed_record_is_an_error_entry_and_absent_proposals_dir_is_none() {
     let text = survey_stdout(&fixture);
     assert!(proposal_line(&text, "add-bad").contains("error:"), "{text}");
     assert!(proposal_line(&text, "add-good").contains("valid"), "{text}");
-    assert!(text.contains("● 1 active proposal ·"), "{text}");
+    assert!(text.contains("● 1 active proposal\n"), "{text}");
 
     let fixture = Fixture::new();
     let proposals = fixture.notebook_path().join("proposals");
@@ -435,7 +451,7 @@ fn fifo_fixed_note_is_error_row_without_stalling_survey() {
     assert!(line.contains("error:"), "{line}");
     assert!(line.contains("not a regular file"), "{line}");
     assert!(proposal_line(&text, "add-beta").contains("valid"), "{text}");
-    assert!(text.contains("● 1 active proposal ·"), "{text}");
+    assert!(text.contains("● 1 active proposal\n"), "{text}");
 }
 
 #[test]
@@ -495,7 +511,11 @@ fn inventory_census_counts_missing_containers_and_malformed_blocks() {
     assert!(report.contains("no #### Scenario: block"), "{report}");
 }
 
-fn write_custom_structure(fixture: &Fixture, name: &str, body: &str) {
+pub(super) fn write_custom_structure(
+    fixture: &Fixture,
+    name: &str,
+    body: &str,
+) {
     let config_dir = fixture.configuration_directory();
     let structures = config_dir.join("structures");
     std::fs::create_dir_all(&structures).unwrap();
@@ -509,8 +529,8 @@ fn write_custom_structure(fixture: &Fixture, name: &str, body: &str) {
     .unwrap();
 }
 
-#[test]
-fn external_inventory_documents_are_error_entries_without_launching() {
+#[tokio::test]
+async fn external_inventory_documents_are_error_entries_without_launching() {
     let fixture = Fixture::new();
     write_custom_structure(
         &fixture,
@@ -575,6 +595,40 @@ contract = \"design-contract\"
     assert!(text.contains("does not launch"), "{text}");
     assert!(text.contains("does not invoke"), "{text}");
     assert!(text.contains("0 specifications"), "{text}");
+    assert!(
+        !text.contains("(0 requirements)"),
+        "external kind reports no numeric total:\n{text}"
+    );
+
+    // Structured pin: the external unit-bearing kind summary is
+    // null (no counting capability), beside the per-document
+    // error entry with null units — never a numeric zero.
+    let mut harness = McpHarness::spawn(&fixture).await;
+    let response = harness.call_tool("survey", serde_json::Map::new()).await;
+    let structured = &response["result"]["structuredContent"];
+    let specs = structured["artifact_kinds"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|kind| kind["class_id"] == "specifications")
+        .expect("specifications kind");
+    assert_eq!(specs["documents"], 0);
+    assert_eq!(specs["units"], serde_json::Value::Null);
+    assert_eq!(specs["unit_name"], serde_json::Value::Null);
+    let entry = structured["inventory"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["path"] == "documentation/specifications/good.md")
+        .expect("good.md entry");
+    assert_eq!(entry["units"], serde_json::Value::Null);
+    assert!(
+        entry["error"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("does not launch"),
+        "{entry}"
+    );
 }
 
 #[cfg(unix)]
@@ -725,193 +779,4 @@ fn absent_notebook_cli_succeeds_without_creation() {
     assert!(text.contains("## proposals\n(none)"), "{text}");
     assert!(text.contains("▪ good — 1 requirement"), "{text}");
     assert!(!missing.exists(), "survey must not create the notebook");
-}
-
-#[cfg(unix)]
-#[test]
-fn archive_runtime_escape_and_symlinked_occupants_are_completed_error() {
-    // Runtime escape: lexically valid configured directory replaced
-    // on disk by a symlink out of the project.
-    let fixture = Fixture::new();
-    let outside = fixture.home_dir().join("outside-archives");
-    std::fs::create_dir_all(&outside).unwrap();
-    std::fs::write(outside.join("secret-change.tar.zst"), b"x").unwrap();
-    let docs = fixture.project_root().join("documentation");
-    std::fs::create_dir_all(&docs).unwrap();
-    std::os::unix::fs::symlink(&outside, docs.join("archives")).unwrap();
-    let text = survey_stdout(&fixture);
-    assert!(
-        text.contains("(unavailable: cannot list archive directory"),
-        "{text}"
-    );
-    assert!(!text.contains("secret-change"), "{text}");
-
-    // Symlinked occupants: excluded, named ascending, others listed.
-    let fixture = Fixture::new();
-    let archives = fixture.project_root().join("documentation/archives");
-    std::fs::create_dir_all(&archives).unwrap();
-    std::fs::write(archives.join("real.tar.zst"), b"x").unwrap();
-    std::os::unix::fs::symlink(
-        archives.join("real.tar.zst"),
-        archives.join("zzz.tar.zst"),
-    )
-    .unwrap();
-    std::os::unix::fs::symlink(
-        archives.join("real.tar.zst"),
-        archives.join("aaa.tar.zst"),
-    )
-    .unwrap();
-    let text = survey_stdout(&fixture);
-    assert!(
-        text.contains("symlinked archive entries: aaa.tar.zst, zzz.tar.zst"),
-        "{text}"
-    );
-    assert!(text.contains("● real"), "{text}");
-}
-
-#[test]
-fn lexically_escaping_archive_directory_is_a_configuration_failure() {
-    let fixture = Fixture::new();
-    let general = fixture.configuration_directory().join("general.toml");
-    let current = std::fs::read_to_string(&general).unwrap();
-    std::fs::write(
-        &general,
-        current.replace("documentation/archives", "../outside-archives"),
-    )
-    .unwrap();
-    let surveyed = nbspec(&fixture, &["survey"]);
-    assert!(!surveyed.status.success(), "lexical escape must refuse");
-    let report = format!("{}{}", stdout_of(&surveyed), stderr_of(&surveyed));
-    assert!(report.contains("archive_directory"), "{report}");
-    assert!(!stdout_of(&surveyed).contains("Survey of"), "{report}");
-}
-
-#[test]
-fn mcp_missing_notebook_startup_refuses_before_any_tool() {
-    let fixture = Fixture::new();
-    let mut command = Command::new(env!("CARGO_BIN_EXE_nbspec"));
-    fixture.configure_std(&mut command);
-    command
-        .env("NBSPEC_CONFIG_DIR", fixture.configuration_directory())
-        .args(["serve", "mcp", "--notebook", "no-such-notebook"]);
-    let output = command.output().expect("run server");
-    assert!(
-        !output.status.success(),
-        "missing notebook must refuse startup"
-    );
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("not configured in nb"), "{stderr}");
-}
-
-#[tokio::test]
-async fn mcp_survey_tool_reports_structured_and_refuses_unknown_args() {
-    let fixture = Fixture::new();
-    author_change(&fixture, "add-alpha");
-    author_change(&fixture, "add-missing");
-    std::fs::remove_file(
-        change_dir(&fixture, "add-missing").join("tasks.todo.md"),
-    )
-    .unwrap();
-    write_durable(
-        &fixture,
-        "documentation/specifications/good.md",
-        &spec_with_requirements(1),
-    );
-    write_durable(&fixture, "documentation/archives/done.tar.zst", "x");
-    let mut harness = McpHarness::spawn(&fixture).await;
-
-    let response = harness.call_tool("survey", serde_json::Map::new()).await;
-    let result = response
-        .get("result")
-        .unwrap_or_else(|| panic!("expected result: {response}"));
-    assert_ne!(
-        result.get("isError").and_then(serde_json::Value::as_bool),
-        Some(true),
-        "{response}"
-    );
-    let structured = result
-        .get("structuredContent")
-        .expect("survey structuredContent");
-    assert_eq!(structured["notebook"], json!(fixture.notebook()));
-    assert_eq!(structured["counts"]["active_proposals"], 2);
-    let by_id = |id: &str| {
-        structured["proposals"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|entry| entry["proposal_id"] == id)
-            .unwrap()
-            .clone()
-    };
-    assert_eq!(by_id("add-alpha")["valid"], true);
-    // Missing work keeps percent: 0 alongside the missing flag.
-    assert_eq!(
-        by_id("add-missing")["work"],
-        json!({"complete": 0, "total": 0, "percent": 0, "missing": true})
-    );
-    assert_eq!(structured["completed"], json!(["done"]));
-    assert_eq!(structured["completed_error"], serde_json::Value::Null);
-    assert!(structured["inventory"].is_array());
-
-    // Unknown arguments refuse (empty deny-unknown-fields struct).
-    let response = harness
-        .call_tool(
-            "survey",
-            json!({"bogus": true}).as_object().unwrap().clone(),
-        )
-        .await;
-    let failed = response
-        .get("result")
-        .and_then(|result| result.get("isError"))
-        .and_then(serde_json::Value::as_bool)
-        .unwrap_or(false)
-        || response.get("error").is_some();
-    assert!(failed, "unknown survey argument must refuse: {response}");
-
-    // A started server whose proposals directory disappears still
-    // reports successfully with zero proposals.
-    std::fs::remove_dir_all(fixture.notebook_path().join("proposals"))
-        .unwrap();
-    let response = harness.call_tool("survey", serde_json::Map::new()).await;
-    let result = response
-        .get("result")
-        .unwrap_or_else(|| panic!("expected result: {response}"));
-    assert_ne!(
-        result.get("isError").and_then(serde_json::Value::as_bool),
-        Some(true),
-        "{response}"
-    );
-    let structured =
-        result.get("structuredContent").expect("structuredContent");
-    assert_eq!(structured["proposals"], json!([]));
-
-    // The notebook itself then disappears under the running
-    // server: still a successful zero-proposal report, durable
-    // sections retained, and nothing recreates the notebook.
-    std::fs::remove_dir_all(fixture.notebook_path()).unwrap();
-    let response = harness.call_tool("survey", serde_json::Map::new()).await;
-    let result = response
-        .get("result")
-        .unwrap_or_else(|| panic!("expected result: {response}"));
-    assert_ne!(
-        result.get("isError").and_then(serde_json::Value::as_bool),
-        Some(true),
-        "{response}"
-    );
-    let structured =
-        result.get("structuredContent").expect("structuredContent");
-    assert_eq!(structured["proposals"], json!([]));
-    assert_eq!(structured["counts"]["active_proposals"], 0);
-    assert_eq!(structured["completed"], json!(["done"]));
-    let specs = structured["durable_kinds"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|kind| kind["class_id"] == "specifications")
-        .expect("specifications kind");
-    assert_eq!(specs["documents"], 1);
-    assert!(
-        !fixture.notebook_path().exists(),
-        "survey must not recreate the notebook"
-    );
 }

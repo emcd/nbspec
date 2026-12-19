@@ -185,9 +185,28 @@ pub struct ValidateArgs {
     pub target: Supplied<ValidateTargetArg>,
 }
 
+/// Survey view selector for the MCP `survey` tool. Mirrors the
+/// CLI `nbspec survey` subcommands; omitted means `overview`.
+#[derive(
+    Clone, Copy, Debug, Default, Deserialize, Eq, JsonSchema, PartialEq,
+)]
+#[serde(rename_all = "kebab-case")]
+pub enum SurveyViewArg {
+    /// Whole-notebook overview (the default view).
+    #[default]
+    Overview,
+    /// Completed proposals from the configured archive directory.
+    Archives,
+}
+
 #[derive(Debug, Default, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct SurveyArgs {}
+pub struct SurveyArgs {
+    /// Survey view: `overview` (default) or `archives`.
+    /// Omittable, but typed when supplied.
+    #[serde(default)]
+    pub view: Supplied<SurveyViewArg>,
+}
 
 #[derive(Debug, Default, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
