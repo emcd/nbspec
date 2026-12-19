@@ -1,40 +1,28 @@
-<!-- nbspec: change=adopt-nb-api-0-5 notebook=nbspec note=proposals/adopt-nb-api-0-5/specifications/mcp_tool_surface.md hash=sha256:4b46a4aebba4b2fd7e6d116f027b6b24b5a6a958d23d3ae299df68f14d007594 -->
+<!-- nbspec: change=add-survey-and-spec-inventory notebook=nbspec note=proposals/add-survey-and-spec-inventory/specifications/mcp_tool_surface.md hash=sha256:92d0da0cc9362a3567402f877ecccc56689c729efeac569ff469b9db2dc13104 -->
 # mcp-tool-surface
 
 ## Requirements
 
 ### Requirement: Tool surface parity with the CLI
-The system SHALL expose one MCP tool per CLI verb: `create`,
-`display`, `validate`, `render`, and `merge`.
+The system SHALL expose one MCP tool per CLI verb: `create`, `display`, `validate`, `render`, `merge`, `review`, `import`, `export`, and `survey`.
 
 #### Scenario: Every CLI verb has a corresponding tool
-- **WHEN** a client lists the server's tools
-- **THEN** it sees exactly the five tools above, named
-  identically to the CLI verbs (e.g., `create`, `display`)
-- **AND** the tool descriptions reference the corresponding CLI
-  verb by name so a human reading tool metadata can map to the CLI
+- **WHEN** a client lists the server tools
+- **THEN** it sees exactly the nine tools above, named identically to the CLI verbs (for example `create` or `survey`)
+- **AND** the tool descriptions reference the corresponding CLI verb by name so a human reading tool metadata can map to the CLI
 
 ### Requirement: Entry point is `nbspec serve mcp`
-The system SHALL be launched as a subcommand on the existing
-`nbspec` binary — `nbspec serve mcp` — rather than a separate
-`nbspec-mcp` binary. The subcommand SHALL inherit the global
-`--notebook` flag from the parent `nbspec` CLI.
+The system SHALL be launched as a subcommand on the existing `nbspec` binary — `nbspec serve mcp` — rather than a separate `nbspec-mcp` binary. The subcommand SHALL inherit the global `--notebook` flag from the parent `nbspec` CLI.
 
 #### Scenario: Operator starts the server from a project checkout
-- **WHEN** an operator runs `nbspec serve mcp` inside a git
-  repository
-- **THEN** the server listens on stdio and serves the five
-  tools over the MCP protocol
-- **AND** the inherited `--notebook` flag, when provided, takes
-  precedence over the git-derived notebook name
+- **WHEN** an operator runs `nbspec serve mcp` inside a git repository
+- **THEN** the server listens on stdio and serves the nine tools over the MCP protocol
+- **AND** the inherited `--notebook` flag, when provided, takes precedence over the git-derived notebook name
 
 #### Scenario: Single binary ships the MCP surface
-- **WHEN** a release is published (e.g., `cargo install nbspec`)
-- **THEN** the resulting binary exposes BOTH the existing CLI
-  verbs (create, display, validate, render, merge) AND the
-  `serve mcp` subcommand on the same on-disk artifact
-- **AND** there is no separately-installed `nbspec-mcp` binary
-  to coordinate
+- **WHEN** a release is published (for example `cargo install nbspec`)
+- **THEN** the resulting binary exposes BOTH the existing CLI verbs (create, display, validate, render, merge, review, import, export, survey) AND the `serve mcp` subcommand on the same on-disk artifact
+- **AND** there is no separately-installed `nbspec-mcp` binary to coordinate
 
 ### Requirement: Parameter parity with the CLI
 The system SHALL accept the same parameter names and semantics
@@ -472,3 +460,108 @@ Folder listings in the status-with-contents display SHALL render one line per ty
 
 - **WHEN** folder listings are classified against a notebook that does not exist
 - **THEN** the listing follows the unreadable path rather than rendering `(empty)`
+
+### Requirement: Survey verb and tool report the whole notebook
+The survey SHALL be available as the bare CLI verb `nbspec survey` with no target and no options, and as the MCP tool `survey` with no arguments; the tool SHALL refuse unknown arguments. The survey is read-only: it SHALL NOT create a notebook, folder, or note, SHALL NOT write to the repository working tree, and SHALL NOT create or refresh a scratch tree. Its text output SHALL open with summary counts (active proposal count, completed change count, per-kind durable document counts, and overall task progress over proposals with task data), then SHALL report active proposals, then the durable-document inventory, then completed changes. The active proposal count SHALL count loaded proposals whose lifecycle status is not terminal (error entries and terminal entries are reported in the proposals list but excluded from the active count), overall task progress SHALL sum counted and valid-empty checklists over loaded non-terminal proposals only, and inventory counts SHALL include only error-free entries. The command SHALL exit successfully whenever a report was produced, even when individual entries carry errors or invalid state; only notebook-name resolution failure, configured-structure load failure, or notebook-root access failures other than absence SHALL fail the operation before any report; proposals-directory enumeration failures (a root that exists but cannot be listed, is not a directory, or is a symlink) belong in the report as error entries. An absent notebook SHALL contribute zero proposal entries and SHALL NOT be created, while the durable inventory and completed changes are still reported. The MCP server startup contract is unchanged: a server started against a missing notebook refuses at startup before any tool is callable, so the absent-notebook success case is reached through the CLI or the shared operation, or through a survey on a server already started whose notebook subsequently disappears. The structured payload SHALL carry `notebook`, `proposals` (in report order), `durable_kinds`, `inventory`, `completed`, `completed_error` (null on success), and summary counts. Text rendering SHALL use structural Unicode (section rules, bullet markers, and progress bars drawn from block characters) identically whether output is piped or attached to a terminal, and SHALL NOT depend on terminal detection or styling codes.
+
+#### Scenario: Bare survey reports proposals, inventory, and completed changes
+- **WHEN** an operator runs bare ``nbspec survey`` — or a client calls the MCP `survey` tool — in a notebook holding one proposal, with durable documents and archives present
+- **THEN** the text opens with summary counts naming the proposal count, the completed count, and per-kind durable counts
+- **AND** the report then lists the proposal entry, the durable inventory grouped by kind, and the completed change ids
+- **AND** the structured payload carries the same sections as typed data
+
+#### Scenario: Survey writes nothing
+- **WHEN** a survey runs in a notebook whose notebook directory is absent
+- **THEN** no notebook directory, note, scratch tree, or repository file is created, modified, or deleted
+- **AND** the outcome still succeeds with zero proposal entries
+
+#### Scenario: Failed entries do not fail the survey
+- **WHEN** one proposal cannot be loaded and one durable document cannot be read
+- **THEN** the survey still reports the remaining proposals, inventory, and completed changes, with error entries for the failures
+- **AND** the command exits successfully
+
+#### Scenario: Missing notebook refuses at MCP startup but succeeds on the CLI
+- **WHEN** an MCP server is started against a notebook that does not exist
+- **THEN** startup refuses naming the missing notebook and no tool, including `survey`, is callable
+- **AND** the CLI survey in the same situation succeeds with zero proposal entries, as does a survey on a server already started whose notebook subsequently disappears
+
+### Requirement: Survey proposal entries carry gate, work, and validation state
+Proposal candidates SHALL be selected under the same valid-id rule the `validate proposals` sweep uses for real directories: direct child directories of `proposals/` whose names pass proposal-id validation, selected before any meta load, in proposal-id order for loading (the survey-only no-follow refusal below deliberately diverges from validate candidate metadata handling). Survey proposal reads SHALL be confined without following links against the notebook tree as inspected: the proposals root, each candidate directory, and each candidate RECORD note SHALL be inspected with non-following metadata before any bytes are loaded or serialized, and shapes present at inspection (symlinks, non-regular occupants, canonical escapes from the resolved notebook root) SHALL be refused as specified here, while concurrent modification of the namespace during the survey is outside the contract (the notebook is single-operator plain-folder storage, and a writer able to mutate it concurrently can already alter its contents directly, so no time-of-check/time-of-use guarantee is made), and a symlinked proposals root SHALL yield one error entry (proposal id `proposals`) with no candidates, a symlinked candidate directory or RECORD note, or a non-regular RECORD occupant SHALL yield an error entry naming the candidate and SHALL NOT be loaded, so no content from outside the namespace reaches the report. Only real directories are candidates (subject to the same valid-id rule), and every symlinked entry in the proposals directory SHALL yield a named error entry. Verdict reads SHALL be confined the same way before any verdict bytes are parsed or reviewer data reported: the `verdicts/` directory and each regular verdict file SHALL be inspected without following links, an absent verdicts directory reads as no verdicts, and a symlinked or non-directory verdicts path or a symlinked, non-regular, or unreadable verdict occupant SHALL make every gate entry for that proposal `unreadable` carrying the error, with a null reviewer and no verdict data contributed. Artifact rendering and work-note capture remain under their existing namespace confinement (rendering refuses paths escaping the canonical proposal directory and strict work capture refuses symlinked candidates); survey surfaces those failures as its own entries and SHALL NOT bypass them. Each loadable candidate SHALL report `proposal_id`, `title` (null when the RECORD declares none), lifecycle `status`, `structure`, `created_at`, and `updated_at` (RFC 3339), a humanized age in the text derived from `updated_at` (largest whole unit: just now, minutes, hours, or days), task progress from the strict work-note capture the merge gate uses (canonical `tasks.todo.md`, else a unique exact-title candidate; ambiguity, a missing title, invalid UTF-8, or an unparseable checklist yields a `work_error` and null task data rather than silent absence, while verified absence reports zero complete of zero total with `missing` true), task `percent` as the integer floor of complete times 100 over total (0 when total is 0). A proposal is work-clear when it has no `work_error` and either verified task absence or zero unchecked counted items (a valid empty checklist therefore is work-clear; an errored capture never is), mirroring the merge work gate, which accepts verified absence and valid empty checklists and refuses malformed ones. Validation state from the same validation `validate proposal` runs (`valid` boolean and `diagnostic_count`, both null only on load error entries), and one gate entry per known gate. Gate status SHALL be derived by the existing gate evaluation over reviewer positions bound to the current aggregate hash over the confined verdict read: `current` for a satisfied approval, `stale` for a stale approval, `revise-outstanding` for an outstanding revise, `absent` when no verdict addresses the gate, and `unreadable` when verdict notes cannot be read or parsed or the aggregate cannot be computed, carrying the error text; entries other than absent and unreadable SHALL name the evaluated reviewer. A candidate that cannot be loaded (missing or malformed RECORD, mixed notebook layout, rendering or structure failure) SHALL appear as an error entry carrying its proposal id, its error text, and null state fields, and SHALL NOT stop the survey; enumeration failures while listing the proposals directory SHALL likewise appear as error entries and never reduce the survey to a silent zero. Entries SHALL be ordered actionable-first: error entries first (by proposal id, with the id-less proposals-directory error carrying the id `proposals`); then proposals whose merge gate is revise-outstanding; then stale; then current with validation passing and work-clear (ready to merge); then absent gate with validation passing and work-clear (awaiting review, including verified task absence and valid empty checklists); then all remaining non-terminal proposals; then, last, proposals whose lifecycle status is terminal (archived, superseded, or abandoned). Terminal status SHALL be classified before gate and work state, so a terminal proposal reports in the terminal tier regardless of its gate or work state, because merge refuses terminal proposals and they are never actionable work. Within the revise, stale, ready, awaiting, and remaining tiers, ordering SHALL be by task percent ascending (missing or errored task data counts as 0), then `updated_at` ascending (least recently updated first), then proposal id ascending. Terminal-tier entries SHALL order by proposal id. Gate observation SHALL follow the existing gate evaluation even when reviewers disagree: a current approval by any reviewer reports `current` ahead of stale and revise positions, and a stale approval reports `stale` ahead of an outstanding revise. Tiers are ordering recommendations only and SHALL NOT guarantee that merge planning will pass, which still enforces delta coherence, target state, strict policy, and the work gate.
+
+#### Scenario: Gate statuses are current, stale, revise-outstanding, absent, and unreadable
+- **WHEN** five otherwise identical proposals carry, respectively, a current approving merge verdict, an approving verdict bound to a superseded aggregate, an outstanding revise verdict, no verdicts, and a malformed verdict note
+- **THEN** their gate entries report `current`, `stale`, `revise-outstanding`, `absent`, and `unreadable` respectively
+- **AND** the current, stale, and revise entries name the evaluated reviewer, while absent names none and unreadable carries the parse error text
+
+#### Scenario: Malformed RECORD is an error entry and the survey continues
+- **WHEN** one proposal RECORD note is unparseable and a later proposal is valid
+- **THEN** the malformed proposal appears as an error entry naming the load failure with null state fields
+- **AND** the later proposal is still reported in full
+
+#### Scenario: Work progress distinguishes missing, malformed, and counted checklists
+- **WHEN** one proposal has no tasks note, one has a tasks note with no tasks title, and one has two of three items checked
+- **THEN** the first reports zero of zero with `missing` true, the second reports a `work_error` with null task data, and the third reports complete 2, total 3, percent 66
+
+#### Scenario: Validation state mirrors validate
+- **WHEN** one loadable proposal satisfies its structure and one has a differential requirement with no scenario
+- **THEN** the first reports `valid` true with diagnostic count 0 and the second reports `valid` false with a nonzero diagnostic count
+
+#### Scenario: Actionable proposals sort first
+- **WHEN** the notebook holds a draft with no verdict and no checked tasks, a proposal with an outstanding revise verdict, and a proposal whose approving verdict went stale
+- **THEN** the revise-outstanding proposal reports first, the stale proposal second, and the draft after both
+- **AND** within one tier the less complete, then least recently updated, proposal reports first
+
+#### Scenario: Age is humanized in text and typed in structured data
+- **WHEN** a proposal was last updated two days before the survey runs
+- **THEN** its text entry shows a two-day age
+- **AND** its structured entry carries the RFC 3339 `created_at` and `updated_at` timestamps
+
+#### Scenario: Terminal status is classified first and sorted last
+- **WHEN** a superseded proposal carries an outstanding revise verdict and a complete checklist while a draft proposal carries a stale approval
+- **THEN** the stale-approval draft reports in its actionable tier ahead of the superseded proposal, which reports last despite its otherwise actionable gate
+- **AND** neither terminal nor error entries contribute to the active proposal count or overall task progress
+
+#### Scenario: Verified absence and valid-empty are work-clear, malformed is not
+- **WHEN** three valid proposals with current approvals have, respectively, no tasks note, a tasks note with a title and no items, and a tasks note with no tasks title
+- **THEN** the first two are work-clear and report in the ready-to-merge tier
+- **AND** the third carries a `work_error`, is not work-clear, and reports after both
+
+#### Scenario: Gate priority follows existing evaluation across reviewers
+- **WHEN** one reviewer holds a current approval and another holds an outstanding revise on the same proposal
+- **THEN** the gate entry reports `current` naming the approving reviewer
+
+### Requirement: Survey inventory lists durable documents and completed changes
+The inventory SHALL enumerate durable documents from the configured structure exactly as the `validate artifacts` sweep enumerates them: artifacts with a storage location are matched in declaration order with confined directory probes and confined file reads, filename matching strips the template prefix then suffix requiring a nonempty artifact id, and a location binding `{proposal-id}`, an unenumerable template, an escaping or unlistable directory, a non-regular or symlinked match, and a file matched by multiple bindings each yield one fail-closed error entry rather than a silent omission. Requirement counts SHALL be computed only for artifacts whose contract interpretation is `delta-specification`, using the same target parser validation uses (repeated `## Requirements` containers contribute all their blocks); every other kind SHALL report `requirements` null. Inventory rows are a census, not a validation outcome: a delta-specification document with a missing or empty requirements container reports `requirements` 0 as a successful row, requirement blocks are counted exactly as the parser returns them whether or not they satisfy scenario rules, and a non-specification document with no authored content is likewise a successful presence row counted as a document; only documents that cannot be read as UTF-8, cannot be inspected under confinement, or require external processing are error rows. Validation outcomes remain the `validate artifacts` sweep applied over the same enumeration, unchanged. An artifact requiring an external storage parser or binding an external validator SHALL contribute an error entry per matched document and SHALL NOT launch anything. Completed changes SHALL be the stems of regular `*.tar.zst` files in the configured archive directory, confined under the project root without following links and sorted ascending by proposal id; an absent archive directory contributes zero. A lexically escaping configured archive directory remains a configuration failure before any survey report, as today; `completed_error` is reserved for configuration-allowed paths whose on-disk inspection or enumeration fails at runtime (a symlinked or otherwise escaping on-disk directory, a non-directory occupant, or an unlistable directory), yielding an empty list. A symlinked `*.tar.zst` occupant is excluded and named in `completed_error` while other stems are still listed; when several occupants are symlinked, the single `completed_error` SHALL name them all in ascending order so the field is deterministic. Inventory entries SHALL carry `class_id`, `artifact_id` (the filename stem, null on enumeration errors), repository-relative `path`, `requirements`, and `error` (null on success), and SHALL be ordered by artifact declaration order, within a delta-specification kind by requirement count descending then path ascending, within other kinds by path ascending, with error entries after successful entries within their kind by path ascending. The structured `durable_kinds` list SHALL carry one entry per located artifact binding in declaration order with `class_id`, `documents` (error-free count), and `requirements` (the summed count, or null for non-delta-specification kinds), including zero counts for kinds with no documents.
+
+#### Scenario: Inventory counts requirements in deterministic order
+- **WHEN** specifications of nine and three requirements and one design document are present
+- **THEN** the specifications group lists the nine-requirement document first, each followed by its repository-relative path
+- **AND** the design entry carries no requirement count, and `durable_kinds` reports the summed specification requirement total
+
+#### Scenario: Missing containers and malformed-but-countable blocks are census rows
+- **WHEN** one specification has no requirements container, one has an empty container, one has a requirement block with no scenario, and one design document has no authored content
+- **THEN** all four appear as successful inventory rows, the first three with requirement counts 0, 0, and 1, and the design counted as a document with null requirements
+- **AND** none is excluded from the counts, while `validate artifacts` continues to report its own invalid outcomes for the same files
+
+#### Scenario: Unreadable and external documents are error entries excluded from counts
+- **WHEN** a durable document cannot be decoded as UTF-8 and another binds an external parser
+- **THEN** each appears as an inventory error entry with its path and reason, neither contributes to document or requirement counts, and nothing is launched
+- **AND** the survey still succeeds
+
+#### Scenario: Absent storage directory is a zero kind, not an error
+- **WHEN** a located artifact kind has no storage directory in the project
+- **THEN** `durable_kinds` reports zero documents for that kind and the inventory carries no entry or error for it
+
+#### Scenario: Completed changes list archive stems sorted
+- **WHEN** the archive directory holds `b-change.tar.zst` and `a-change.tar.zst` regular files plus an unrelated text file
+- **THEN** the completed list reports `a-change` then `b-change` and ignores the unrelated file
+
+#### Scenario: Unlistable archive directory surfaces completed_error
+- **WHEN** the configured archive directory exists but cannot be listed
+- **THEN** the structured payload carries a non-null `completed_error`, the completed list is empty, and the rest of the survey still reports
+
+#### Scenario: Runtime-escaping archive path and symlinked occupants are completed_error, configuration escape is not
+- **WHEN** the lexically valid configured archive directory is replaced on disk by a symlink escaping the project root
+- **THEN** the survey reports `completed_error` with an empty completed list and the rest of the report is unaffected
+- **AND** when instead two `*.tar.zst` occupants in a real archive directory are symlinks, they are excluded, named in ascending order in the single `completed_error`, and other stems are still listed
+- **AND** a lexically escaping `archive_directory` setting instead fails configuration loading before any report, with no `completed_error` produced
