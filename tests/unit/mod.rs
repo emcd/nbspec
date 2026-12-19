@@ -27,6 +27,7 @@ mod reviews;
 mod strict_merge;
 mod structure_merge;
 mod structures;
+mod survey;
 #[cfg(all(unix, feature = "live-nb"))]
 mod transaction_atomicity;
 mod validation;

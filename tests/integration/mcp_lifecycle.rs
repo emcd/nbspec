@@ -88,7 +88,7 @@ async fn mcp_server_drives_change_lifecycle() {
     let fixture = Fixture::new();
     let mut harness = McpHarness::spawn(&fixture).await;
 
-    // List tools: must include exactly the eight verbs.
+    // List tools: must include exactly the nine verbs.
     let tools_response = harness.list_tools().await;
     let tools = tools_response["result"]["tools"]
         .as_array()
@@ -101,9 +101,9 @@ async fn mcp_server_drives_change_lifecycle() {
         names,
         vec![
             "create", "display", "export", "import", "merge", "render",
-            "review", "validate",
+            "review", "survey", "validate",
         ],
-        "tools/list must expose exactly the eight CLI verbs"
+        "tools/list must expose exactly the nine CLI verbs"
     );
 
     // create: scaffold the change namespace.

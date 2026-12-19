@@ -8,6 +8,7 @@ releases should work but are not exercised in our test matrix).
 
 - [Create](create.md) — scaffold a change namespace
 - [Display](display.md) — status, readiness, work progress, drift
+- [Survey](survey.md) — whole-notebook overview, inventory, completed
 - [Render](render.md) — scratch trees and the complete-change diff
 - [Validate](validate.md) — native grammar validation
 - [Review](review.md) — content-bound verdicts

@@ -80,6 +80,9 @@ pub struct RenderedDocument {
     pub content: String,
 }
 
+/// Optional confined-read checker for render entry points.
+type NoteCheck = fn(&Path) -> Result<(), RenderError>;
+
 /// Renders a change's artifact notes into an ordered document list:
 /// artifacts in structure declaration order, documents within a folder
 /// artifact sorted by path. Notes the change has not authored yet
@@ -95,6 +98,56 @@ pub fn render_documents(
     change_directory: &Path,
     change_folder: &str,
     structure: &Structure,
+) -> Result<Vec<RenderedDocument>, RenderError> {
+    render_documents_inner(change_directory, change_folder, structure, None)
+}
+
+/// Survey-confined rendering: identical to [`render_documents`],
+/// except every note is required to be a regular non-symlink file
+/// immediately before it is read, refusing FIFOs, devices, and
+/// other non-regular occupants that an ordinary pathname read
+/// could block on. Other callers keep the shipped behavior.
+pub(crate) fn render_documents_confined(
+    change_directory: &Path,
+    change_folder: &str,
+    structure: &Structure,
+) -> Result<Vec<RenderedDocument>, RenderError> {
+    render_documents_inner(
+        change_directory,
+        change_folder,
+        structure,
+        Some(require_regular_note),
+    )
+}
+
+fn require_regular_note(path: &Path) -> Result<(), RenderError> {
+    match std::fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.file_type().is_symlink() => {
+            Err(RenderError::io(
+                path,
+                std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    "notebook path is a symlink; refusing to follow",
+                ),
+            ))
+        },
+        Ok(metadata) if metadata.is_file() => Ok(()),
+        Ok(_) => Err(RenderError::io(
+            path,
+            std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "notebook note is not a regular file; refusing",
+            ),
+        )),
+        Err(error) => Err(RenderError::io(path, error)),
+    }
+}
+
+fn render_documents_inner(
+    change_directory: &Path,
+    change_folder: &str,
+    structure: &Structure,
+    check: Option<NoteCheck>,
 ) -> Result<Vec<RenderedDocument>, RenderError> {
     // The change id binds `{proposal-id}` placeholders in location
     // templates; it is the folder name below `proposals/`.
@@ -146,6 +199,7 @@ pub fn render_documents(
             change_folder,
             &gate,
             &resolve_notebook,
+            check,
         )? {
             let (tree_path, source_note, content) = document;
             let target_path = match artifact.storage.location.as_deref() {
@@ -185,6 +239,7 @@ pub fn render_documents(
             change_folder,
             &gate,
             &resolve_notebook,
+            check,
         )? {
             let (tree_path, source_note, content) = document;
             documents.push(RenderedDocument {
@@ -318,6 +373,7 @@ fn render_part_notes(
     change_folder: &str,
     gate: &NamespaceGate,
     resolve_notebook: &dyn Fn(&str) -> Result<String, RenderError>,
+    check: Option<NoteCheck>,
 ) -> Result<Vec<(String, String, String)>, RenderError> {
     use crate::structure_binding::{template_directory, template_suffix};
     if !template.contains("{artifact-id}") {
@@ -326,6 +382,9 @@ fn render_part_notes(
             return Ok(Vec::new());
         };
         refuse_notebook_link(&file)?;
+        if let Some(check) = check {
+            check(&file)?;
+        }
         let content = std::fs::read_to_string(&file)
             .map_err(|error| RenderError::io(&file, error))?;
         return Ok(vec![(
@@ -346,6 +405,9 @@ fn render_part_notes(
         // through a fresh lookup: refuse again here so a swap
         // between listing and read cannot smuggle a link in.
         refuse_notebook_link(&file)?;
+        if let Some(check) = check {
+            check(&file)?;
+        }
         let content = std::fs::read_to_string(&file)
             .map_err(|error| RenderError::io(&file, error))?;
         let materialization = materialization_filename(&relative, &content);

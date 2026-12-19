@@ -174,6 +174,7 @@ async fn run_change_verb(
                 .await
             },
         },
+        Command::Survey => operations::survey(&client, notebook).await,
         Command::Render { proposal_id, diff } => {
             operations::render(&client, notebook, proposal_id, *diff).await
         },

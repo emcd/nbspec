@@ -187,6 +187,10 @@ pub struct ValidateArgs {
 
 #[derive(Debug, Default, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+pub struct SurveyArgs {}
+
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct RenderArgs {
     /// Proposal identifier (notebook folder under `proposals/`).
     pub proposal_id: String,

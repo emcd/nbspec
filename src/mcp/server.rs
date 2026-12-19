@@ -22,7 +22,7 @@ use rmcp::{
 use crate::mcp::errors::{operation_result, validation_result};
 use crate::mcp::params::{
     CreateArgs, DisplayArgs, DisplayViewArg, ExportArgs, ImportArgs,
-    MergeArgs, RenderArgs, ReviewArgs, Supplied, ValidateArgs,
+    MergeArgs, RenderArgs, ReviewArgs, Supplied, SurveyArgs, ValidateArgs,
     ValidateTargetArg,
 };
 
@@ -297,6 +297,37 @@ impl McpServer {
                 }
             },
         };
+        operation_result(output)
+    }
+
+    /// Surveys the whole notebook (CLI: `nbspec survey`).
+    #[tool(
+        name = "survey",
+        description = "Surveys the whole notebook. Maps to the \
+                       `nbspec survey` CLI verb. Takes no arguments. \
+                       Reports summary counts, then every active \
+                       proposal in actionable-first order (lifecycle \
+                       status, humanized age, task progress, \
+                       validation state, and per-gate review status \
+                       current/stale/revise-outstanding/absent/\
+                       unreadable), then the durable-document \
+                       inventory grouped by artifact kind with \
+                       requirement counts, then completed changes. \
+                       Read-only: writes nothing and creates no \
+                       notebook; per-entry failures are error rows \
+                       inside the report, never a sunk survey."
+    )]
+    async fn survey(
+        &self,
+        Parameters(args): Parameters<SurveyArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        let _dispatch = self.context.dispatch.lock().await;
+        let SurveyArgs {} = args;
+        let output = crate::operations::survey(
+            &self.context.client,
+            Some(&self.context.notebook),
+        )
+        .await;
         operation_result(output)
     }
 
@@ -600,7 +631,7 @@ impl rmcp::ServerHandler for McpServer {
             .with_instructions(
                 "nbspec MCP server wrapping the operations library. \
              Exposes one tool per CLI verb: create, display, validate, \
-             render, merge, review, import, export. The notebook is \
+             render, merge, review, import, export, survey. The notebook is \
              resolved once at startup (--notebook flag wins; \
              otherwise git-derived) and held for the server \
              lifetime; per-call notebook overrides are not honored. \

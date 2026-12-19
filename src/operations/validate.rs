@@ -1,5 +1,5 @@
 use std::collections::{HashMap, HashSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use nb_api::NbClient;
 use serde_json::json;
@@ -87,6 +87,188 @@ fn finish_bulk(scope: &str, results: Vec<BulkItemResult>) -> OperationResult {
     }
 }
 
+/// One proposals-enumeration failure: the entry or directory it
+/// belongs to (`proposals` for directory-level failures) and its
+/// error text. Callers shape these into their own reports.
+pub(crate) struct ProposalEnumerationError {
+    pub id: String,
+    pub message: String,
+}
+
+/// The outcome of listing proposal candidates: the resolved
+/// notebook root (`None` when the notebook is absent), sorted
+/// candidate proposal ids, and enumeration failures in encounter
+/// order.
+pub(crate) struct ProposalCandidates {
+    pub notebook_root: Option<PathBuf>,
+    pub names: Vec<String>,
+    pub errors: Vec<ProposalEnumerationError>,
+}
+
+/// Lists proposal candidates: direct child directories of
+/// `proposals/` whose names pass proposal-id validation.
+///
+/// With `confine` false (the validate policy, preserved exactly),
+/// entry metadata follows links and a candidate whose metadata
+/// cannot be read is an enumeration error. With `confine` true
+/// (the survey policy), the proposals root and every entry are
+/// inspected without following links: a symlinked or non-directory
+/// root yields one `proposals` error and no candidates, and a
+/// symlinked entry yields a named error entry.
+///
+/// An absent notebook or absent `proposals/` directory yields no
+/// candidates and no errors; other notebook failures are hard
+/// errors.
+pub(crate) async fn list_proposal_candidates(
+    client: &NbClient,
+    notebook: Option<&str>,
+    confine: bool,
+) -> Result<ProposalCandidates, OperationError> {
+    let notebook_name = resolve_notebook_name(notebook)?;
+    // Missing-notebook lifecycle (pinned): an absent notebook
+    // contributes zero proposal items and creates nothing; other
+    // notebook failures remain hard errors.
+    let notebook_root = match client
+        .show_notebook_path(Some(notebook_name.as_str()))
+        .await
+    {
+        Ok(path) => path,
+        Err(nb_api::NbError::NotFound { .. }) => {
+            return Ok(ProposalCandidates {
+                notebook_root: None,
+                names: Vec::new(),
+                errors: Vec::new(),
+            });
+        },
+        Err(error) => return Err(error.into()),
+    };
+    let proposals_dir = notebook_root.join("proposals");
+    let root_errors = |message: String| ProposalCandidates {
+        notebook_root: Some(notebook_root.clone()),
+        names: Vec::new(),
+        errors: vec![ProposalEnumerationError {
+            id: "proposals".to_string(),
+            message,
+        }],
+    };
+    if confine {
+        match std::fs::symlink_metadata(&proposals_dir) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Ok(ProposalCandidates {
+                    notebook_root: Some(notebook_root),
+                    names: Vec::new(),
+                    errors: Vec::new(),
+                });
+            },
+            Err(error) => {
+                return Ok(root_errors(format!(
+                    "cannot inspect proposals directory: {error}"
+                )));
+            },
+            Ok(metadata) if metadata.file_type().is_symlink() => {
+                return Ok(root_errors(format!(
+                    "proposals directory {} is a symlink; \
+                     refusing to follow",
+                    proposals_dir.display()
+                )));
+            },
+            Ok(metadata) if !metadata.is_dir() => {
+                return Ok(root_errors(format!(
+                    "proposals path {} is not a directory; refusing",
+                    proposals_dir.display()
+                )));
+            },
+            Ok(_) => {},
+        }
+    }
+    let read = match std::fs::read_dir(&proposals_dir) {
+        Ok(read) => read,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(ProposalCandidates {
+                notebook_root: Some(notebook_root),
+                names: Vec::new(),
+                errors: Vec::new(),
+            });
+        },
+        Err(error) => {
+            return Ok(root_errors(format!(
+                "cannot list proposals directory: {error}"
+            )));
+        },
+    };
+    let mut names: Vec<String> = Vec::new();
+    let mut errors: Vec<ProposalEnumerationError> = Vec::new();
+    for entry in read {
+        match entry {
+            Ok(entry) => {
+                let name = entry.file_name().to_string_lossy().into_owned();
+                if confine {
+                    match std::fs::symlink_metadata(entry.path()) {
+                        Ok(metadata) if metadata.file_type().is_symlink() => {
+                            errors.push(ProposalEnumerationError {
+                                id: name.clone(),
+                                message: format!(
+                                    "proposal entry {name} is a symlink; \
+                                     refusing to follow",
+                                ),
+                            });
+                        },
+                        Ok(metadata) => {
+                            if metadata.is_dir()
+                                && validate_change_id(&name).is_ok()
+                            {
+                                names.push(name);
+                            }
+                        },
+                        Err(error) => {
+                            errors.push(ProposalEnumerationError {
+                                id: name.clone(),
+                                message: format!(
+                                    "cannot inspect proposals entry \
+                                     {name}: {error}"
+                                ),
+                            });
+                        },
+                    }
+                } else {
+                    match entry.metadata() {
+                        Ok(meta) => {
+                            if meta.is_dir()
+                                && validate_change_id(&name).is_ok()
+                            {
+                                names.push(name);
+                            }
+                        },
+                        Err(error) => {
+                            errors.push(ProposalEnumerationError {
+                                id: name.clone(),
+                                message: format!(
+                                    "cannot inspect proposals entry \
+                                     {name}: {error}"
+                                ),
+                            });
+                        },
+                    }
+                }
+            },
+            Err(error) => {
+                errors.push(ProposalEnumerationError {
+                    id: "proposals".to_string(),
+                    message: format!(
+                        "cannot list proposals directory: {error}"
+                    ),
+                });
+            },
+        }
+    }
+    names.sort();
+    Ok(ProposalCandidates {
+        notebook_root: Some(notebook_root),
+        names,
+        errors,
+    })
+}
+
 /// Sweeps every change namespace in the notebook.
 ///
 /// Candidates are direct child directories of `proposals/` whose
@@ -131,67 +313,15 @@ async fn sweep_proposals(
     client: &NbClient,
     notebook: Option<&str>,
 ) -> Result<Vec<BulkItemResult>, OperationError> {
-    let notebook_name = resolve_notebook_name(notebook)?;
-    // Missing-notebook lifecycle (pinned): an absent notebook
-    // contributes zero proposal items — exactly like an absent
-    // proposals directory — and creates nothing; bare validate
-    // still sweeps durable artifacts afterwards. Other notebook
-    // failures remain hard errors.
-    let proposals_dir = match client
-        .show_notebook_path(Some(notebook_name.as_str()))
-        .await
-    {
-        Ok(path) => path.join("proposals"),
-        Err(nb_api::NbError::NotFound { .. }) => return Ok(Vec::new()),
-        Err(error) => return Err(error.into()),
-    };
-    let read = match std::fs::read_dir(&proposals_dir) {
-        Ok(read) => read,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return Ok(Vec::new());
-        },
-        Err(error) => {
-            return Ok(vec![BulkItemResult::error(
-                "proposal",
-                "proposals",
-                format!("cannot list proposals directory: {error}"),
-            )]);
-        },
-    };
-    let mut names: Vec<String> = Vec::new();
-    let mut results: Vec<BulkItemResult> = Vec::new();
-    for entry in read {
-        match entry {
-            Ok(entry) => {
-                let name = entry.file_name().to_string_lossy().into_owned();
-                match entry.metadata() {
-                    Ok(meta) => {
-                        if meta.is_dir() && validate_change_id(&name).is_ok() {
-                            names.push(name);
-                        }
-                    },
-                    Err(error) => {
-                        results.push(BulkItemResult::error(
-                            "proposal",
-                            "proposals",
-                            format!(
-                                "cannot inspect proposals entry {name}: {error}"
-                            ),
-                        ));
-                    },
-                }
-            },
-            Err(error) => {
-                results.push(BulkItemResult::error(
-                    "proposal",
-                    "proposals",
-                    format!("cannot list proposals directory: {error}"),
-                ));
-            },
-        }
-    }
-    names.sort();
-    for name in names {
+    let listing = list_proposal_candidates(client, notebook, false).await?;
+    let mut results: Vec<BulkItemResult> = listing
+        .errors
+        .into_iter()
+        .map(|error| {
+            BulkItemResult::error("proposal", &error.id, error.message)
+        })
+        .collect();
+    for name in listing.names {
         match load_change_context(client, notebook, &name).await {
             Err(error) => {
                 results.push(BulkItemResult::error(
@@ -241,29 +371,66 @@ fn split_location(location: &str) -> Option<(String, String, String)> {
     }
 }
 
-fn sweep_artifacts() -> Result<Vec<BulkItemResult>, OperationError> {
-    let root = project_root();
-    let configuration = load_configuration(&root)?;
-    let structure = resolve_structure(None, &configuration)?;
-    let mut results: Vec<BulkItemResult> = Vec::new();
+/// One durable document found by confined enumeration: its
+/// declaring artifact (by declaration index and class id), the
+/// filename stem that matched, the repository-relative path, and
+/// the probed absolute path reads must use.
+pub(crate) struct EnumeratedDocument {
+    pub artifact_index: usize,
+    pub class_id: String,
+    pub artifact_id: String,
+    pub path: String,
+    pub absolute: PathBuf,
+}
+
+/// One fail-closed enumeration failure: the binding it belongs to
+/// (by declaration index and, when attributable, class id), the
+/// identity callers report (the location template for binding
+/// failures, the repository-relative path for file failures),
+/// and its error text.
+pub(crate) struct ArtifactEnumerationError {
+    pub artifact_index: usize,
+    pub class_id: Option<String>,
+    pub id: String,
+    pub message: String,
+}
+
+/// Enumerates the durable documents of a structure at their
+/// storage locations: prefix/suffix filename matching requiring a
+/// nonempty artifact id, confined directory probes and file
+/// inspection, and fail-closed error entries for unsupported or
+/// escaping templates, unlistable directories, non-regular or
+/// vanished matches, and files matched by multiple bindings.
+/// This is the enumeration half of the artifacts sweep, shared
+/// with the survey inventory; validation of each enumerated
+/// document stays with the caller.
+pub(crate) fn enumerate_durable_documents(
+    root: &Path,
+    structure: &crate::structures::Structure,
+) -> (Vec<EnumeratedDocument>, Vec<ArtifactEnumerationError>) {
+    let mut documents: Vec<EnumeratedDocument> = Vec::new();
+    let mut errors: Vec<ArtifactEnumerationError> = Vec::new();
     let mut seen: HashMap<String, String> = HashMap::new();
     let mut ambiguous: HashSet<String> = HashSet::new();
-    for artifact in &structure.artifacts {
+    for (artifact_index, artifact) in structure.artifacts.iter().enumerate() {
         let Some(location) = &artifact.storage.location else {
             continue;
         };
-        let enum_error = |message: String| {
-            BulkItemResult::error("artifact", location, message)
+        let enum_error = |message: String| ArtifactEnumerationError {
+            artifact_index,
+            class_id: Some(artifact.class_id.clone()),
+            id: location.clone(),
+            message,
         };
         if location.contains("{proposal-id}") {
-            results.push(enum_error(format!(
+            errors.push(enum_error(format!(
                 "storage location {location:?} binds {{proposal-id}} and \
                  cannot be enumerated by a targetless sweep"
             )));
             continue;
         }
         let Some((dir_rel, prefix, suffix)) = split_location(location) else {
-            results.push(enum_error(format!(
+            errors.push(enum_error(format!(
                 "storage location {location:?} is not enumerable by the \
                  artifacts sweep"
             )));
@@ -274,7 +441,7 @@ fn sweep_artifacts() -> Result<Vec<BulkItemResult>, OperationError> {
             .any(|part| part == ".." || part.is_empty() && !dir_rel.is_empty())
             || dir_rel.starts_with('/')
         {
-            results.push(enum_error(format!(
+            errors.push(enum_error(format!(
                 "storage location {location:?} escapes the project root"
             )));
             continue;
@@ -283,11 +450,11 @@ fn sweep_artifacts() -> Result<Vec<BulkItemResult>, OperationError> {
         // otherwise escaping directory is a failed enumeration,
         // never a successful zero, and a dangling link does not
         // read as genuine absence.
-        let dir_abs = match probe_confined_directory(&root, &dir_rel) {
+        let dir_abs = match probe_confined_directory(root, &dir_rel) {
             Ok(Some(absolute)) => absolute,
             Ok(None) => continue,
             Err(error) => {
-                results.push(enum_error(format!(
+                errors.push(enum_error(format!(
                     "cannot list artifact directory: {error}"
                 )));
                 continue;
@@ -296,7 +463,7 @@ fn sweep_artifacts() -> Result<Vec<BulkItemResult>, OperationError> {
         let read = match std::fs::read_dir(&dir_abs) {
             Ok(read) => read,
             Err(error) => {
-                results.push(enum_error(format!(
+                errors.push(enum_error(format!(
                     "cannot list artifact directory: {error}"
                 )));
                 continue;
@@ -313,7 +480,7 @@ fn sweep_artifacts() -> Result<Vec<BulkItemResult>, OperationError> {
                 },
                 Err(error) => {
                     list_failed = true;
-                    results.push(enum_error(format!(
+                    errors.push(enum_error(format!(
                         "cannot list artifact directory: {error}"
                     )));
                 },
@@ -329,13 +496,14 @@ fn sweep_artifacts() -> Result<Vec<BulkItemResult>, OperationError> {
             // filename, and the artifact id must be nonempty:
             // `spec-{artifact-id}-draft.md` does not match
             // `spec-draft.md`.
-            let matches = file_name
+            let Some(artifact_id) = file_name
                 .strip_prefix(&prefix)
                 .and_then(|remainder| remainder.strip_suffix(&suffix))
-                .is_some_and(|id| !id.is_empty());
-            if !matches {
+                .filter(|id| !id.is_empty())
+                .map(str::to_string)
+            else {
                 continue;
-            }
+            };
             let rel = if dir_rel.is_empty() {
                 file_name.clone()
             } else {
@@ -345,58 +513,122 @@ fn sweep_artifacts() -> Result<Vec<BulkItemResult>, OperationError> {
             // symlinked ancestors or final component, non-file
             // occupants, and failures are item errors, and the
             // read below uses the probed absolute path.
-            let inspected = match inspect_confined_target(&root, &rel) {
+            let inspected = match inspect_confined_target(root, &rel) {
                 Ok(ConfinedTarget::RealFile { absolute }) => absolute,
                 Ok(ConfinedTarget::NonFile { .. }) => {
-                    results.push(BulkItemResult::error(
-                        "artifact",
-                        &rel,
-                        "matched entry is not a regular file".to_string(),
-                    ));
+                    errors.push(ArtifactEnumerationError {
+                        artifact_index,
+                        class_id: Some(artifact.class_id.clone()),
+                        id: rel.clone(),
+                        message: "matched entry is not a regular file"
+                            .to_string(),
+                    });
                     continue;
                 },
                 Ok(ConfinedTarget::Absent { .. }) => {
-                    results.push(BulkItemResult::error(
-                        "artifact",
-                        &rel,
-                        "artifact document vanished during sweep".to_string(),
-                    ));
+                    errors.push(ArtifactEnumerationError {
+                        artifact_index,
+                        class_id: Some(artifact.class_id.clone()),
+                        id: rel.clone(),
+                        message: "artifact document vanished during sweep"
+                            .to_string(),
+                    });
                     continue;
                 },
                 Err(error) => {
-                    results.push(BulkItemResult::error(
-                        "artifact",
-                        &rel,
-                        error.to_string(),
-                    ));
+                    errors.push(ArtifactEnumerationError {
+                        artifact_index,
+                        class_id: Some(artifact.class_id.clone()),
+                        id: rel.clone(),
+                        message: error.to_string(),
+                    });
                     continue;
                 },
             };
             if let Some(first) = seen.get(&rel) {
                 if ambiguous.insert(rel.clone()) {
-                    results.retain(|item| {
-                        !(item.kind == "artifact" && item.id == rel)
-                    });
-                    results.push(BulkItemResult::error(
-                        "artifact",
-                        &rel,
-                        format!(
+                    documents.retain(|document| document.path != rel);
+                    errors.push(ArtifactEnumerationError {
+                        artifact_index,
+                        class_id: Some(artifact.class_id.clone()),
+                        id: rel.clone(),
+                        message: format!(
                             "matched by multiple artifact bindings: \
                              {first} and {}",
                             artifact.class_id
                         ),
-                    ));
+                    });
                 }
                 continue;
             }
             seen.insert(rel.clone(), artifact.class_id.clone());
-            results.push(validate_one_artifact(
-                &inspected, &rel, artifact, &structure,
-            ));
+            documents.push(EnumeratedDocument {
+                artifact_index,
+                class_id: artifact.class_id.clone(),
+                artifact_id,
+                path: rel.clone(),
+                absolute: inspected,
+            });
         }
+    }
+    (documents, errors)
+}
+
+fn sweep_artifacts() -> Result<Vec<BulkItemResult>, OperationError> {
+    let root = project_root();
+    let configuration = load_configuration(&root)?;
+    let structure = resolve_structure(None, &configuration)?;
+    let (documents, errors) = enumerate_durable_documents(&root, &structure);
+    let mut results: Vec<BulkItemResult> = errors
+        .into_iter()
+        .map(|error| {
+            BulkItemResult::error("artifact", &error.id, error.message)
+        })
+        .collect();
+    for document in &documents {
+        let artifact = &structure.artifacts[document.artifact_index];
+        results.push(validate_one_artifact(
+            &document.absolute,
+            &document.path,
+            artifact,
+            &structure,
+        ));
     }
     results.sort_by(|left, right| left.id.cmp(&right.id));
     Ok(results)
+}
+
+/// The fail-closed external-processing refusal for one artifact,
+/// when its storage profile requires an external parser or its
+/// contract binds an external validator. `surface` names the
+/// caller in the message ("the artifacts sweep" or "the
+/// survey"); nothing is ever launched either way.
+pub(crate) fn external_artifact_error(
+    artifact: &crate::structures::ArtifactDecl,
+    structure: &crate::structures::Structure,
+    surface: &str,
+) -> Option<String> {
+    if let Some(profile_id) = &artifact.storage.profile {
+        let driver = structure
+            .storage_profiles
+            .iter()
+            .find(|profile| &profile.id == profile_id)
+            .map(|profile| profile.driver.as_str())
+            .unwrap_or("unknown");
+        return Some(format!(
+            "storage profile {profile_id} requires external parser \
+             {driver}, which {surface} does not launch"
+        ));
+    }
+    let contract = contract_for(structure, &artifact.contract)?;
+    if contract.validator.is_some() {
+        return Some(format!(
+            "contract {} binds an external validator, which \
+             {surface} does not invoke",
+            contract.id
+        ));
+    }
+    None
 }
 
 fn validate_one_artifact(
@@ -413,24 +645,10 @@ fn validate_one_artifact(
             artifact.class_id, artifact.contract
         ));
     };
-    if let Some(profile_id) = &artifact.storage.profile {
-        let driver = structure
-            .storage_profiles
-            .iter()
-            .find(|profile| &profile.id == profile_id)
-            .map(|profile| profile.driver.as_str())
-            .unwrap_or("unknown");
-        return error(format!(
-            "storage profile {profile_id} requires external parser \
-             {driver}, which the artifacts sweep does not launch"
-        ));
-    }
-    if contract.validator.is_some() {
-        return error(format!(
-            "contract {} binds an external validator, which the \
-             artifacts sweep does not invoke",
-            contract.id
-        ));
+    if let Some(message) =
+        external_artifact_error(artifact, structure, "the artifacts sweep")
+    {
+        return error(message);
     }
     let content = match std::fs::read_to_string(absolute) {
         Ok(content) => content,

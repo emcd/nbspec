@@ -401,15 +401,26 @@ fn is_work_title_bytes(bytes: &[u8]) -> bool {
     })
 }
 
-/// The merge work-gate refusal cause for a captured work note:
-/// `None` when the gate passes (verified absence, valid empty
-/// checklist, or every item checked). Malformed recognized notes
-/// and ambiguity produce force-overridable causes naming the
-/// problem; hard I/O failures never reach here (capture errors).
-pub(crate) fn work_gate_state(capture: &WorkCapture) -> Option<String> {
+/// The outcome of classifying a captured work note for progress
+/// reporting: verified absence, a parsed checklist, or the named
+/// malformed cause. Shared by the merge work gate and the survey
+/// so both agree on what "malformed" means; unchecked items are
+/// a gate concern layered on top, not a classification.
+pub(crate) enum CapturedWork {
+    /// No work-note candidate exists.
+    Absent,
+    /// The captured note parsed into a checklist.
+    Ready(WorkChecklist),
+    /// The captured note is malformed or ambiguous; the string
+    /// names the problem.
+    Problem(String),
+}
+
+/// Classifies a captured work note without judging completeness.
+pub(crate) fn captured_work(capture: &WorkCapture) -> CapturedWork {
     match capture {
-        WorkCapture::Absent => None,
-        WorkCapture::Ambiguous(names) => Some(format!(
+        WorkCapture::Absent => CapturedWork::Absent,
+        WorkCapture::Ambiguous(names) => CapturedWork::Problem(format!(
             "ambiguous tasks note: multiple exact-title candidates ({})",
             names.join(", ")
         )),
@@ -417,7 +428,7 @@ pub(crate) fn work_gate_state(capture: &WorkCapture) -> Option<String> {
             let text = match String::from_utf8(bytes.clone()) {
                 Ok(text) => text,
                 Err(_) => {
-                    return Some(format!(
+                    return CapturedWork::Problem(format!(
                         "tasks note {relative} is not valid UTF-8"
                     ));
                 },
@@ -426,22 +437,35 @@ pub(crate) fn work_gate_state(capture: &WorkCapture) -> Option<String> {
                 .lines()
                 .any(|line| line == "# [ ] tasks" || line == "# [x] tasks")
             {
-                return Some(format!(
+                return CapturedWork::Problem(format!(
                     "tasks note {relative} has no tasks title"
                 ));
             }
             match parse_work_note(&text) {
-                Err(error) => {
-                    Some(format!("tasks note {relative} unparseable: {error}"))
-                },
-                Ok(checklist) => {
-                    let (complete, total) = checklist.progress();
-                    let unchecked = total - complete;
-                    (unchecked > 0).then(|| {
-                        format!("{unchecked} of {total} work items unchecked")
-                    })
-                },
+                Err(error) => CapturedWork::Problem(format!(
+                    "tasks note {relative} unparseable: {error}"
+                )),
+                Ok(checklist) => CapturedWork::Ready(checklist),
             }
+        },
+    }
+}
+
+/// The merge work-gate refusal cause for a captured work note:
+/// `None` when the gate passes (verified absence, valid empty
+/// checklist, or every item checked). Malformed recognized notes
+/// and ambiguity produce force-overridable causes naming the
+/// problem; hard I/O failures never reach here (capture errors).
+pub(crate) fn work_gate_state(capture: &WorkCapture) -> Option<String> {
+    match captured_work(capture) {
+        CapturedWork::Absent => None,
+        CapturedWork::Problem(cause) => Some(cause),
+        CapturedWork::Ready(checklist) => {
+            let (complete, total) = checklist.progress();
+            let unchecked = total - complete;
+            (unchecked > 0).then(|| {
+                format!("{unchecked} of {total} work items unchecked")
+            })
         },
     }
 }

@@ -35,6 +35,7 @@ pub mod helpers;
 pub mod merge;
 pub mod render;
 pub mod review;
+pub mod survey;
 pub mod validate;
 
 // Re-export the primary verbs so `crate::operations::create` etc. keep
@@ -50,6 +51,7 @@ pub use helpers::{
 pub use merge::merge;
 pub use render::render;
 pub use review::review;
+pub use survey::survey;
 pub use validate::{
     validate, validate_all, validate_artifacts, validate_proposals,
 };

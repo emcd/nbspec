@@ -91,6 +91,12 @@ pub enum Command {
         strict: bool,
     },
 
+    /// Surveys the whole notebook: active proposals with gate,
+    /// work, and validation state in actionable-first order, the
+    /// durable-document inventory with requirement counts, and
+    /// completed changes. Read-only.
+    Survey,
+
     /// Validates proposals and/or durable artifacts against
     /// their structures. With a target subcommand, validates that
     /// collection (or one proposal); bare, both collections.

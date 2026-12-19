@@ -2,7 +2,7 @@
 
 `nbspec serve mcp` starts a Model Context Protocol server on stdio that
 exposes one tool per CLI verb (`create`, `display`, `validate`,
-`render`, `merge`, `review`, `import`, `export`). The notebook resolves once at startup (the
+`render`, `merge`, `review`, `import`, `export`, `survey`). The notebook resolves once at startup (the
 `--notebook` flag is inherited from the parent CLI) and holds that
 notebook for the server lifetime — there is no per-tool override.
 
@@ -47,3 +47,8 @@ each entry carries `note`, `artifact_id`, `line` (nullable), and
 `message`. Clients branch on the structured payload; agents that
 prefer text can still scrape the conventional
 `note:line: [artifact] message` lines.
+
+The `survey` tool takes no arguments and returns the
+whole-notebook overview (see [Survey](survey.md)): summary
+counts, proposal entries with typed work/valid/gate fields, the
+durable inventory rows, and completed changes.

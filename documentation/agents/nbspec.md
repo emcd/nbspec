@@ -99,6 +99,10 @@ this file is the procedure reference, not the implementation.
   change state and artifacts; `nbspec display instructions
   <proposal-id> <proposal-part-class-id>` — print the authoring
   instruction for one proposal part.
+- `nbspec survey` — read-only whole-notebook overview:
+  actionable-first proposal entries (gate, work, validation,
+  age), the durable-document inventory with requirement
+  counts, and completed changes.
 - `nbspec merge <proposal-id>` — transfer durable documents with
   provenance and drift protection.
 - `nbspec render <proposal-id>` — deterministic scratch-tree render.

@@ -291,10 +291,89 @@ pub fn render_verdict_note(
 pub fn read_verdicts(
     change_directory: &Path,
 ) -> Result<Vec<Verdict>, VerdictError> {
+    read_verdicts_inner(change_directory, false)
+}
+
+/// Reads verdicts under a no-follow confinement policy for
+/// callers that report reviewer data (the survey): the
+/// `verdicts/` directory and every candidate note are inspected
+/// with non-following metadata before any bytes are read, an
+/// absent directory still reads as no verdicts, and a symlinked
+/// or non-directory verdicts path or a symlinked, non-regular,
+/// or uninspectable candidate is an IO failure contributing no
+/// verdicts. Parsing and candidate selection otherwise match
+/// [`read_verdicts`] exactly.
+pub fn read_verdicts_confined(
+    change_directory: &Path,
+) -> Result<Vec<Verdict>, VerdictError> {
+    read_verdicts_inner(change_directory, true)
+}
+
+fn read_verdicts_inner(
+    change_directory: &Path,
+    confine: bool,
+) -> Result<Vec<Verdict>, VerdictError> {
     let directory = change_directory.join(VERDICTS_FOLDER);
-    if !directory.is_dir() {
+    if confine {
+        match std::fs::symlink_metadata(&directory) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Ok(Vec::new());
+            },
+            Err(source) => {
+                return Err(VerdictError::Io {
+                    path: directory.display().to_string(),
+                    source,
+                });
+            },
+            Ok(metadata) if metadata.file_type().is_symlink() => {
+                return Err(refusal_io(
+                    &directory,
+                    "verdicts directory is a symlink; refusing to follow",
+                ));
+            },
+            Ok(metadata) if !metadata.is_dir() => {
+                return Err(refusal_io(
+                    &directory,
+                    "verdicts path is not a directory; refusing",
+                ));
+            },
+            Ok(_) => {},
+        }
+    } else if !directory.is_dir() {
         return Ok(Vec::new());
     }
+    // Confined mode (stable-tree contract): the verdicts
+    // directory must canonicalize to exactly the expected path
+    // under the canonical change directory, and each candidate
+    // below must canonicalize inside it; unsafe shapes present
+    // at inspection are refused. Pathname checks do not bind
+    // reads against concurrent mutation.
+    let canonical_directory = if confine {
+        let change_canonical =
+            change_directory.canonicalize().map_err(|source| {
+                VerdictError::Io {
+                    path: change_directory.display().to_string(),
+                    source,
+                }
+            })?;
+        let canonical =
+            directory
+                .canonicalize()
+                .map_err(|source| VerdictError::Io {
+                    path: directory.display().to_string(),
+                    source,
+                })?;
+        if canonical != change_canonical.join(VERDICTS_FOLDER) {
+            return Err(refusal_io(
+                &directory,
+                "verdicts directory escapes the proposal \
+                 namespace; refusing",
+            ));
+        }
+        Some(canonical)
+    } else {
+        None
+    };
     let entries =
         std::fs::read_dir(&directory).map_err(|source| VerdictError::Io {
             path: directory.display().to_string(),
@@ -316,12 +395,52 @@ pub fn read_verdicts(
     let mut verdicts = Vec::new();
     for name in names {
         let path = directory.join(&name);
-        let content = std::fs::read_to_string(&path).map_err(|source| {
-            VerdictError::Io {
-                path: path.display().to_string(),
-                source,
+        if confine {
+            let metadata =
+                std::fs::symlink_metadata(&path).map_err(|source| {
+                    VerdictError::Io {
+                        path: path.display().to_string(),
+                        source,
+                    }
+                })?;
+            if metadata.file_type().is_symlink() {
+                return Err(refusal_io(
+                    &path,
+                    "verdict note is a symlink; refusing to follow",
+                ));
             }
-        })?;
+            if !metadata.is_file() {
+                return Err(refusal_io(
+                    &path,
+                    "verdict note is not a regular file; refusing",
+                ));
+            }
+        }
+        let read_path = if let Some(canonical_directory) = &canonical_directory
+        {
+            let canonical =
+                path.canonicalize().map_err(|source| VerdictError::Io {
+                    path: path.display().to_string(),
+                    source,
+                })?;
+            if canonical.parent() != Some(canonical_directory.as_path()) {
+                return Err(refusal_io(
+                    &path,
+                    "verdict note escapes the verdicts directory; \
+                     refusing",
+                ));
+            }
+            canonical
+        } else {
+            path.clone()
+        };
+        let content =
+            std::fs::read_to_string(&read_path).map_err(|source| {
+                VerdictError::Io {
+                    path: path.display().to_string(),
+                    source,
+                }
+            })?;
         let record = parse_verdict_note(&content).map_err(|reason| {
             VerdictError::Malformed {
                 note: format!("{VERDICTS_FOLDER}/{name}"),
@@ -331,6 +450,13 @@ pub fn read_verdicts(
         verdicts.push(Verdict { record, note: name });
     }
     Ok(verdicts)
+}
+
+fn refusal_io(path: &Path, reason: &str) -> VerdictError {
+    VerdictError::Io {
+        path: path.display().to_string(),
+        source: std::io::Error::new(std::io::ErrorKind::InvalidInput, reason),
+    }
 }
 
 /// Latest verdict per reviewer for `gate`, with currency against
