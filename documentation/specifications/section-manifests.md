@@ -1,4 +1,4 @@
-<!-- nbspec: change=un-defer-decisions notebook=nbspec note=proposals/un-defer-decisions/specifications/section_manifests.md hash=sha256:16646fb9bb67648b6ded90561b28cfb97a563d02e22aeb589e94ce7bae17b4f3 -->
+<!-- nbspec: change=adopt-approots-0-6 notebook=nbspec note=proposals/adopt-approots-0-6/specifications/section_manifests.md hash=sha256:33cf810851f3baa3961935b1f3b4e0d9c5b890ec6a79e7345dd7d2805366c491 -->
 # Section manifests
 
 ## Requirements
@@ -359,3 +359,44 @@ Under the default structure, an authored decision record SHALL carry nonempty `#
 
 - **WHEN** an artifacts sweep evaluates a durable decision record, or merge materializes an integral decision record
 - **THEN** neither reruns the required-section checks: the sweep remains presence-only for native integral records and merge writes the record whole
+
+### Requirement: Configuration resolution absolutizes at the boundary and gates the global tier
+Configuration resolution SHALL absolutize a relative project root against the process current directory at the configuration boundary before any approots resolution, on every entry path, so one approots-backed resolution serves all root shapes and no lexical fork remains. A set-but-empty `NBSPEC_CONFIG_DIR` SHALL refuse as an empty-path configuration error on every root shape. The declared environment SHALL be captured once as a caller-supplied environment snapshot, and both presence selection and resolver validation SHALL consume that one capture (passed through the deterministic configuration seam): presence, emptiness, and value SHALL all derive from that one capture without a platform-probe resolve and without a second read of the variable: nbspec code derives only the state (absent, empty, or present) from the capture, and the declared-only resolver consumes the snapshot itself at tier reach to validate and return the value. Environment names match case-sensitively under snapshot capture on every platform, including Windows (where live lookup is case-insensitive); the declared name is exactly `NBSPEC_CONFIG_DIR`. The snapshot SHALL govern only the declared-variable tier; user-directory platform derivation for the global layer SHALL keep live-provider semantics (including passwd-database and known-folder fallbacks), so assigning a snapshot never drops or redirects the existing user settings source. The user-global layer (the global settings file, the flat registries beside it, and the `trusted_projects` allowlist it alone may grant) SHALL resolve through a resolver chain that omits the site tier: a site-tier resolution SHALL supply nothing to that layer, preserving user-tier-only sourcing exactly as before this adoption. Platform temporary bases are the scoped exception: the `Temporary` class may resolve site-provided bases for render scratch, and that acceptance SHALL NOT extend to the configuration layer. Render scratch SHALL resolve in order: the configured scratch directory, else a private verified anchor under the platform `Temporary` root, else the local `.auxiliary/temporary` fallback. The anchor is the root's `nbspec` directory: created with owner-only permissions when absent (atomic creation; a losing racer re-verifies or falls back), or reused only when already private at inspection — directory, non-symlink, owned by the effective user, and owner-only mode exactly; wider permissions are never repaired into trust (a previously writable anchor may contain foreign descendants), and any wider, foreign, linked, or unverifiable anchor refuses to the local fallback untouched. Before descent, every existing component of the in-anchor path (`renders`, notebook, proposal destination ancestors) SHALL be inspected non-symlink directory (absent components are created owner-only inside the verified anchor); a linked or non-directory component refuses to the local fallback. The temporary root path itself SHALL satisfy an explicit parent predicate before anchoring: a non-symlink directory that is either protected user-owned (owned by the effective user with no group/other write permission) or an appropriately owned sticky shared directory (sticky bit set and owned by the effective user or root); any other shared or untrusted parent — including a readable nonsticky other-writable directory — refuses to the local fallback. This is an acceptance rule over the inspected tree, not adversarial-race support. Anchor and path verification is a stable-tree inspection: concurrent mutation during a render is outside this contract. On Windows, privacy cannot be established without ACL inspection, so the platform anchor path SHALL NOT be used and scratch falls back to the local path unless configured. Platform temporary bases are site-provided by nature (on Linux, an absolute `TMPDIR` else `/tmp`; `XDG_RUNTIME_DIR` belongs to the Execution class and SHALL NOT be used for scratch) and are accepted for scratch only as just bounded. Global settings paths SHALL join their file suffixes through the same validated appendages rather than manual path joins. All other layering is unchanged: explicit environment override, then the user-global `project_configuration_directory` setting, then the conventional local `.auxiliary/configuration/nbspec` composition, with per-key project-over-global merging and archive-directory confinement staying nbspec-owned.
+
+#### Scenario: Relative root resolves through the unified path
+- **WHEN** configuration loads outside a Git repository, where the project root falls back to the relative `.`
+- **THEN** resolution proceeds through the approots path from the cwd-absolutized root and the conventional local configuration directory under the current directory is honored
+
+#### Scenario: Empty declared environment refuses everywhere
+- **WHEN** `NBSPEC_CONFIG_DIR` is set to an empty value and configuration loads from a relative root
+- **THEN** loading refuses with an empty-path configuration error instead of silently ignoring the variable
+
+#### Scenario: Site tier supplies nothing to the global layer
+- **WHEN** a simulated environment offers both a user-tier global file (granting a trusted project and setting a schema) and a site-tier global file (granting a different project and setting a different schema)
+- **THEN** the user-tier file governs the global layer and the site-tier file contributes nothing to settings, registries, or the allowlist
+- **AND** when only the site-tier file exists, the global layer reads as absent for settings, registries, and the allowlist alike (defaults, no registry entries, empty allowlist), all bound to the one resolved user-tier global root of the operation
+
+#### Scenario: Declared environment is honored from the snapshot
+- **WHEN** `NBSPEC_CONFIG_DIR` names an exact directory in the captured environment
+- **THEN** that directory is the project configuration directory, validated by the resolver at reach, with no platform-probe resolution performed to detect it
+
+#### Scenario: Scratch defaults to the private temporary anchor, then local fallback
+- **WHEN** no scratch directory is configured and a platform temporary root resolves
+- **THEN** the render destination is the verified private anchor (`nbspec` directory, owner-only) under that root joined to `renders/<notebook>/<proposal-id>`
+- **AND** when no platform temporary root resolves or the anchor is unsafe (symlink, foreign-owned, or unverifiable), the destination is the local `.auxiliary/temporary/nbspec/renders/<notebook>/<proposal-id>` path
+
+#### Scenario: Unsafe pre-existing temporary anchor falls back
+- **WHEN** the anchor path under the platform temporary root already exists as a symlink
+- **THEN** renders take the local fallback path and nothing under the symlink target is created, replaced, or read
+
+#### Scenario: Wider anchor with unsafe contents falls back untouched
+- **WHEN** the anchor pre-exists wider than owner-only and contains a symlinked descendant naming a sentinel file outside the anchor
+- **THEN** renders take the local fallback path, the anchor permissions are not repaired into trust, and the sentinel file is byte-identical afterwards
+
+#### Scenario: Untrusted temporary parent falls back
+- **WHEN** the platform temporary root is a real nonsticky other-writable directory
+- **THEN** renders take the local fallback path and nothing is created under the untrusted parent
+
+#### Scenario: Windows scratch takes the local fallback
+- **WHEN** no scratch directory is configured on Windows
+- **THEN** the render destination is the local `.auxiliary/temporary` path, because platform-anchor privacy cannot be established there without ACL inspection
