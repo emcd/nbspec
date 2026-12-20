@@ -462,3 +462,154 @@ async fn native_unit_bearing_kind_with_no_documents_retains_zero() {
     assert_eq!(specs["units"], 0);
     assert_eq!(specs["unit_name"], "requirement");
 }
+
+#[cfg(unix)]
+fn clear_scratch_config(fixture: &Fixture) {
+    let general = fixture.configuration_directory().join("general.toml");
+    let text = std::fs::read_to_string(&general).unwrap();
+    let kept: Vec<&str> = text
+        .lines()
+        .filter(|line| !line.contains("scratch_directory"))
+        .collect();
+    std::fs::write(&general, kept.join("\n") + "\n").unwrap();
+}
+
+#[cfg(unix)]
+fn render_with_tmpdir(
+    fixture: &Fixture,
+    tmpdir: &std::path::Path,
+) -> std::process::Output {
+    let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_nbspec"));
+    fixture.configure_std(&mut command);
+    command
+        .env("NBSPEC_CONFIG_DIR", fixture.configuration_directory())
+        .env("TMPDIR", tmpdir)
+        .args(["--notebook", fixture.notebook(), "render", "add-alpha"]);
+    command.output().expect("run render")
+}
+
+#[cfg(unix)]
+fn mode_of(path: &std::path::Path) -> u32 {
+    use std::os::unix::fs::MetadataExt;
+    std::fs::metadata(path).unwrap().mode() & 0o777
+}
+
+#[cfg(unix)]
+#[test]
+fn render_scratch_uses_private_anchor_and_safe_fallbacks() {
+    use std::os::unix::fs::PermissionsExt;
+
+    // Created anchor: owner-only, deterministic tail inside it.
+    let fixture = Fixture::new();
+    let created =
+        nbspec(&fixture, &["create", "add-alpha", "--title", "Demo"]);
+    assert!(created.status.success(), "{}", stderr_of(&created));
+    clear_scratch_config(&fixture);
+    let tmpdir = fixture.project_root().join("tmp-created");
+    std::fs::create_dir_all(&tmpdir).unwrap();
+    let rendered = render_with_tmpdir(&fixture, &tmpdir);
+    assert!(rendered.status.success(), "{}", stderr_of(&rendered));
+    let anchor = tmpdir.join("nbspec");
+    assert_eq!(mode_of(&anchor), 0o700, "created anchor is owner-only");
+    let tree = anchor
+        .join("renders")
+        .join(fixture.notebook())
+        .join("add-alpha")
+        .join("summary.md");
+    assert!(tree.is_file(), "render tree under anchor: {tree:?}");
+    // Tail components are created owner-only too, and stay so
+    // across the writer's replace-wholesale rerender.
+    let renders = anchor.join("renders");
+    let notebook_dir = renders.join(fixture.notebook());
+    let proposal_dir = notebook_dir.join("add-alpha");
+    assert_eq!(mode_of(&renders), 0o700);
+    assert_eq!(mode_of(&notebook_dir), 0o700);
+    assert_eq!(mode_of(&proposal_dir), 0o700);
+    let rerendered = render_with_tmpdir(&fixture, &tmpdir);
+    assert!(rerendered.status.success(), "{}", stderr_of(&rerendered));
+    assert_eq!(mode_of(&anchor), 0o700);
+    assert_eq!(mode_of(&renders), 0o700);
+    assert_eq!(mode_of(&proposal_dir), 0o700);
+
+    // Symlink anchor: local fallback, target untouched.
+    let fixture = Fixture::new();
+    let created =
+        nbspec(&fixture, &["create", "add-alpha", "--title", "Demo"]);
+    assert!(created.status.success(), "{}", stderr_of(&created));
+    clear_scratch_config(&fixture);
+    let tmpdir = fixture.project_root().join("tmp-symlink");
+    std::fs::create_dir_all(&tmpdir).unwrap();
+    let sentinel_dir = fixture.project_root().join("sentinel-target");
+    std::fs::create_dir_all(&sentinel_dir).unwrap();
+    std::fs::write(sentinel_dir.join("keep.txt"), "keep\n").unwrap();
+    std::os::unix::fs::symlink(&sentinel_dir, tmpdir.join("nbspec")).unwrap();
+    let rendered = render_with_tmpdir(&fixture, &tmpdir);
+    assert!(rendered.status.success(), "{}", stderr_of(&rendered));
+    let local_tree = fixture
+        .project_root()
+        .join(".auxiliary/temporary/nbspec/renders")
+        .join(fixture.notebook())
+        .join("add-alpha")
+        .join("summary.md");
+    assert!(local_tree.is_file(), "local fallback tree: {local_tree:?}");
+    assert_eq!(
+        std::fs::read_to_string(sentinel_dir.join("keep.txt")).unwrap(),
+        "keep\n"
+    );
+    assert!(!sentinel_dir.join("renders").exists());
+
+    // Wider anchor with a symlinked descendant: no repair into
+    // trust, local fallback, sentinel byte-identical.
+    let fixture = Fixture::new();
+    let created =
+        nbspec(&fixture, &["create", "add-alpha", "--title", "Demo"]);
+    assert!(created.status.success(), "{}", stderr_of(&created));
+    clear_scratch_config(&fixture);
+    let tmpdir = fixture.project_root().join("tmp-wide");
+    let anchor = tmpdir.join("nbspec");
+    let deep = anchor.join("renders").join(fixture.notebook());
+    std::fs::create_dir_all(&deep).unwrap();
+    let sentinel = fixture.project_root().join("sentinel-file.txt");
+    std::fs::write(&sentinel, "sentinel-bytes\n").unwrap();
+    std::os::unix::fs::symlink(&sentinel, deep.join("add-alpha")).unwrap();
+    std::fs::set_permissions(&anchor, std::fs::Permissions::from_mode(0o755))
+        .unwrap();
+    let rendered = render_with_tmpdir(&fixture, &tmpdir);
+    assert!(rendered.status.success(), "{}", stderr_of(&rendered));
+    let local_tree = fixture
+        .project_root()
+        .join(".auxiliary/temporary/nbspec/renders")
+        .join(fixture.notebook())
+        .join("add-alpha")
+        .join("summary.md");
+    assert!(local_tree.is_file(), "local fallback tree: {local_tree:?}");
+    assert_eq!(mode_of(&anchor), 0o755, "wider anchor is not repaired");
+    assert_eq!(
+        std::fs::read_to_string(&sentinel).unwrap(),
+        "sentinel-bytes\n"
+    );
+
+    // Unsafe real parent: nonsticky other-writable TMPDIR refuses.
+    let fixture = Fixture::new();
+    let created =
+        nbspec(&fixture, &["create", "add-alpha", "--title", "Demo"]);
+    assert!(created.status.success(), "{}", stderr_of(&created));
+    clear_scratch_config(&fixture);
+    let tmpdir = fixture.project_root().join("tmp-untrusted");
+    std::fs::create_dir_all(&tmpdir).unwrap();
+    std::fs::set_permissions(&tmpdir, std::fs::Permissions::from_mode(0o777))
+        .unwrap();
+    let rendered = render_with_tmpdir(&fixture, &tmpdir);
+    assert!(rendered.status.success(), "{}", stderr_of(&rendered));
+    assert!(
+        !tmpdir.join("nbspec").exists(),
+        "nothing created under the untrusted parent"
+    );
+    let local_tree = fixture
+        .project_root()
+        .join(".auxiliary/temporary/nbspec/renders")
+        .join(fixture.notebook())
+        .join("add-alpha")
+        .join("summary.md");
+    assert!(local_tree.is_file(), "local fallback tree: {local_tree:?}");
+}

@@ -277,28 +277,184 @@ pub(crate) fn read_metadata(
 }
 
 /// Resolves the scratch destination for a change's rendered tree:
-/// the configured scratch directory, or the platform cache directory,
-/// namespaced by notebook and change so renders never collide.
+/// the configured scratch directory, else a private verified
+/// anchor under the platform temporary root, else the local
+/// `.auxiliary/temporary` fallback — namespaced by notebook and
+/// change so renders never collide. The platform anchor path is
+/// Unix-only: on other platforms privacy cannot be established
+/// without ACL inspection, so scratch falls back local unless
+/// configured.
 pub(crate) fn render_destination(
     configuration: &Configuration,
     notebook_name: &str,
     proposal_id: &str,
-) -> PathBuf {
-    use approots::{DirectoryClass, platform_root};
-    /// Render segment beneath the platform cache root. Matches the
-    /// legacy `directories::ProjectDirs` layout, where only Windows
-    /// nests an extra class word.
-    #[cfg(windows)]
-    const RENDERS_SUFFIX: &[&str] = &["cache", "renders"];
-    #[cfg(not(windows))]
-    const RENDERS_SUFFIX: &[&str] = &["renders"];
-    let base = configuration.scratch_directory.clone().unwrap_or_else(|| {
-        platform_root("nbspec", DirectoryClass::Cache)
-            .and_then(|root| root.join(RENDERS_SUFFIX))
-            .map(|root| root.path)
-            .unwrap_or_else(|_| {
-                PathBuf::from(".auxiliary/temporary/nbspec/renders")
-            })
-    });
-    base.join(notebook_name).join(proposal_id)
+) -> (PathBuf, bool) {
+    if let Some(scratch) = &configuration.scratch_directory {
+        return (scratch.join(notebook_name).join(proposal_id), false);
+    }
+    #[cfg(unix)]
+    if let Some(destination) =
+        temporary_destination(notebook_name, proposal_id)
+    {
+        return (destination, true);
+    }
+    (
+        PathBuf::from(".auxiliary/temporary/nbspec/renders")
+            .join(notebook_name)
+            .join(proposal_id),
+        false,
+    )
+}
+
+/// The platform-temporary destination under a private verified
+/// anchor, or `None` when the anchor or parent cannot be
+/// verified (callers fall back local, touching nothing there).
+#[cfg(unix)]
+fn temporary_destination(
+    notebook_name: &str,
+    proposal_id: &str,
+) -> Option<PathBuf> {
+    use approots::{DirectoryClass, ResolvedRoot, platform_root};
+    let root = platform_root("nbspec", DirectoryClass::Temporary).ok()?;
+    // The platform root already carries the application segment;
+    // it is the anchor itself.
+    let anchor = verified_anchor(&root)?;
+    let resolved = ResolvedRoot {
+        path: anchor.clone(),
+        provenance: root.provenance,
+    }
+    .join(&["renders", notebook_name, proposal_id])
+    .ok()?;
+    verify_destination_components(&anchor, notebook_name, proposal_id)?;
+    Some(resolved.path)
+}
+
+/// Effective user id for ownership comparisons.
+#[cfg(unix)]
+fn effective_uid() -> u32 {
+    // SAFETY: geteuid has no preconditions and cannot fail.
+    unsafe { libc::geteuid() }
+}
+
+/// Whether a directory may serve as the temporary parent: a
+/// non-symlink directory that is protected user-owned (effective
+/// user, no group/other write) or an appropriately owned sticky
+/// shared directory (effective user or root). Any other shared
+/// or untrusted parent refuses.
+#[cfg(unix)]
+fn parent_acceptable(path: &std::path::Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let Ok(metadata) = std::fs::symlink_metadata(path) else {
+        return false;
+    };
+    if metadata.file_type().is_symlink() || !metadata.is_dir() {
+        return false;
+    }
+    let mode = metadata.mode();
+    let owner = metadata.uid();
+    let user = effective_uid();
+    (owner == user && mode & 0o022 == 0)
+        || (mode & 0o1000 != 0 && (owner == user || owner == 0))
+}
+
+/// Returns the private anchor (the platform application root
+/// itself) under a verified temporary parent: created
+/// owner-only when absent (atomic creation; a losing racer
+/// re-verifies) or reused only when already private at
+/// inspection. No repair: wider permissions are never trusted
+/// into privacy.
+#[cfg(unix)]
+fn verified_anchor(root: &approots::ResolvedRoot) -> Option<PathBuf> {
+    use std::os::unix::fs::DirBuilderExt;
+    let parent = root.path.parent()?;
+    if !parent_acceptable(parent) {
+        return None;
+    }
+    let anchor = root.path.clone();
+    match std::fs::symlink_metadata(&anchor) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            let mut builder = std::fs::DirBuilder::new();
+            builder.mode(0o700);
+            match builder.create(&anchor) {
+                // Verify the created anchor before use (the
+                // requested mode is subject to umask).
+                Ok(()) => verify_existing_anchor(&anchor),
+                Err(_) => verify_existing_anchor(&anchor),
+            }
+        },
+        Ok(_) => verify_existing_anchor(&anchor),
+        Err(_) => None,
+    }
+}
+
+/// Verifies an existing anchor: non-symlink directory, owned by
+/// the effective user, owner-only mode exactly.
+#[cfg(unix)]
+fn verify_existing_anchor(anchor: &std::path::Path) -> Option<PathBuf> {
+    use std::os::unix::fs::MetadataExt;
+    let metadata = std::fs::symlink_metadata(anchor).ok()?;
+    if metadata.file_type().is_symlink()
+        || !metadata.is_dir()
+        || metadata.uid() != effective_uid()
+        || metadata.mode() & 0o777 != 0o700
+    {
+        return None;
+    }
+    Some(anchor.to_path_buf())
+}
+
+/// Inspects every existing component of the in-anchor destination
+/// path: each must be a non-symlink directory (absent components
+/// are created later by the tree writer inside the anchor).
+#[cfg(unix)]
+fn verify_destination_components(
+    anchor: &std::path::Path,
+    notebook_name: &str,
+    proposal_id: &str,
+) -> Option<()> {
+    let mut current = anchor.to_path_buf();
+    for part in ["renders", notebook_name, proposal_id] {
+        current.push(part);
+        match std::fs::symlink_metadata(&current) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {},
+            Ok(metadata)
+                if metadata.file_type().is_symlink() || !metadata.is_dir() =>
+            {
+                return None;
+            },
+            Ok(_) => {},
+            Err(_) => return None,
+        }
+    }
+    Some(())
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn windows_render_destination_without_scratch_is_local() {
+        // Windows has no platform-anchor scratch path (privacy
+        // cannot be established without ACL inspection), so the
+        // selector itself must return the local fallback.
+        let configuration = Configuration {
+            schema: None,
+            project_directory: PathBuf::from("."),
+            scratch_directory: None,
+            archives: true,
+            archive_directory: PathBuf::from("documentation/archives"),
+            trusted_projects: Vec::new(),
+            global_directory: None,
+        };
+        let (destination, confined) =
+            render_destination(&configuration, "some-notebook", "add-demo");
+        assert!(!confined);
+        assert_eq!(
+            destination,
+            PathBuf::from(".auxiliary/temporary/nbspec/renders")
+                .join("some-notebook")
+                .join("add-demo")
+        );
+    }
 }

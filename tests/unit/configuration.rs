@@ -1,10 +1,20 @@
 use std::fs;
 use std::path::PathBuf;
 
+use approots::Environment;
 use nbspec::configuration::{
-    PROJECT_CONFIGURATION_DIR_DEFAULT, SETTINGS_FILE, SettingsDocument,
+    CONFIGURATION_DIR_ENV, DeclaredEnv, PROJECT_CONFIGURATION_DIR_DEFAULT,
+    SETTINGS_FILE, SettingsDocument, declared_env_state,
     resolve_configuration,
 };
+
+fn abs(path: &std::path::Path) -> PathBuf {
+    std::path::absolute(path).unwrap()
+}
+
+fn present_snapshot(value: &str) -> Environment {
+    Environment::empty().with(CONFIGURATION_DIR_ENV, value.to_string())
+}
 
 const TEMP_TEST_ROOT: &str = ".auxiliary/temporary/tests";
 
@@ -24,13 +34,17 @@ fn unique_temp_root(label: &str) -> PathBuf {
 fn configuration_defaults_when_no_files_present() {
     let root = unique_temp_root("configuration-defaults");
     fs::create_dir_all(&root).unwrap();
-    let configuration =
-        resolve_configuration(&root, SettingsDocument::default(), None)
-            .unwrap();
+    let configuration = resolve_configuration(
+        &root,
+        SettingsDocument::default(),
+        &Environment::empty(),
+        None,
+    )
+    .unwrap();
     assert_eq!(configuration.schema, None);
     assert_eq!(
         configuration.project_directory,
-        root.join(PROJECT_CONFIGURATION_DIR_DEFAULT)
+        abs(&root).join(PROJECT_CONFIGURATION_DIR_DEFAULT)
     );
     fs::remove_dir_all(&root).unwrap();
 }
@@ -49,7 +63,9 @@ fn project_settings_override_global_settings() {
         schema: Some("from-global".to_string()),
         ..SettingsDocument::default()
     };
-    let configuration = resolve_configuration(&root, global, None).unwrap();
+    let configuration =
+        resolve_configuration(&root, global, &Environment::empty(), None)
+            .unwrap();
     assert_eq!(configuration.schema.as_deref(), Some("from-project"));
     fs::remove_dir_all(&root).unwrap();
 }
@@ -62,7 +78,9 @@ fn global_settings_apply_when_project_is_silent() {
         schema: Some("from-global".to_string()),
         ..SettingsDocument::default()
     };
-    let configuration = resolve_configuration(&root, global, None).unwrap();
+    let configuration =
+        resolve_configuration(&root, global, &Environment::empty(), None)
+            .unwrap();
     assert_eq!(configuration.schema.as_deref(), Some("from-global"));
     fs::remove_dir_all(&root).unwrap();
 }
@@ -71,9 +89,13 @@ fn global_settings_apply_when_project_is_silent() {
 fn archives_default_enabled_at_default_directory() {
     let root = unique_temp_root("configuration-archives-default");
     fs::create_dir_all(&root).unwrap();
-    let configuration =
-        resolve_configuration(&root, SettingsDocument::default(), None)
-            .unwrap();
+    let configuration = resolve_configuration(
+        &root,
+        SettingsDocument::default(),
+        &Environment::empty(),
+        None,
+    )
+    .unwrap();
     assert!(configuration.archives);
     assert_eq!(
         configuration.archive_directory,
@@ -92,9 +114,13 @@ fn project_settings_disable_and_relocate_archives() {
         "archives = false\narchive_directory = \"records/archives\"\n",
     )
     .unwrap();
-    let configuration =
-        resolve_configuration(&root, SettingsDocument::default(), None)
-            .unwrap();
+    let configuration = resolve_configuration(
+        &root,
+        SettingsDocument::default(),
+        &Environment::empty(),
+        None,
+    )
+    .unwrap();
     assert!(!configuration.archives);
     assert_eq!(
         configuration.archive_directory,
@@ -115,9 +141,13 @@ fn escaping_archive_directory_is_invalid() {
             format!("archive_directory = \"{directory}\"\n"),
         )
         .unwrap();
-        let error =
-            resolve_configuration(&root, SettingsDocument::default(), None)
-                .unwrap_err();
+        let error = resolve_configuration(
+            &root,
+            SettingsDocument::default(),
+            &Environment::empty(),
+            None,
+        )
+        .unwrap_err();
         assert!(
             matches!(error, ConfigurationError::Invalid(_)),
             "directory: {directory}"
@@ -136,7 +166,9 @@ fn escaping_global_archive_directory_is_invalid() {
         archive_directory: Some(PathBuf::from("/var/archives")),
         ..SettingsDocument::default()
     };
-    let error = resolve_configuration(&root, global, None).unwrap_err();
+    let error =
+        resolve_configuration(&root, global, &Environment::empty(), None)
+            .unwrap_err();
     assert!(matches!(error, ConfigurationError::Invalid(_)));
     fs::remove_dir_all(&root).unwrap();
 }
@@ -148,16 +180,18 @@ fn environment_override_relocates_project_directory() {
     fs::create_dir_all(&relocated).unwrap();
     fs::write(relocated.join(SETTINGS_FILE), "schema = \"relocated\"\n")
         .unwrap();
+    let snapshot = present_snapshot("elsewhere/nbspec");
     let configuration = resolve_configuration(
         &root,
         SettingsDocument::default(),
-        Some(PathBuf::from("elsewhere/nbspec")),
+        &snapshot,
+        None,
     )
     .unwrap();
     assert_eq!(configuration.schema.as_deref(), Some("relocated"));
     assert_eq!(
         configuration.project_directory,
-        root.join("elsewhere/nbspec")
+        abs(&root).join("elsewhere/nbspec")
     );
     fs::remove_dir_all(&root).unwrap();
 }
@@ -177,16 +211,18 @@ fn global_setting_relocates_project_directory_below_environment() {
         ..SettingsDocument::default()
     };
 
-    let without_env =
-        resolve_configuration(&root, global.clone(), None).unwrap();
-    assert_eq!(without_env.schema.as_deref(), Some("global-dir"));
-
-    let with_env = resolve_configuration(
+    let without_env = resolve_configuration(
         &root,
-        global,
-        Some(PathBuf::from("env-choice")),
+        global.clone(),
+        &Environment::empty(),
+        None,
     )
     .unwrap();
+    assert_eq!(without_env.schema.as_deref(), Some("global-dir"));
+
+    let snapshot = present_snapshot("env-choice");
+    let with_env =
+        resolve_configuration(&root, global, &snapshot, None).unwrap();
     assert_eq!(with_env.schema.as_deref(), Some("env-dir"));
 
     fs::remove_dir_all(&root).unwrap();
@@ -212,9 +248,13 @@ fn absolute_default_composes_conventional_local_directory() {
     let root = unique_absolute_temp_root("approots-default");
     assert!(root.is_absolute());
     fs::create_dir_all(&root).unwrap();
-    let configuration =
-        resolve_configuration(&root, SettingsDocument::default(), None)
-            .unwrap();
+    let configuration = resolve_configuration(
+        &root,
+        SettingsDocument::default(),
+        &Environment::empty(),
+        None,
+    )
+    .unwrap();
     assert_eq!(
         configuration.project_directory,
         root.join(PROJECT_CONFIGURATION_DIR_DEFAULT)
@@ -232,7 +272,9 @@ fn absolute_setting_resolves_relative_against_project_root() {
         project_configuration_directory: Some(PathBuf::from("custom/nbspec")),
         ..SettingsDocument::default()
     };
-    let configuration = resolve_configuration(&root, global, None).unwrap();
+    let configuration =
+        resolve_configuration(&root, global, &Environment::empty(), None)
+            .unwrap();
     assert_eq!(configuration.project_directory, setting);
     assert_eq!(configuration.schema.as_deref(), Some("setting"));
     fs::remove_dir_all(&root).unwrap();
@@ -255,12 +297,9 @@ fn absolute_explicit_environment_beats_setting() {
         project_configuration_directory: Some(from_setting),
         ..SettingsDocument::default()
     };
-    let configuration = resolve_configuration(
-        &root,
-        global,
-        Some(PathBuf::from("env-choice")),
-    )
-    .unwrap();
+    let snapshot = present_snapshot("env-choice");
+    let configuration =
+        resolve_configuration(&root, global, &snapshot, None).unwrap();
     assert_eq!(configuration.project_directory, from_env);
     assert_eq!(configuration.schema.as_deref(), Some("env-dir"));
     fs::remove_dir_all(&root).unwrap();
@@ -272,10 +311,12 @@ fn absolute_explicit_absolute_directory_is_literal() {
     let elsewhere = unique_absolute_temp_root("approots-elsewhere");
     fs::create_dir_all(&root).unwrap();
     fs::create_dir_all(&elsewhere).unwrap();
+    let snapshot = present_snapshot(&elsewhere.to_string_lossy());
     let configuration = resolve_configuration(
         &root,
         SettingsDocument::default(),
-        Some(elsewhere.clone()),
+        &snapshot,
+        None,
     )
     .unwrap();
     assert_eq!(configuration.project_directory, elsewhere);
@@ -287,10 +328,12 @@ fn absolute_explicit_absolute_directory_is_literal() {
 fn absolute_empty_explicit_directory_is_refused() {
     let root = unique_absolute_temp_root("approots-empty");
     fs::create_dir_all(&root).unwrap();
+    let snapshot = present_snapshot("");
     let error = resolve_configuration(
         &root,
         SettingsDocument::default(),
-        Some(PathBuf::from("")),
+        &snapshot,
+        None,
     )
     .unwrap_err();
     assert!(
@@ -311,7 +354,9 @@ fn absolute_empty_file_setting_is_refused() {
         project_configuration_directory: Some(PathBuf::from("")),
         ..SettingsDocument::default()
     };
-    let error = resolve_configuration(&root, global, None).unwrap_err();
+    let error =
+        resolve_configuration(&root, global, &Environment::empty(), None)
+            .unwrap_err();
     assert!(
         matches!(
             error,
@@ -323,30 +368,76 @@ fn absolute_empty_file_setting_is_refused() {
 }
 
 #[test]
-fn relative_empty_file_setting_keeps_legacy_join() {
+fn relative_empty_file_setting_is_refused() {
     let root = unique_temp_root("configuration-empty-setting");
     fs::create_dir_all(&root).unwrap();
     let global = SettingsDocument {
         project_configuration_directory: Some(PathBuf::from("")),
         ..SettingsDocument::default()
     };
-    let configuration = resolve_configuration(&root, global, None).unwrap();
-    assert_eq!(configuration.project_directory, root);
+    let error =
+        resolve_configuration(&root, global, &Environment::empty(), None)
+            .unwrap_err();
+    assert!(
+        matches!(
+            error,
+            nbspec::configuration::ConfigurationError::Location(_)
+        ),
+        "empty file setting must refuse on relativized roots too: {error:?}"
+    );
     fs::remove_dir_all(&root).unwrap();
 }
 
 #[test]
-fn relative_empty_explicit_directory_keeps_legacy_join() {
+fn relative_empty_declared_env_is_refused() {
     let root = unique_temp_root("configuration-empty-explicit");
     fs::create_dir_all(&root).unwrap();
-    let configuration = resolve_configuration(
+    let snapshot = present_snapshot("");
+    let error = resolve_configuration(
         &root,
         SettingsDocument::default(),
-        Some(PathBuf::from("")),
+        &snapshot,
+        None,
     )
-    .unwrap();
-    assert_eq!(configuration.project_directory, root);
+    .unwrap_err();
+    assert!(
+        matches!(
+            error,
+            nbspec::configuration::ConfigurationError::Location(_)
+        ),
+        "empty declared env must refuse on relativized roots too: {error:?}"
+    );
     fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn declared_env_state_derives_from_one_capture() {
+    assert_eq!(
+        declared_env_state(&Environment::empty(), CONFIGURATION_DIR_ENV),
+        DeclaredEnv::Absent
+    );
+    assert_eq!(
+        declared_env_state(
+            &Environment::empty().with(CONFIGURATION_DIR_ENV, ""),
+            CONFIGURATION_DIR_ENV
+        ),
+        DeclaredEnv::Empty
+    );
+    assert_eq!(
+        declared_env_state(
+            &Environment::empty().with(CONFIGURATION_DIR_ENV, "/tmp/x"),
+            CONFIGURATION_DIR_ENV
+        ),
+        DeclaredEnv::Present
+    );
+    // Snapshot names match case-sensitively on every platform.
+    assert_eq!(
+        declared_env_state(
+            &Environment::empty().with("nbspec_config_dir", "/tmp/x"),
+            CONFIGURATION_DIR_ENV
+        ),
+        DeclaredEnv::Absent
+    );
 }
 
 #[test]
@@ -369,13 +460,24 @@ fn registry_files_layer_with_project_winning_by_name() {
         "[[entries]]\nname = \"project-parse\"\ncommand = [\"project-parse\"]\n",
     )
     .unwrap();
-    let sources = load_registry_sources(&project_dir).unwrap();
+    // A real global layer beside the settings file: the shared
+    // name collides and the project command must win, while the
+    // global-only entry still merges in.
+    let global_dir = root.join("global/nbspec");
+    fs::create_dir_all(&global_dir).unwrap();
+    fs::write(
+        global_dir.join("validators.toml"),
+        "[[entries]]\nname = \"shared-vet\"\ncommand = [\"global-vet\", \"--stdio\"]\n\n[[entries]]\nname = \"global-vet\"\ncommand = [\"global-vet\"]\n",
+    )
+    .unwrap();
+    let sources =
+        load_registry_sources(&project_dir, Some(&global_dir)).unwrap();
     let names: Vec<&str> = sources
         .validators
         .iter()
         .map(|registration| registration.name.as_str())
         .collect();
-    assert_eq!(names, vec!["project-vet", "shared-vet"]);
+    assert_eq!(names, vec!["global-vet", "project-vet", "shared-vet"]);
     let project_names: Vec<&str> = sources
         .project_validators
         .iter()
@@ -388,6 +490,23 @@ fn registry_files_layer_with_project_winning_by_name() {
         .map(|registration| registration.name.as_str())
         .collect();
     assert_eq!(parser_names, vec!["project-parse"]);
+    let shared = sources
+        .validators
+        .iter()
+        .find(|registration| registration.name == "shared-vet")
+        .expect("shared validator present");
+    assert_eq!(
+        shared.command,
+        vec!["project-vet", "--stdio"],
+        "project layer wins the shared name over the global layer"
+    );
+    assert!(
+        sources
+            .validators
+            .iter()
+            .any(|registration| registration.name == "global-vet"),
+        "global-only entry still merges in"
+    );
     assert!(
         sources
             .project_parsers
@@ -402,7 +521,7 @@ fn missing_registry_files_contribute_nothing() {
     use nbspec::configuration::load_registry_sources;
     let root = unique_temp_root("configuration-registries-absent");
     fs::create_dir_all(&root).unwrap();
-    let sources = load_registry_sources(&root).unwrap();
+    let sources = load_registry_sources(&root, None).unwrap();
     assert!(sources.validators.is_empty());
     assert!(sources.parsers.is_empty());
     assert!(sources.project_validators.is_empty());
@@ -416,6 +535,26 @@ fn malformed_registry_files_refuse_fail_closed() {
     let root = unique_temp_root("configuration-registries-broken");
     fs::create_dir_all(&root).unwrap();
     fs::write(root.join("validators.toml"), "not = [valid toml\n").unwrap();
-    assert!(load_registry_sources(&root).is_err());
+    assert!(load_registry_sources(&root, None).is_err());
     fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn settings_directory_projects_windows_and_plain_layouts() {
+    use approots::{Provenance, ResolvedRoot};
+    use nbspec::configuration::settings_directory;
+    let root = ResolvedRoot {
+        path: PathBuf::from("/x/nbspec"),
+        provenance: Provenance::SysvarUserDirectory,
+    };
+    // Windows layout: registries bind beside the settings file
+    // under config/, never one level up at the unsuffixed root.
+    assert_eq!(
+        settings_directory(&root, &["config", "general.toml"]),
+        Some(PathBuf::from("/x/nbspec/config"))
+    );
+    assert_eq!(
+        settings_directory(&root, &["general.toml"]),
+        Some(PathBuf::from("/x/nbspec"))
+    );
 }

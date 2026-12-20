@@ -459,6 +459,7 @@ fn extension_registry(
     };
     let sources = crate::configuration::load_registry_sources(
         &configuration.project_directory,
+        configuration.global_directory.as_deref(),
     )?;
     let mut untrusted: Vec<String> = sources
         .project_validators

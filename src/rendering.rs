@@ -512,22 +512,76 @@ pub fn write_tree(
     documents: &[RenderedDocument],
     destination: &Path,
 ) -> Result<(), RenderError> {
+    write_tree_inner(documents, destination, false)
+}
+
+/// Confined tree writer for destinations under the verified
+/// private scratch anchor: every directory created (the
+/// destination replacement and document parents) gets owner-only
+/// permissions on Unix, preserving privacy through replacement.
+/// Other callers keep the shipped default-mode behavior.
+pub(crate) fn write_tree_confined(
+    documents: &[RenderedDocument],
+    destination: &Path,
+) -> Result<(), RenderError> {
+    write_tree_inner(documents, destination, true)
+}
+
+fn write_tree_inner(
+    documents: &[RenderedDocument],
+    destination: &Path,
+    private: bool,
+) -> Result<(), RenderError> {
     if destination.exists() {
         std::fs::remove_dir_all(destination)
             .map_err(|error| RenderError::io(destination, error))?;
     }
-    std::fs::create_dir_all(destination)
-        .map_err(|error| RenderError::io(destination, error))?;
+    create_dir_all_mode(destination, private)?;
     for document in documents {
         let path = destination.join(Path::new(&document.tree_path));
         if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)
-                .map_err(|error| RenderError::io(parent, error))?;
+            create_dir_all_mode(parent, private)?;
         }
         std::fs::write(&path, &document.content)
             .map_err(|error| RenderError::io(&path, error))?;
     }
     Ok(())
+}
+
+fn create_dir_all_mode(path: &Path, private: bool) -> Result<(), RenderError> {
+    if !private {
+        return std::fs::create_dir_all(path)
+            .map_err(|error| RenderError::io(path, error));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        // Create each missing ancestor top-down with owner-only
+        // mode; existing directories are left untouched (the
+        // caller verified the anchor path before descent).
+        let mut missing: Vec<PathBuf> = Vec::new();
+        let mut current: Option<&Path> = Some(path);
+        while let Some(part) = current {
+            if part.exists() {
+                break;
+            }
+            missing.push(part.to_path_buf());
+            current = part.parent();
+        }
+        for dir in missing.iter().rev() {
+            let mut builder = std::fs::DirBuilder::new();
+            builder.mode(0o700);
+            builder
+                .create(dir)
+                .map_err(|error| RenderError::io(dir, error))?;
+        }
+        Ok(())
+    }
+    #[cfg(not(unix))]
+    {
+        std::fs::create_dir_all(path)
+            .map_err(|error| RenderError::io(path, error))
+    }
 }
 
 /// One emitted patch section of a complete-change diff: the final

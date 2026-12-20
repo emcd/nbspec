@@ -12,6 +12,7 @@ use crate::merge_plan::delta_addresses;
 use crate::merge_targets::{TargetRead, read_target_body};
 use crate::rendering::{
     AppliedSection, RenderError, complete_change_diff, write_tree,
+    write_tree_confined,
 };
 use crate::structure_binding::{
     check_address_against_contract, resolve_artifact_storage,
@@ -68,12 +69,16 @@ pub async fn render(
         });
         return Ok(OperationOutcome::new(text, structured));
     }
-    let destination = render_destination(
+    let (destination, confined) = render_destination(
         &context.configuration,
         &context.notebook_name,
         proposal_id,
     );
-    write_tree(&context.documents, &destination)?;
+    if confined {
+        write_tree_confined(&context.documents, &destination)?;
+    } else {
+        write_tree(&context.documents, &destination)?;
+    }
     let text = format!(
         "Rendered {count} documents of proposal {proposal_id} to {destination}.",
         count = context.documents.len(),

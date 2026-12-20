@@ -116,19 +116,25 @@ fn declared_empty_variable_is_a_hard_refusal() {
 }
 
 #[test]
-fn relative_empty_variable_keeps_legacy_join() {
+fn relative_empty_variable_is_a_hard_refusal() {
     if !is_child() {
         run_isolated(
-            "relative_empty_variable_keeps_legacy_join",
+            "relative_empty_variable_is_a_hard_refusal",
             &[(CONFIGURATION_DIR_ENV, Some(""))],
         );
         return;
     }
+    // Relative roots absolutize at the boundary, so the empty
+    // declared variable refuses there too (no legacy silent join).
     let root = PathBuf::from("some/relative/root");
-    let configuration = load_configuration(&root).unwrap_or_else(|error| {
-        panic!("relative empty variable keeps legacy behavior: {error:?}")
-    });
-    assert_eq!(configuration.project_directory, root);
+    let error = load_configuration(&root).unwrap_err();
+    assert!(
+        matches!(
+            error,
+            nbspec::configuration::ConfigurationError::Location(_)
+        ),
+        "zero-length {CONFIGURATION_DIR_ENV} must refuse on relative roots: {error:?}"
+    );
 }
 
 #[test]
@@ -185,5 +191,131 @@ fn declared_valid_directory_wins_over_defaults() {
     let configuration = load_configuration(&root).unwrap();
     assert_eq!(configuration.schema.as_deref(), Some("env-wins"));
     assert_eq!(configuration.project_directory, expected);
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn site_only_global_layer_is_absent_end_to_end() {
+    if !is_child() {
+        let user_home = unique_absolute_temp_root("site-only-home");
+        let site_root = unique_absolute_temp_root("site-only-site");
+        let site_cfg = site_root.join("nbspec");
+        fs::create_dir_all(&user_home).unwrap();
+        fs::create_dir_all(&site_cfg).unwrap();
+        fs::write(
+            site_cfg.join("general.toml"),
+            "schema = \"site-schema\"\ntrusted_projects = [\"/tmp/site-trusted\"]\n",
+        )
+        .unwrap();
+        fs::write(
+            site_cfg.join("validators.toml"),
+            "[[entries]]\nname = \"site-vet\"\ncommand = [\"site-vet\"]\n",
+        )
+        .unwrap();
+        run_isolated(
+            "site_only_global_layer_is_absent_end_to_end",
+            &[
+                ("HOME", Some(user_home.to_str().unwrap())),
+                ("XDG_CONFIG_HOME", None),
+                ("XDG_CONFIG_DIRS", Some(site_root.to_str().unwrap())),
+                (CONFIGURATION_DIR_ENV, None),
+            ],
+        );
+        fs::remove_dir_all(&user_home).unwrap_or(());
+        fs::remove_dir_all(&site_root).unwrap_or(());
+        return;
+    }
+    let root = unique_absolute_temp_root("config-env-site-only");
+    fs::create_dir_all(&root).unwrap();
+    let configuration = load_configuration(&root).unwrap();
+    assert_eq!(configuration.schema, None, "site schema must not apply");
+    assert!(
+        configuration.trusted_projects.is_empty(),
+        "site grant must not apply"
+    );
+    let sources = nbspec::configuration::load_registry_sources(
+        &configuration.project_directory,
+        configuration.global_directory.as_deref(),
+    )
+    .unwrap();
+    assert!(
+        sources.validators.is_empty(),
+        "site registries must not apply: {:?}",
+        sources.validators
+    );
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn user_global_layer_governs_settings_registries_and_grants() {
+    if !is_child() {
+        let user_home = unique_absolute_temp_root("user-layer-home");
+        let user_cfg = user_home.join(".config/nbspec");
+        let site_root = unique_absolute_temp_root("user-layer-site");
+        let site_cfg = site_root.join("nbspec");
+        fs::create_dir_all(&user_cfg).unwrap();
+        fs::create_dir_all(&site_cfg).unwrap();
+        fs::write(
+            user_cfg.join("general.toml"),
+            "schema = \"user-schema\"\ntrusted_projects = [\"/tmp/user-trusted\"]\n",
+        )
+        .unwrap();
+        fs::write(
+            user_cfg.join("validators.toml"),
+            "[[entries]]\nname = \"user-vet\"\ncommand = [\"user-vet\"]\n",
+        )
+        .unwrap();
+        fs::write(
+            site_cfg.join("general.toml"),
+            "schema = \"site-schema\"\ntrusted_projects = [\"/tmp/site-trusted\"]\n",
+        )
+        .unwrap();
+        fs::write(
+            site_cfg.join("validators.toml"),
+            "[[entries]]\nname = \"site-vet\"\ncommand = [\"site-vet\"]\n",
+        )
+        .unwrap();
+        run_isolated(
+            "user_global_layer_governs_settings_registries_and_grants",
+            &[
+                ("HOME", Some(user_home.to_str().unwrap())),
+                (
+                    "XDG_CONFIG_HOME",
+                    Some(user_home.join(".config").to_str().unwrap()),
+                ),
+                ("XDG_CONFIG_DIRS", Some(site_root.to_str().unwrap())),
+                (CONFIGURATION_DIR_ENV, None),
+            ],
+        );
+        fs::remove_dir_all(&user_home).unwrap_or(());
+        fs::remove_dir_all(&site_root).unwrap_or(());
+        return;
+    }
+    let root = unique_absolute_temp_root("config-env-user-layer");
+    fs::create_dir_all(&root).unwrap();
+    let configuration = load_configuration(&root).unwrap();
+    assert_eq!(
+        configuration.schema.as_deref(),
+        Some("user-schema"),
+        "user settings govern"
+    );
+    assert_eq!(
+        configuration.trusted_projects,
+        vec![PathBuf::from("/tmp/user-trusted")],
+        "user grant governs"
+    );
+    let sources = nbspec::configuration::load_registry_sources(
+        &configuration.project_directory,
+        configuration.global_directory.as_deref(),
+    )
+    .unwrap();
+    let names: Vec<&str> = sources
+        .validators
+        .iter()
+        .map(|registration| registration.name.as_str())
+        .collect();
+    assert_eq!(names, vec!["user-vet"], "site registry must not apply");
     fs::remove_dir_all(&root).unwrap();
 }

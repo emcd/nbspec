@@ -13,22 +13,19 @@
 //! filename is the id). Missing files yield
 //! defaults; unknown keys are ignored for forward compatibility.
 //!
-//! Directory resolution is [`approots`]-backed on absolute project
-//! roots: the global file comes from the platform tier, the
-//! `NBSPEC_CONFIG_DIR` override from a declared environment variable
-//! (exact directory, validated like the explicit tier), the file
-//! setting from the explicit tier, and the default from the local
-//! root composition. Per-value `project.or(global)` merge and archive
-//! confinement stay nbspec-owned. Outside a repository the project
-//! root can be relative (`.` fallback), where approots refuses
-//! relative starts by contract — that edge keeps the legacy lexical
-//! behavior verbatim.
+//! Directory resolution is [`approots`]-backed: relative project roots
+//! are absolutized against the current directory at this boundary, the
+//! global file comes from a user-tier-only resolver chain (site tier
+//! supplies nothing to the global layer), the `NBSPEC_CONFIG_DIR`
+//! override is validated from one captured environment snapshot, and
+//! the default is the local root composition. Per-value
+//! `project.or(global)` merge and archive confinement stay nbspec-owned.
 
 use std::path::{Path, PathBuf};
 
 use approots::{
-    DirectoryClass, LocalStructure, Provenance, ResolvedRoot, Resolver,
-    local_root, platform_root,
+    DirectoryClass, EntrySource, Environment, LocalStructure, Provenance,
+    ResolutionError, ResolvedRoot, Resolver, ResolverEntry, local_root,
 };
 use serde::Deserialize;
 use thiserror::Error;
@@ -180,6 +177,13 @@ pub struct Configuration {
     /// settings: a repository must never self-authorize. Compared by
     /// canonicalized absolute path; empty by default.
     pub trusted_projects: Vec<PathBuf>,
+
+    /// The one resolved user-global directory (when a user-tier
+    /// root resolves) that settings, registries, and the trust
+    /// allowlist all derive from within an operation. `None`
+    /// when no user-tier root resolves (site tier never supplies
+    /// this layer).
+    pub global_directory: Option<PathBuf>,
 }
 
 /// Legacy `directories::ProjectDirs::from("", "", "nbspec")` layout
@@ -192,16 +196,50 @@ const PLATFORM_CONFIG_SUFFIX: &[&str] = &["config", SETTINGS_FILE];
 #[cfg(not(windows))]
 const PLATFORM_CONFIG_SUFFIX: &[&str] = &[SETTINGS_FILE];
 
+/// State of the declared configuration-directory environment
+/// variable within one captured environment snapshot. Only the
+/// state is derived by nbspec code: the value itself is consumed
+/// by the declared-only resolver from the same snapshot.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum DeclaredEnv {
+    /// The variable is absent from the capture.
+    Absent,
+    /// The variable is present with an empty value.
+    Empty,
+    /// The variable is present with a non-empty value.
+    Present,
+}
+
+/// Derives the declared-variable state from one captured
+/// environment snapshot using only public snapshot operations
+/// (equality against `without(name)` clones; the snapshot getter
+/// is crate-private upstream). Names match case-sensitively on
+/// every platform under snapshot semantics, including Windows.
+pub fn declared_env_state(snapshot: &Environment, name: &str) -> DeclaredEnv {
+    let stripped = snapshot.clone().without(name);
+    if stripped == *snapshot {
+        DeclaredEnv::Absent
+    } else if stripped.with(name, std::ffi::OsString::new()) == *snapshot {
+        DeclaredEnv::Empty
+    } else {
+        DeclaredEnv::Present
+    }
+}
+
 /// Loads layered configuration for a project: the user-global settings
 /// file, the `NBSPEC_CONFIG_DIR` environment override, and the
 /// per-project settings file.
 ///
-/// The environment override is read through a declared approots
-/// variable on absolute project roots: a zero-length value is a hard
-/// `EmptyPath` refusal, not silent absence. Relative roots keep the
-/// legacy ambient read and silent join. Production always passes the
-/// read result into [`resolve_configuration`], which itself never
-/// touches ambient environment — injected inputs stay deterministic.
+/// The process environment is captured once as a caller-supplied
+/// snapshot; the declared variable's state is derived from that
+/// capture and the same snapshot is passed through
+/// [`resolve_configuration`], which itself never touches ambient
+/// environment — injected inputs stay deterministic. A
+/// set-but-empty declared variable refuses on every root shape.
+/// The user-global root resolves through a user-tier-only chain
+/// with live-provider derivation (no snapshot assigned), and that
+/// one bound root drives the settings document, registries, and
+/// trust allowlist for the operation.
 ///
 /// # Errors
 ///
@@ -211,53 +249,91 @@ const PLATFORM_CONFIG_SUFFIX: &[&str] = &[SETTINGS_FILE];
 pub fn load_configuration(
     project_root: &Path,
 ) -> Result<Configuration, ConfigurationError> {
-    let global = match global_settings_path() {
+    // Absolutize before any approots resolution (spec order).
+    let project_root = std::path::absolute(project_root)?;
+    let snapshot = Environment::from_process();
+    let global_root = user_global_root();
+    let global = match global_settings_path(global_root.as_ref()) {
         Some(path) => load_settings_document(&path)?,
         None => SettingsDocument::default(),
     };
-    // Production environment lookup lives here, never inside
-    // resolve_configuration: the resolver itself stays deterministic
-    // given explicit inputs. Relative roots keep the legacy ambient
-    // read; absolute roots use the declared variable.
-    let environment_directory = if project_root.is_absolute() {
-        declared_environment_directory(project_root)?
-    } else {
-        std::env::var_os(CONFIGURATION_DIR_ENV).map(PathBuf::from)
-    };
-    resolve_configuration(project_root, global, environment_directory)
+    let global_directory = global_root
+        .as_ref()
+        .and_then(|root| settings_directory(root, PLATFORM_CONFIG_SUFFIX));
+    resolve_configuration(&project_root, global, &snapshot, global_directory)
 }
 
-/// Reads the declared `NBSPEC_CONFIG_DIR` variable through approots.
-///
-/// An unset variable — or an unusable platform base beneath it, which
-/// can only matter when no variable is set — resolves to `None` so
-/// the file setting and local default still apply. A set but
-/// zero-length value is a hard refusal.
-///
-/// Only called with absolute project roots; the approots probe needs
-/// an absolute start. Relative roots keep the legacy silent join, so
-/// the `EmptyPath` hardening applies to absolute starts only — see
-/// [`resolve_configuration`].
-fn declared_environment_directory(
-    project_root: &Path,
-) -> Result<Option<PathBuf>, ConfigurationError> {
-    let resolver = Resolver::new("nbspec")?
-        .env_directory(DirectoryClass::Configuration, CONFIGURATION_DIR_ENV);
-    match resolver.resolve(
-        DirectoryClass::Configuration,
-        None,
-        Some(project_root),
-    ) {
-        Ok(root) if root.provenance == Provenance::AppvarDirectory => {
-            Ok(Some(root.path))
-        },
-        // No declared value: the variable is unset, so the platform
-        // tier the probe falls through to is irrelevant here.
-        Ok(_) => Ok(None),
-        // Unusable platform base with no declared value: same as
-        // unset — the local default below needs no platform root.
-        Err(approots::ResolutionError::Unavailable(_)) => Ok(None),
-        Err(error) => Err(error.into()),
+/// Projects a resolved global root to its settings directory:
+/// the parent of the settings file joined through validated
+/// appendages. On Windows the suffix nests under `config/`, so
+/// registries and grants bind beside the settings file, never
+/// one level up at the unsuffixed root.
+pub fn settings_directory(
+    root: &ResolvedRoot,
+    suffix: &[&str],
+) -> Option<PathBuf> {
+    let settings = root.join(suffix).ok()?;
+    settings.path.parent().map(Path::to_path_buf)
+}
+
+/// Resolves the user-global root through a chain containing only
+/// the user-directory entry, with live-provider derivation (no
+/// assigned snapshot): site-tier platform resolution can never
+/// supply the global layer, and existing user settings sources
+/// (passwd-database and known-folder fallbacks) are preserved.
+fn user_global_root() -> Option<ResolvedRoot> {
+    user_global_root_with_environment(None)
+}
+
+/// The user-global root resolution with an optional supplied
+/// environment. Production passes `None` (live-provider
+/// derivation); tests inject a snapshot to simulate tier
+/// layouts deterministically.
+fn user_global_root_with_environment(
+    environment: Option<&Environment>,
+) -> Option<ResolvedRoot> {
+    let mut resolver =
+        Resolver::new("nbspec").ok()?.assign_resolver_entries(vec![
+            ResolverEntry::new(EntrySource::UserDirectory),
+        ]);
+    if let Some(environment) = environment {
+        resolver = resolver.assign_environment(environment.clone());
+    }
+    resolver
+        .resolve(DirectoryClass::Configuration, None, None)
+        .ok()
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn simulated_site_tier_supplies_no_user_global_root() {
+        let base = std::env::temp_dir()
+            .join(format!("nbspec-user-root-pin-{}", std::process::id()));
+        let user_home = base.join("home");
+        let site_dirs = base.join("site");
+        std::fs::create_dir_all(&user_home).unwrap();
+        std::fs::create_dir_all(&site_dirs).unwrap();
+        // Root-selection pin only (settings/registries/grants
+        // end-to-end pins live in tests/config_env.rs). Site-only
+        // layout: no user config home in the snapshot, site dirs
+        // offering a global file — chain omits site.
+        let site_only = Environment::empty()
+            .with("XDG_CONFIG_DIRS", site_dirs.to_string_lossy().into_owned());
+        assert_eq!(user_global_root_with_environment(Some(&site_only)), None);
+        // User tier present: resolves under the user home, never
+        // the site dirs.
+        let with_user = site_only.with(
+            "XDG_CONFIG_HOME",
+            user_home.join(".config").to_string_lossy().into_owned(),
+        );
+        let root = user_global_root_with_environment(Some(&with_user))
+            .expect("user root resolves");
+        assert_eq!(root.path, user_home.join(".config").join("nbspec"));
+        assert_eq!(root.provenance, Provenance::SysvarUserDirectory);
+        std::fs::remove_dir_all(&base).unwrap();
     }
 }
 
@@ -266,30 +342,36 @@ fn declared_environment_directory(
 /// environment override explicitly.
 ///
 /// This function never reads ambient environment: production passes
-/// the declared-variable read from [`load_configuration`], tests pass
-/// explicit values. Precedence is explicit override, then file
-/// setting, then the conventional local default.
+/// the one captured snapshot and its derived declared state in,
+/// tests pass explicit snapshots/states. Relative project roots
+/// are absolutized against the current directory first, so one
+/// approots-backed path serves every root shape; a set-but-empty
+/// declared variable refuses here as well as at capture time.
+/// Precedence is explicit override, then file setting, then the
+/// conventional local default.
 ///
 /// # Errors
 ///
 /// Returns [`ConfigurationError::Parse`] for malformed TOML,
+/// [`ConfigurationError::Location`] for unresolvable locations,
+/// [`ConfigurationError::Io`] for unreadable files, and
 /// [`ConfigurationError::Invalid`] for an `archive_directory` that
-/// would escape the repository, [`ConfigurationError::Location`] for
-/// unresolvable locations, and [`ConfigurationError::Io`] for
-/// unreadable files.
+/// would escape the repository.
 pub fn resolve_configuration(
     project_root: &Path,
     global: SettingsDocument,
-    environment_directory: Option<PathBuf>,
+    snapshot: &Environment,
+    global_directory: Option<PathBuf>,
 ) -> Result<Configuration, ConfigurationError> {
-    // approots refuses relative starts by contract; outside a
-    // repository the root can be relative (`.` fallback), where the
-    // legacy lexical behavior is preserved verbatim.
-    let directory = if project_root.is_absolute() {
-        resolve_absolute(project_root, &global, environment_directory)?
-    } else {
-        resolve_relative_legacy(project_root, &global, environment_directory)?
-    };
+    let project_root = std::path::absolute(project_root)?;
+    // State is derived here from the one snapshot, so tier
+    // selection and validation can never disagree.
+    let declared = declared_env_state(snapshot, CONFIGURATION_DIR_ENV);
+    if declared == DeclaredEnv::Empty {
+        return Err(ResolutionError::EmptyPath.into());
+    }
+    let directory =
+        resolve_project_directory(&project_root, &global, snapshot, declared)?;
     let project = load_settings_document(&directory.join(SETTINGS_FILE))?;
     let scratch_directory = project
         .scratch_directory
@@ -309,7 +391,7 @@ pub fn resolve_configuration(
     // candidates), so the directory must stay inside the repository —
     // the same confinement schema paths receive. The scratch
     // directory is exempt by design: its default already lives
-    // outside the repository, in the platform cache.
+    // outside the repository, in the platform temporary root.
     if let Some(detail) =
         confinement_violation(&archive_directory.to_string_lossy())
     {
@@ -327,85 +409,66 @@ pub fn resolve_configuration(
         // must never self-authorize its own executables. The
         // project-layer value is ignored entirely.
         trusted_projects: global.trusted_projects,
+        global_directory,
     })
 }
 
-/// approots-backed project directory resolution for absolute roots.
-///
-/// Precedence is the explicit override, then the file setting, then
-/// the conventional local default. Declared-environment reads happen
-/// in [`load_configuration`]; by the time values arrive here they are
-/// ordinary explicit inputs, so this function never falls through to
-/// the platform tier.
-fn resolve_absolute(
+/// Resolves the project configuration directory: declared
+/// environment (from the one snapshot, validated by the resolver
+/// at reach), then the user-global file setting (explicit tier),
+/// then the conventional local composition. The root is already
+/// absolutized by the caller.
+fn resolve_project_directory(
     project_root: &Path,
     global: &SettingsDocument,
-    environment_directory: Option<PathBuf>,
+    snapshot: &Environment,
+    declared: DeclaredEnv,
 ) -> Result<PathBuf, ConfigurationError> {
-    let resolver = Resolver::new("nbspec")?;
-    if let Some(directory) = environment_directory {
-        return Ok(resolver
-            .resolve(
+    if declared == DeclaredEnv::Present {
+        // Declared-only chain: no platform fallback can mask a
+        // present declared value, and the resolver consumes the
+        // same snapshot the state was derived from.
+        let resolver = Resolver::new("nbspec")?
+            .env_directory(
                 DirectoryClass::Configuration,
-                Some(&directory),
-                Some(project_root),
-            )?
+                CONFIGURATION_DIR_ENV,
+            )
+            .assign_environment(snapshot.clone())
+            .assign_resolver_entries(vec![ResolverEntry::new(
+                EntrySource::AppvarDirectory,
+            )]);
+        return Ok(resolver
+            .resolve(DirectoryClass::Configuration, None, Some(project_root))?
             .path);
     }
-    match &global.project_configuration_directory {
-        Some(setting) => Ok(resolver
+    let resolver = Resolver::new("nbspec")?;
+    if let Some(setting) = &global.project_configuration_directory {
+        return Ok(resolver
             .resolve(
                 DirectoryClass::Configuration,
                 Some(setting),
                 Some(project_root),
             )?
-            .path),
-        None => Ok(local_root(
-            &ResolvedRoot {
-                path: project_root.to_path_buf(),
-                provenance: Provenance::ExplicitBase,
-            },
-            DirectoryClass::Configuration,
-            "nbspec",
-            &LocalStructure::default(),
-        )?
-        .path),
+            .path);
     }
+    Ok(local_root(
+        &ResolvedRoot {
+            path: project_root.to_path_buf(),
+            provenance: Provenance::ExplicitBase,
+        },
+        DirectoryClass::Configuration,
+        "nbspec",
+        &LocalStructure::default(),
+    )?
+    .path)
 }
 
-/// Legacy lexical project directory resolution for relative roots,
-/// preserved verbatim: approots refuses relative starts by contract.
-///
-/// Takes the environment override as an ordinary explicit input —
-/// ambient reads happen in [`load_configuration`], never here.
-fn resolve_relative_legacy(
-    project_root: &Path,
-    global: &SettingsDocument,
-    environment_directory: Option<PathBuf>,
-) -> Result<PathBuf, ConfigurationError> {
-    let directory = environment_directory
-        .or_else(|| global.project_configuration_directory.clone())
-        .unwrap_or_else(|| PathBuf::from(PROJECT_CONFIGURATION_DIR_DEFAULT));
-    Ok(if directory.is_absolute() {
-        directory
-    } else {
-        project_root.join(directory)
-    })
-}
-
-fn global_settings_path() -> Option<PathBuf> {
-    platform_root("nbspec", DirectoryClass::Configuration)
-        .ok()?
-        .join(PLATFORM_CONFIG_SUFFIX)
-        .ok()
+/// Returns the global settings file path beneath the one bound
+/// user-global root, joining the platform suffix segments through
+/// validated appendages.
+fn global_settings_path(root: Option<&ResolvedRoot>) -> Option<PathBuf> {
+    root.and_then(|root| root.join(PLATFORM_CONFIG_SUFFIX).ok())
         .map(|root| root.path)
-}
-
-/// Returns the user-global configuration directory holding
-/// `general.toml` and the global registry files, when the platform
-/// tier resolves one.
-pub(crate) fn global_configuration_directory() -> Option<PathBuf> {
-    global_settings_path()?.parent().map(Path::to_path_buf)
 }
 
 /// Flat-file extension registries: validators and storage drivers
@@ -438,6 +501,7 @@ pub struct RegistrySources {
 /// files and [`ConfigurationError::Io`] for unreadable ones.
 pub fn load_registry_sources(
     project_directory: &Path,
+    global_directory: Option<&Path>,
 ) -> Result<RegistrySources, ConfigurationError> {
     use std::collections::HashMap;
 
@@ -490,7 +554,7 @@ pub fn load_registry_sources(
 
     let mut global_validators = Vec::new();
     let mut global_parsers = Vec::new();
-    if let Some(global) = global_configuration_directory() {
+    if let Some(global) = global_directory {
         global_validators = load_file(&global.join("validators.toml"))?;
         global_parsers = load_file(&global.join("storage-drivers.toml"))?;
     }

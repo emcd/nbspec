@@ -258,6 +258,7 @@ fn unknown_persisted_structure_name_refuses_by_name() {
         archives: true,
         archive_directory: PathBuf::from("documentation/archives"),
         trusted_projects: Vec::new(),
+        global_directory: None,
     };
     let _ = SettingsDocument::default();
     let error = resolve_structure(Some("phantom-structure"), &configuration)
@@ -311,6 +312,7 @@ fn named_structure_resolves_through_normal_configuration() {
         archives: true,
         archive_directory: std::path::PathBuf::from("documentation/archives"),
         trusted_projects: Vec::new(),
+        global_directory: None,
     };
     let structure = resolve_structure(Some("custom"), &configuration).unwrap();
     assert_eq!(structure.name, "custom");
@@ -334,6 +336,7 @@ fn structure_filename_mismatch_refuses() {
         archives: true,
         archive_directory: std::path::PathBuf::from("documentation/archives"),
         trusted_projects: Vec::new(),
+        global_directory: None,
     };
     let error = resolve_structure(Some("custom"), &configuration).unwrap_err();
     assert!(matches!(error, StructureError::Invalid(_)));
@@ -544,6 +547,7 @@ fn structure_selector_with_path_characters_refuses() {
         archives: true,
         archive_directory: std::path::PathBuf::from("documentation/archives"),
         trusted_projects: Vec::new(),
+        global_directory: None,
     };
     for bad in ["../evil", "a/b", ".", "", "Has-Caps"] {
         assert!(
@@ -634,6 +638,7 @@ fn malformed_selector_refuses_before_any_read() {
         archives: true,
         archive_directory: std::path::PathBuf::from("documentation/archives"),
         trusted_projects: Vec::new(),
+        global_directory: None,
     };
     for bad in ["../evil", "a/b", "", "Has-Caps", "has space"] {
         assert!(matches!(
