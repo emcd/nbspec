@@ -1,4 +1,4 @@
-<!-- nbspec: change=adopt-approots-0-6 notebook=nbspec note=proposals/adopt-approots-0-6/specifications/section_manifests.md hash=sha256:33cf810851f3baa3961935b1f3b4e0d9c5b890ec6a79e7345dd7d2805366c491 -->
+<!-- nbspec: change=add-display-differences notebook=nbspec note=proposals/add-display-differences/specifications/section_manifests.md hash=sha256:f9ee089ef7ac921343d1fabfa5af39719377a687893eeb89112e4d1b4ceedd01 -->
 # Section manifests
 
 ## Requirements
@@ -165,7 +165,7 @@ The differential-vs-plain discriminator is the declared mode plus native declara
 
 ### Requirement: One execution path — every validator runs out-of-process under the grant
 
-All external validators SHALL execute through the v1 subprocess protocol. The user-global allowlist authorizes the canonical project identity; project configuration cannot grant trust to itself. For a granted project, per-project configuration is authoritative for executable selection and explicit invocation arguments. Registries list availability only. Proposal content cannot supply executable selection, invocation arguments, or effective extension configuration. Before launching any extension, preflight SHALL resolve and validate the executable, arguments, and effective parser or validator configuration for every binding and verify the project grant. The resolved configuration and grant govern the run. An unavailable registration or invalid configuration refuses as a configuration error; a missing project grant refuses as a trust error. Neither permits any launch. The allowlist stores no invocation tuples, and preflight does not compare against any stored approved arguments or configuration. Changes to trust after preflight apply to subsequent runs.
+All external validators SHALL execute through the v1 subprocess protocol. The user-global allowlist authorizes the canonical project identity; project configuration cannot grant trust to itself. For a granted project, per-project configuration is authoritative for executable selection and explicit invocation arguments. Registries list availability only. Proposal content cannot supply executable selection, invocation arguments, or effective extension configuration. Before launching any extension, preflight SHALL resolve and validate the executable, arguments, and effective parser or validator configuration for every binding in the operation's participating set and verify the project grant. Preflight scope is the operation's participating set: merge resolves every binding for the whole change before the first launch; `display differences` and `render --diff` resolve and validate every participating document's binding (drivers, registrations, grant, invocation shape) and run launch-free coherence for each before the first launch, with `display differences --document` narrowing the participating set to the named document. The survey inventory is the narrow census exception: bindings resolve per artifact kind, a successfully bound kind may launch and count before another kind's binding is resolved or fails, and that failure surfaces as error entries for its kind without refusing the survey. Each storage side binds independently: a side selecting no driver parses natively, a side selecting a driver uses that parser with the arguments resolved for that side, and when both sides of one document select drivers they SHALL agree or planning refuses. A parser or validator launched under the grant is a trusted executable, not a filesystem sandbox: it receives document text through the protocol, and no guarantee is made about its own effects beyond that input; the host operation's own writes remain exactly as its surface specifies, and nothing launches on a path whose preflight refuses. The resolved configuration and grant govern the run. An unavailable registration or invalid configuration refuses as a configuration error; a missing project grant refuses as a trust error. Neither permits any launch. The allowlist stores no invocation tuples, and preflight does not compare against any stored approved arguments or configuration. Changes to trust after preflight apply to subsequent runs.
 
 #### Scenario: An available extension does not grant trust
 
@@ -182,9 +182,15 @@ All external validators SHALL execute through the v1 subprocess protocol. The us
 - **WHEN** a grant verified present at preflight is removed mid-run
 - **THEN** the run continues under the snapshot; live revocation is deferred, not specified
 
+#### Scenario: Survey census resolves bindings per kind
+
+- **WHEN** a survey inventory holds one artifact kind whose external parser is registered and granted and another kind whose parser is unregistered
+- **THEN** the first kind launches and counts while the second contributes error entries and a null unit total, and the survey still succeeds
+- **AND** within each kind nothing launches before that kind's binding preflight passes
+
 ### Requirement: Structure files use a fixed TOML layout with kebab-case keys
 
-structures/ holds one file per structure (filename is the id) with [[artifacts]], [[proposal-parts]], [[contracts]], and [[storage-profiles]] tables; templates/ holds content files; validators.toml and storage-drivers.toml are flat registries. Artifacts and proposal parts use class-id keys with storage location and profile subtables, integral or differential modes, and optional template names. Contracts use arguments tables with require and accept plus any extra validator configuration. Authority for names and precedence: per-project files override user-global ones; profile-only arguments apply (declarations never carry explicit driver arguments); only the user-global allowlist grants trust to a project identity; neither a project file nor a registry can grant trust. A structure MAY declare named [[storage-profiles]], each binding a registered driver to default arguments. An artifact or proposal part MAY reference a profile through its storage declaration. Unknown profiles or artifact and part sides selecting different drivers SHALL refuse before any extension launch.
+structures/ holds one file per structure (filename is the id) with [[artifacts]], [[proposal-parts]], [[contracts]], and [[storage-profiles]] tables; templates/ holds content files; validators.toml and storage-drivers.toml are flat registries. Artifacts and proposal parts use class-id keys with storage location and profile subtables, integral or differential modes, and optional template names. Contracts use arguments tables with require and accept plus any extra validator configuration. Authority for names and precedence: per-project files override user-global ones; profile-only arguments apply (declarations never carry explicit driver arguments); only the user-global allowlist grants trust to a project identity; neither a project file nor a registry can grant trust. A structure MAY declare named [[storage-profiles]], each binding a registered driver to default arguments. An artifact or proposal part MAY reference a profile through its storage declaration. Unknown profiles SHALL refuse at structure load. On operations that bind both sides of a document, the artifact and part sides selecting different drivers SHALL refuse before any extension launch for that operation; an operation binding only one side (`display differences`, which binds the delta side and never opens the target) does not consult the other side's driver selection, so a cross-side difference alone does not refuse it.
 
 #### Scenario: Layout violation refuses at load
 
@@ -198,8 +204,13 @@ structures/ holds one file per structure (filename is the id) with [[artifacts]]
 
 #### Scenario: Conflicting driver selection refuses before launch
 
-- **WHEN** artifact and part sides select different drivers through their profiles
-- **THEN** planning refuses before any extension launches
+- **WHEN** an operation binding both sides of a document (merge planning or a `render --diff` preview) finds artifact and part sides selecting different drivers through their profiles
+- **THEN** planning refuses before any extension launches for that operation
+
+#### Scenario: One-side operation ignores a cross-side driver difference
+
+- **WHEN** `display differences` runs for a document whose artifact side selects a different driver than its proposal-part side
+- **THEN** the view parses the delta side only, does not open the target, and the cross-side difference alone does not refuse it
 
 ### Requirement: Default surgical merge needs no validator beyond structural checks
 

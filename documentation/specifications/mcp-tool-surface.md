@@ -1,4 +1,4 @@
-<!-- nbspec: change=refine-survey-output notebook=nbspec note=proposals/refine-survey-output/specifications/mcp_tool_surface.md hash=sha256:f829155e48e5daf04fbb74106d33f9eeb2efe54944e357e03c1a985ef3bfb586 -->
+<!-- nbspec: change=add-display-differences notebook=nbspec note=proposals/add-display-differences/specifications/mcp_tool_surface.md hash=sha256:acb9e0ca9335613a37de1f664a55204611c4161fc27fc1c8479c2e7dd2597b2b -->
 # mcp-tool-surface
 
 ## Requirements
@@ -78,6 +78,31 @@ parameters per MCP convention).
 - **WHEN** a client calls `display` with a `full` parameter
 - **THEN** the call refuses; `full` is neither exposed in discovery
   nor silently ignored, so the removal is observable
+
+#### Scenario: `display` accepts `document`, `unit`, and `names_only` parameters on the differences view
+- **WHEN** a client calls `display` with `view: "differences"`,
+  optionally supplying `document`, `unit`, and `names_only`
+- **THEN** the server returns the differences text and structured
+  payload matching ``nbspec display differences <proposal-id>``
+  with the same selection and trimming
+- **AND** omitted `document` and `unit` select the whole proposal
+  and `names_only` defaults to `false`
+
+#### Scenario: Differences parameters on other views refuse
+- **WHEN** a client calls `display` with `view` omitted (the effective status view), `view: "status"`, or `view: "instructions"`, in each case with any of `document`, `unit`, or `names_only` supplied in any form (including `names_only: false` or null)
+- **THEN** the call refuses as an incompatible argument rather
+  than ignoring the differences parameters
+
+#### Scenario: `include_contents` and `part_id` on the differences view refuse
+- **WHEN** a client calls `display` with `view: "differences"` and any supplied `include_contents` or `part_id`, in any form including `false` or null
+- **THEN** the call refuses as an incompatible argument rather than ignoring them
+- **AND** with both absent the differences view proceeds
+
+#### Scenario: Explicit null differences parameters refuse
+- **WHEN** a client calls `display` with `view: "differences"` and
+  `document`, `unit`, or `names_only` supplied as null
+- **THEN** the call refuses as untyped rather than reading the
+  null as omission
 
 #### Scenario: `validate` accepts `target` and `proposal_id` parameters
 - **WHEN** a client calls `validate` with `target: "proposals"`
@@ -160,7 +185,7 @@ machine-parseable structured payload for every tool call.
 
 ### Requirement: Complete-change diff from `render`
 
-For `nbspec render --diff` and the MCP `render` tool with `diff: true`, the system SHALL emit a single git-format unified diff covering every document of the proposal. A document with a merge target SHALL diff against the current target body with provenance headers stripped, and SHALL be omitted when unchanged. A document without a merge target SHALL appear as a new file at `proposals/<proposal-id>/<tree path>`. When the proposal has a tasks note, a tasks document reconstructed from it exactly as `export` reconstructs `tasks.md` SHALL appear as `proposals/<proposal-id>/tasks.md`. Before returning a complete diff, the system SHALL check all emitted paths, including the synthesized tasks document, for collisions; duplicate paths SHALL produce a diagnostic naming the path, with no partial diff returned. For a native differential part, the diff SHALL compare the applied result — the target body after applying the delta's operations under the same confined target read, coherence, contract-address, and no-overwrite apply rules as native merge planning (built fresh against an absent target) — against the current target body. It does not enforce review, provenance ownership/drift, or strict policy, and SHALL NOT launch parsers or validators; a differential part requiring an external parser SHALL refuse the whole diff with an explicit diagnostic and no partial output. A differential document merge would skip against an absent target SHALL be omitted, and a delta that cannot apply coherently SHALL refuse likewise. Integral parts keep comparing rendered content against current targets. Documents SHALL be emitted in rendered order with the tasks document last. Diff mode SHALL compose and return its output without creating, replacing, or refreshing a scratch tree, even when the configured scratch directory is inside the repository; ordinary tree rendering is unchanged. The operation SHALL NOT modify the repository working tree.
+For `nbspec render --diff` and the MCP `render` tool with `diff: true`, the system SHALL emit a single git-format unified diff covering every document of the proposal. A document with a merge target SHALL diff against the current target body with provenance headers stripped, and SHALL be omitted when unchanged. A document without a merge target SHALL appear as a new file at `proposals/<proposal-id>/<tree path>`. When the proposal has a tasks note, a tasks document reconstructed from it exactly as `export` reconstructs `tasks.md` SHALL appear as `proposals/<proposal-id>/tasks.md`. Before returning a complete diff, the system SHALL check all emitted paths, including the synthesized tasks document, for collisions; duplicate paths SHALL produce a diagnostic naming the path, with no partial diff returned. For a differential part, the diff SHALL compare the applied result — the target body after applying the delta's operations under the same confined target read, coherence, contract-address, and no-overwrite apply rules as merge planning for the part's bound storage format (built fresh against an absent target) against the current target body. The storage format on each side SHALL be selected and preflighted exactly as merge planning selects parsers, side by side: a side selecting no driver parses natively, a side selecting a driver uses that registered parser with the arguments resolved for that side under the user-global trust grant, and when both sides select drivers they SHALL agree or the preview refuses; native-only declaration semantics apply only when the delta side binds no driver. Before the first parser launch, the system SHALL resolve and validate the bindings of every differential document participating in the preview and run launch-free coherence for each; a binding, coherence, or parse failure in any participating document SHALL refuse the whole diff with an explicit diagnostic naming the first failing document in rendered order within the failing phase (preflight failures are determined across the participating set before any launch, so a later document's preflight failure refuses before an earlier document's parser can fail at parse time), with no partial output and no launch when preflight refuses. A parser launched under the grant is a trusted executable receiving document text through the protocol, not a filesystem sandbox, so the preview's no-write guarantee covers the host operation's own actions and makes no promise about a bound parser's own effects. It does not enforce review, provenance ownership/drift, or strict policy, and SHALL NOT launch validators. A differential document merge would skip against an absent target SHALL be omitted, and a delta that cannot apply coherently SHALL refuse likewise. Integral parts keep comparing rendered content against current targets. Documents SHALL be emitted in rendered order with the tasks document last. Diff mode SHALL compose and return its output without creating, replacing, or refreshing a scratch tree, even when the configured scratch directory is inside the repository; ordinary tree rendering is unchanged. Nbspec SHALL NOT itself modify the repository working tree; that promise covers the host operation's own actions and not a bound parser's effects under the grant, as stated above.
 
 #### Scenario: One command shows the complete proposal
 
@@ -186,11 +211,33 @@ For `nbspec render --diff` and the MCP `render` tool with `diff: true`, the syst
 - **THEN** the diff refuses with a diagnostic naming the failure
 - **AND** no partial diff is returned
 
-#### Scenario: External-parser differential refuses the diff
+#### Scenario: External-parser differential applies through its bound parser
 
-- **WHEN** a differential part's storage requires invoking an external parser or validator to apply
-- **THEN** the diff refuses with a diagnostic naming that requirement
+- **WHEN** a differential part's delta side and its artifact side both select the same registered external parser and the project holds the user-global trust grant
+- **THEN** the diff shows the applied result computed through the bound parser, invoking it separately for the delta parse and the target parse with each side's resolved arguments
+- **AND** no validator is launched to produce the preview
+
+#### Scenario: Asymmetric parser binding applies per side
+
+- **WHEN** one side of a differential document selects a registered external parser under grant and the other side selects no driver
+- **THEN** the external side parses through its bound parser and the other side parses natively, and the applied result is shown without a driver-conflict refusal
+
+#### Scenario: Same driver with different side arguments parses per side
+
+- **WHEN** both sides of a differential document select the same registered driver but their profiles resolve different arguments
+- **THEN** the delta parse runs with the delta side's arguments and the target parse with the target side's arguments
+
+#### Scenario: Unbound external differential refuses before launch
+
+- **WHEN** a differential part's storage selects an external parser that is not registered, or the project holds no trust grant
+- **THEN** the diff refuses with a diagnostic naming the document and the binding failure
 - **AND** no partial diff is returned and nothing is launched
+
+#### Scenario: Late binding failure launches nothing in diff preview
+
+- **WHEN** the first participating differential document binds a granted external parser and a later participating document's driver is unregistered, ungranted, unlaunchable, or incoherent
+- **THEN** the whole diff refuses naming the later document
+- **AND** the first document's parser is never launched and no partial diff is returned
 
 #### Scenario: Absent tasks note omits the tasks document
 
@@ -203,6 +250,7 @@ For `nbspec render --diff` and the MCP `render` tool with `diff: true`, the syst
 - **THEN** the existing scratch render is preserved and no scratch tree is created, replaced, or refreshed
 - **AND** no file under the repository root has been created, modified, or deleted by the operation
 - **AND** ordinary (non-diff) rendering still writes its scratch tree as before
+- **AND** no parser participates in this native case, so the untouched-working-tree guarantee is absolute here
 
 #### Scenario: Emitted-path collision refuses the whole diff
 
@@ -210,7 +258,7 @@ For `nbspec render --diff` and the MCP `render` tool with `diff: true`, the syst
 - **THEN** the operation fails with a diagnostic naming the duplicate path
 - **AND** no partial diff is returned
 
-### Requirement: Display splits into status and instructions views
+### Requirement: Display splits into status, instructions, and differences views
 The display verb SHALL require a view subcommand. The command
 ``display status [--include-contents] <proposal-id>`` SHALL report
 the proposal status summary (RECORD summary, artifact readiness, work
@@ -220,7 +268,65 @@ given. The command
 ``display instructions <proposal-id> <proposal-part-class-id>``
 SHALL print the authoring instruction declared for one proposal
 part in the proposal's resolved structure, resolved through the
-declared `source` pairing to the paired artifact. There SHALL be
+declared `source` pairing to the paired artifact. The command
+``display differences [--document <tree-path>] [--unit <unit-name>] [--names-only] <proposal-id>``
+SHALL report the proposal's differential breakdown from its rendered
+documents. Participating documents are those whose paired proposal
+part declares differential mode and whose contract interpretation
+declares primary units in the federated registry; every other
+document SHALL NOT appear, and a participating document carrying no
+differences contributes no entries. For each participating
+document the system SHALL bind the proposal-part (delta) side's
+selected storage format exactly as merge planning selects parsers
+for that side (native handling when the part selects no driver; the
+registered parser with the part side's resolved arguments under the
+user-global trust grant when it does), SHALL run that format's delta
+coherence check, and SHALL parse the document's delta operations
+through it; the artifact side's storage selection does not
+participate, and the view SHALL NOT open or parse any merge target.
+Before the first parser launch, the system SHALL resolve and
+validate the bindings of every document in the participating set
+and run launch-free coherence for each; supplying `--document`
+narrows the participating set to the named document, so after
+the proposal has loaded and its documents have rendered
+successfully, an unrelated document failing binding, coherence,
+or parsing cannot block a narrowed view (a structure load
+failure or an unreadable note rejected by the common render
+loader can still fail the operation before selection applies),
+while without `--document` a binding, coherence, or parse
+failure in any participating document SHALL refuse the whole
+view naming the first failing document in rendered order within
+the failing phase (preflight failures are determined across the
+participating set before any launch, so a later document's
+preflight failure refuses before an earlier document's parser
+can fail at parse time) and launch nothing when preflight
+refuses. Documents selecting external
+parsers launch them automatically under the grant; a launched
+parser is a trusted executable receiving document text through the
+protocol, not a filesystem sandbox, the view itself writes nothing
+to notebook, repository, or scratch, and no promise is made about
+a bound parser's own effects beyond its protocol input. Entries
+SHALL be ordered by rendered document order, and within a document
+by operation group (added, modified, removed, renamed) preserving
+parser order within each group. The structured payload SHALL carry
+`proposal_id`, `difference_count` (the number of entries returned),
+and `differences`, where each entry carries `document` (the tree
+path), `target` (the merge target, or null when the document has
+none), and `operation` (`"added"`, `"modified"`, `"removed"`, or `"renamed"`); added and modified entries additionally carry
+`unit_name`, `text` (null when the format reports no normative text),
+`raw`, and `nested_units` (each with `name` and `body`); removed
+entries additionally carry `unit_name` and no text, raw, or nested
+detail; renamed entries additionally carry `from` and `to`. With
+`--names-only`, entries carry no `text`, `raw`, or `nested_units`.
+Selection operates at document and unit level only: `--document`
+matches one tree path exactly and an unknown document SHALL refuse
+naming the value; `--unit` matches a unit name exactly (for a
+renamed entry, either side), an unmatched unit SHALL refuse naming
+the value, and a `--unit` matching entries in more than one document
+without `--document` SHALL refuse naming the candidate documents.
+The text output SHALL group entries by document and operation and
+SHALL show the target when one exists. A proposal with no
+differences SHALL succeed with a count of zero. There SHALL be
 no bare display form and no `--full` flag; the split is breaking
 with no compatibility path. An unknown proposal-part class-id
 SHALL refuse, naming the id. The instructions structured payload
@@ -278,6 +384,48 @@ SHALL keep its existing keys.
   operator runs the instructions view for its part
 - **THEN** the structured `description` is null while the
   instruction text is still returned
+
+#### Scenario: Differences view lists operations per document
+- **WHEN** an operator runs ``display differences add-foo`` for a
+  proposal whose specifications add one unit, modify another, and
+  remove a third, and whose designs are integral
+- **THEN** the output groups the three entries under the
+  specification document by operation, with unit text and nested
+  detail, and no design document appears
+- **AND** the structured payload carries `difference_count` 3 with
+  `added`, `modified`, and `removed` entries in that order
+
+#### Scenario: Unit selection narrows to one unit
+- **WHEN** an operator runs ``display differences --unit <name> add-foo``
+  and the name matches exactly one added unit in the proposal
+- **THEN** only that entry is returned, with `difference_count` 1
+- **AND** supplying `--document` with the unit's tree path returns
+  the same entry
+
+#### Scenario: Unknown and ambiguous selections refuse
+- **WHEN** an operator supplies a `--document` matching no
+  participating document, a `--unit` matching no entry, or a
+  `--unit` matching entries in two documents without `--document`
+- **THEN** the operation refuses naming the supplied value (or, when
+  ambiguous, the candidate documents) and returns no entries
+
+#### Scenario: Names-only differences omit bodies
+- **WHEN** an operator runs ``display differences --names-only add-foo``
+- **THEN** entries carry operation and unit names (and `from`/`to`
+  for renames) with no text, raw, or nested detail
+
+#### Scenario: Empty differences succeed with zero count
+- **WHEN** a proposal carries no differential documents with
+  differences
+- **THEN** the view succeeds with `difference_count` 0 and an empty
+  `differences` list
+
+#### Scenario: Differences refuse when a parser cannot be bound
+- **WHEN** a participating document selects an external parser that
+  is not registered, or the project holds no trust grant, or its
+  delta is incoherent under its bound format
+- **THEN** the view refuses naming the document and the failure,
+  launching nothing when preflight itself refuses
 
 ### Requirement: Validate sweeps proposals and artifacts
 The validate verb SHALL accept a target subcommand or none.
@@ -462,7 +610,7 @@ Folder listings in the status-with-contents display SHALL render one line per ty
 - **THEN** the listing follows the unreadable path rather than rendering `(empty)`
 
 ### Requirement: Survey verb and tool report the whole notebook
-The survey SHALL be available as the bare CLI verb `nbspec survey` (the overview, with no target and no options), the CLI subcommand `nbspec survey archives`, the CLI subcommand `nbspec survey overview` is equivalent to bare `nbspec survey`, and the MCP tool `survey` with a `view` parameter: omitted or explicit `overview` selects the overview, `archives` selects the archives view, any other supplied value refuses, an explicit null refuses as untyped, and unknown arguments refuse. Both views are read-only: they SHALL NOT create a notebook, folder, or note, SHALL NOT write to the repository working tree, and SHALL NOT create or refresh a scratch tree. The overview text SHALL open with summary counts (active proposal count, per-kind artifact counts, and overall task progress over proposals with task data), then SHALL report active proposals, then the artifacts inventory. The overview SHALL NOT report completed proposals in any form: no list, no count, and no archive-directory error. The archives text SHALL list completed proposals and SHALL surface any archive enumeration failure as its unavailable line. The active proposal count SHALL count loaded proposals whose lifecycle status is not terminal (error entries and terminal entries are reported in the proposals list but excluded from the active count), overall task progress SHALL sum counted and valid-empty checklists over loaded non-terminal proposals only (error entries, terminal entries, missing checklists, and work-error rows contribute nothing), and inventory counts SHALL include only error-free entries. The proposals list SHALL include error and terminal rows; exclusion from counts SHALL NOT remove them from the list. The commands SHALL exit successfully whenever a report was produced, even when individual entries carry errors or invalid state; failure boundaries are per view: for the overview, notebook-name resolution failure, configured-structure load failure, and notebook-root access failures other than absence SHALL fail before any report, while proposals-directory enumeration failures (a root that exists but cannot be listed, is not a directory, or is a symlink) SHALL remain report error entries, never operation failures; for archives, configuration loading (including lexical archive-directory confinement) SHALL fail before any report exactly as for the overview, but structure resolution SHALL NOT be performed and no notebook root SHALL be accessed, so a broken configured structure cannot block the archives listing, the overview never inspects the archive directory at runtime, and runtime archive failures surface only as `completed_error` in the archives view. An absent notebook SHALL contribute zero proposal entries to the overview and SHALL NOT be created, while the artifacts inventory is still reported and the archives view still lists repository archives. The archives view never accesses the notebook: its `notebook` field is the supplied name when given (the CLI flag, or the MCP startup notebook), else the Git-derived name when derivable, else null, and an unavailable notebook name never fails the archives view; the overview `notebook` field is always the resolved name because resolution failure there is a pre-report error. The MCP server startup contract is unchanged: a server started against a missing notebook refuses at startup before any tool is callable, so the absent-notebook success case is reached through the CLI or the shared operation, or through a survey on a server already started whose notebook subsequently disappears. The overview structured payload SHALL carry `notebook`, `counts` (`active_proposals` and `tasks`), `proposals` (in report order), `artifact_kinds`, and `inventory`. The archives structured payload SHALL carry `notebook` (string, or null when no name is supplied or derivable on the CLI; always the startup notebook via MCP), `completed`, and `completed_error` (null on success). Text rendering for both views SHALL use structural Unicode (section rules, bullet markers, and progress bars drawn from block characters) identically whether output is piped or attached to a terminal, and SHALL NOT depend on terminal detection or styling codes. Completed proposals SHALL be the stems of regular `*.tar.zst` files in the configured archive directory, confined under the project root without following links and sorted ascending by proposal id; an absent archive directory contributes zero. A lexically escaping configured archive directory remains a configuration failure before any report, as today; `completed_error` is reserved for configuration-allowed paths whose on-disk inspection or enumeration fails at runtime (a symlinked or otherwise escaping on-disk directory, a non-directory occupant, or an unlistable directory), yielding an empty list. A symlinked `*.tar.zst` occupant is excluded and named in `completed_error` while other stems are still listed; when several occupants are symlinked, the single `completed_error` SHALL name them all in ascending order so the field is deterministic.
+The survey SHALL be available as the bare CLI verb `nbspec survey` (the overview, with no target and no options), the CLI subcommand `nbspec survey archives`, the CLI subcommand `nbspec survey overview` is equivalent to bare `nbspec survey`, and the MCP tool `survey` with a `view` parameter: omitted or explicit `overview` selects the overview, `archives` selects the archives view, any other supplied value refuses, an explicit null refuses as untyped, and unknown arguments refuse. Both views are read-only for Nbspec's own actions: Nbspec SHALL NOT create a notebook, folder, or note, SHALL NOT write to the repository working tree, and SHALL NOT create or refresh a scratch tree; a storage parser launched under the grant for overview inventory counting is a trusted executable, not a filesystem sandbox, and its own effects are outside this promise, the archives view launches nothing, and where no extension participates the read-only behaviour is absolute. The overview text SHALL open with summary counts (active proposal count, per-kind artifact counts, and overall task progress over proposals with task data), then SHALL report active proposals, then the artifacts inventory. The overview SHALL NOT report completed proposals in any form: no list, no count, and no archive-directory error. The archives text SHALL list completed proposals and SHALL surface any archive enumeration failure as its unavailable line. The active proposal count SHALL count loaded proposals whose lifecycle status is not terminal (error entries and terminal entries are reported in the proposals list but excluded from the active count), overall task progress SHALL sum counted and valid-empty checklists over loaded non-terminal proposals only (error entries, terminal entries, missing checklists, and work-error rows contribute nothing), and inventory counts SHALL include only error-free entries. The proposals list SHALL include error and terminal rows; exclusion from counts SHALL NOT remove them from the list. The commands SHALL exit successfully whenever a report was produced, even when individual entries carry errors or invalid state; failure boundaries are per view: for the overview, notebook-name resolution failure, configured-structure load failure, and notebook-root access failures other than absence SHALL fail before any report, while proposals-directory enumeration failures (a root that exists but cannot be listed, is not a directory, or is a symlink) SHALL remain report error entries, never operation failures; for archives, configuration loading (including lexical archive-directory confinement) SHALL fail before any report exactly as for the overview, but structure resolution SHALL NOT be performed and no notebook root SHALL be accessed, so a broken configured structure cannot block the archives listing, the overview never inspects the archive directory at runtime, and runtime archive failures surface only as `completed_error` in the archives view. An absent notebook SHALL contribute zero proposal entries to the overview and SHALL NOT be created, while the artifacts inventory is still reported and the archives view still lists repository archives. The archives view never accesses the notebook: its `notebook` field is the supplied name when given (the CLI flag, or the MCP startup notebook), else the Git-derived name when derivable, else null, and an unavailable notebook name never fails the archives view; the overview `notebook` field is always the resolved name because resolution failure there is a pre-report error. The MCP server startup contract is unchanged: a server started against a missing notebook refuses at startup before any tool is callable, so the absent-notebook success case is reached through the CLI or the shared operation, or through a survey on a server already started whose notebook subsequently disappears. The overview structured payload SHALL carry `notebook`, `counts` (`active_proposals` and `tasks`), `proposals` (in report order), `artifact_kinds`, and `inventory`. The archives structured payload SHALL carry `notebook` (string, or null when no name is supplied or derivable on the CLI; always the startup notebook via MCP), `completed`, and `completed_error` (null on success). Text rendering for both views SHALL use structural Unicode (section rules, bullet markers, and progress bars drawn from block characters) identically whether output is piped or attached to a terminal, and SHALL NOT depend on terminal detection or styling codes. Completed proposals SHALL be the stems of regular `*.tar.zst` files in the configured archive directory, confined under the project root without following links and sorted ascending by proposal id; an absent archive directory contributes zero. A lexically escaping configured archive directory remains a configuration failure before any report, as today; `completed_error` is reserved for configuration-allowed paths whose on-disk inspection or enumeration fails at runtime (a symlinked or otherwise escaping on-disk directory, a non-directory occupant, or an unlistable directory), yielding an empty list. A symlinked `*.tar.zst` occupant is excluded and named in `completed_error` while other stems are still listed; when several occupants are symlinked, the single `completed_error` SHALL name them all in ascending order so the field is deterministic.
 
 #### Scenario: Bare survey reports proposals and artifacts
 - **WHEN** an operator runs bare ``nbspec survey`` — or a client calls the MCP `survey` tool with no view — in a notebook holding one proposal, with durable artifacts present
@@ -482,8 +630,9 @@ The survey SHALL be available as the bare CLI verb `nbspec survey` (the overview
 
 #### Scenario: Survey writes nothing
 - **WHEN** a survey runs in a notebook whose notebook directory is absent
-- **THEN** no notebook directory, note, scratch tree, or repository file is created, modified, or deleted
+- **THEN** nbspec creates, modifies, or deletes no notebook directory, note, scratch tree, or repository file
 - **AND** the outcome still succeeds with zero proposal entries
+- **AND** this guarantee covers nbspec's own actions; a bound parser launched for inventory counting runs as a trusted executable outside it
 
 #### Scenario: Failed entries do not fail the survey
 - **WHEN** one proposal cannot be loaded and one artifact document cannot be read
@@ -565,7 +714,7 @@ Proposal candidates SHALL be selected under the same valid-id rule the `validate
 - **THEN** the gate entry reports `current` naming the approving reviewer
 
 ### Requirement: Survey inventory lists artifacts by primary units
-The inventory SHALL enumerate artifacts from the configured structure exactly as the `validate artifacts` sweep enumerates them: artifacts with a storage location are matched in declaration order with confined directory probes and confined file reads, filename matching strips the template prefix then suffix requiring a nonempty artifact id, and a location binding `{proposal-id}`, an unenumerable template, an escaping or unlistable directory, a non-regular or symlinked match, and a file matched by multiple bindings each yield one fail-closed error entry rather than a silent omission. Primary-unit identity SHALL be owned by the content interpretation: a federated interpretation registry declares each interpretation's primary unit and its unit name (today seeded with `delta-specification` → requirements), and kinds whose interpretation declares no primary units SHALL report `units` null and `unit_name` null. For kinds whose interpretation declares primary units, the count SHALL be computed only through the selected format's opt-in native primary-unit counting capability, dispatched exclusively to the native in-process format when the artifact binds no storage profile (for the native Markdown format, its target units under repeated `## Requirements` containers, contributing all their blocks as before) and labeled with the interpretation's unit name; formats without the capability report null, and the survey SHALL NOT construct or invoke subprocess formats for counting — the guard sits ahead of count dispatch, so a generic fallible unit parser that can launch subprocesses is never the survey's counting path. A zero from the native counter is census behavior after a permitted native read; it SHALL NOT absorb external-processing, unreadable-input, or confinement errors, which remain error entries. Survey counting SHALL compose the registry declaration with the selected format and SHALL NOT hardcode interpretation names or unit names itself; several interpretations sharing one storage format may name their primary units differently. An artifact requiring an external storage parser or binding an external validator SHALL contribute an error entry per matched document and SHALL NOT launch anything, so subprocess formats report no unit counts in the survey. Inventory rows are a census, not a validation outcome: a differential Markdown document with a missing or empty requirements container reports `units` 0 as a successful row, units are counted exactly as the format returns them whether or not they satisfy scenario or grammar rules, and a non-unit-bearing document with no authored content is likewise a successful presence row counted as a document; only documents that cannot be read as UTF-8, cannot be inspected under confinement, or require external processing are error rows. Validation outcomes remain the `validate artifacts` sweep applied over the same enumeration, unchanged. Inventory entries SHALL carry `class_id`, `artifact_id` (the filename stem, null on enumeration errors), repository-relative `path`, `units`, `unit_name` (the interpretation's declared unit name, null when the interpretation declares none or on error entries), and `error` (null on success), and SHALL be ordered by artifact declaration order, within a unit-bearing kind by unit count descending then path ascending, within other kinds by path ascending, with error entries after successful entries within their kind by path ascending. The structured `artifact_kinds` list SHALL carry one entry per located artifact binding in declaration order with `class_id`, `documents` (error-free count), `units` (the summed count, or null for non-unit-bearing kinds), and `unit_name`, including zero counts for kinds with no documents.
+The inventory SHALL enumerate artifacts from the configured structure exactly as the `validate artifacts` sweep enumerates them: artifacts with a storage location are matched in declaration order with confined directory probes and confined file reads, filename matching strips the template prefix then suffix requiring a nonempty artifact id, and a location binding `{proposal-id}`, an unenumerable template, an escaping or unlistable directory, a non-regular or symlinked match, and a file matched by multiple bindings each yield one fail-closed error entry rather than a silent omission. Primary-unit identity SHALL be owned by the content interpretation: a federated interpretation registry declares each interpretation's primary unit and its unit name (today seeded with `delta-specification` → requirements), and kinds whose interpretation declares no primary units SHALL report `units` null and `unit_name` null. For kinds whose interpretation declares primary units, the count SHALL be computed through the selected storage format: an artifact binding no storage profile counts through the native in-process format's opt-in primary-unit counting capability (for the native Markdown format, its target units under repeated `## Requirements` containers, contributing all their blocks as before), and an artifact selecting a storage profile SHALL bind its parser exactly as merge planning does (registered driver, user-global trust grant, resolved arguments) and count the units its bound format parses. Binding SHALL be resolved per kind before counting that kind (the census exception to whole-operation preflight scoped in the execution-path requirement: a successfully bound kind may launch and count before another kind's binding fails); a binding that cannot be resolved or launched counts under the failure rules below, and nothing is launched for a kind whose binding preflight refuses. A parser launched for counting is a trusted executable, not a filesystem sandbox; the survey's own writes remain none and no promise is made about a bound parser's own effects beyond its protocol input. Successful document rows retain their unit counts even when a sibling error entry makes the kind total null. A zero from a counter or parser is census behaviour after a permitted confined read; it SHALL NOT absorb unreadable-input, confinement, binding, or parse errors, which remain error entries. Survey counting SHALL compose the registry declaration with the selected format and SHALL NOT hardcode interpretation names or unit names itself; several interpretations sharing one storage format may name their primary units differently. Kinds whose interpretation declares no primary units SHALL NOT bind, parse, or validate for counting: a confined readable document is a successful presence row regardless of any storage profile or contract validator it binds, and no validator is ever launched for inventory counting. Inventory rows are a census, not a validation outcome: a differential Markdown document with a missing or empty requirements container reports `units` 0 as a successful row, units are counted exactly as the selected format returns them whether or not they satisfy scenario or grammar rules, and a non-unit-bearing document with no authored content is likewise a successful presence row counted as a document; only documents that cannot be read as UTF-8, cannot be inspected under confinement, whose kind's parser cannot be bound, or whose bound format rejects the document are error rows. Validation outcomes remain the `validate artifacts` sweep applied over the same enumeration, unchanged. Inventory entries SHALL carry `class_id`, `artifact_id` (the filename stem, null on enumeration errors), repository-relative `path`, `units`, `unit_name` (the interpretation's declared unit name, null when the interpretation declares none or on error entries), and `error` (null on success), and SHALL be ordered by artifact declaration order, within a unit-bearing kind by unit count descending then path ascending, within other kinds by path ascending, with error entries after successful entries within their kind by path ascending. The structured `artifact_kinds` list SHALL carry one entry per located artifact binding in declaration order with `class_id`, `documents` (error-free count), `units`, and `unit_name`, including zero counts for kinds with no documents: for unit-bearing kinds, `units` is the summed count when the kind's binding succeeded and every matched document counted (0 when no document matched and the binding succeeded), and null when the binding failed or any matched document is an error entry, while `unit_name` remains the declared name; for other kinds both are null.
 
 #### Scenario: Inventory counts primary units in deterministic order
 - **WHEN** specifications of nine and three primary units and one design document are present
@@ -578,10 +727,31 @@ The inventory SHALL enumerate artifacts from the configured structure exactly as
 - **AND** none is excluded from the counts, while `validate artifacts` continues to report its own invalid outcomes for the same files
 
 #### Scenario: Unreadable and external documents are error entries excluded from counts
-- **WHEN** a durable document cannot be decoded as UTF-8 and another binds an external parser
-- **THEN** each appears as an inventory error entry with its path and reason, neither contributes to document or unit counts, and nothing is launched
-- **AND** the survey still succeeds
+- **WHEN** a durable document cannot be decoded as UTF-8, one document's external parser is registered and granted and parses it, and another document's external parser is unregistered or ungranted
+- **THEN** the unreadable and unbound documents appear as inventory error entries with their paths and reasons and contribute nothing to document or unit counts, while the bound external document's row retains its counted units, the kind's document count includes successful rows only, and the kind's unit total is null because the census is incomplete
+- **AND** the survey still succeeds and nothing is launched for the unbound parser
+
+#### Scenario: Validator-bound presence documents are census rows
+- **WHEN** a design document binds a contract with an external validator and is readable under confinement
+- **THEN** it appears as a successful presence row with null units
+- **AND** no validator is launched for the inventory
+
+#### Scenario: Mixed kind keeps successful rows under a null total
+- **WHEN** one document in a unit-bearing kind counts successfully and a sibling document in the same kind cannot be read or is rejected by its bound format
+- **THEN** the successful row keeps its unit count and counts as a document, the sibling is an error entry, and the kind's unit total is null
+
+#### Scenario: Empty bound and unbound kinds pin zero versus null totals
+- **WHEN** a unit-bearing external kind's binding succeeds but no documents match, and another unit-bearing kind's binding fails with no documents matched
+- **THEN** the first kind reports zero documents and zero units with its declared unit name, while the second reports zero documents and null units with its declared unit name and no error entries
 
 #### Scenario: Absent storage directory is a zero kind, not an error
 - **WHEN** a located artifact kind has no storage directory in the project
 - **THEN** `artifact_kinds` reports zero documents for that kind and the inventory carries no entry or error for it
+
+#### Scenario: Differences preflight launches nothing on a late failure
+- **WHEN** the first participating document binds a granted external parser and a later participating document's driver is unregistered, ungranted, unlaunchable, or incoherent, with no `--document` supplied
+- **THEN** the view refuses naming the later document and the first document's parser is never launched
+
+#### Scenario: Document selection narrows differences preflight
+- **WHEN** an operator supplies `--document` naming one participating document, the proposal otherwise loads and renders successfully, and another participating document cannot be bound or is incoherent
+- **THEN** the narrowed view succeeds for the named document and neither parses nor launches anything for the other document
