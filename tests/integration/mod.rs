@@ -19,6 +19,8 @@ mod mcp_discover;
 #[cfg(all(unix, feature = "live-nb"))]
 mod mcp_lifecycle;
 #[cfg(all(unix, feature = "live-nb"))]
+mod read_surfaces;
+#[cfg(all(unix, feature = "live-nb"))]
 mod retirement;
 #[cfg(all(unix, feature = "live-nb"))]
 mod store_parity;

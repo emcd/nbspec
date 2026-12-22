@@ -44,6 +44,8 @@ pub enum DisplayViewArg {
     Status,
     /// Authoring instruction for one proposal part.
     Instructions,
+    /// Differential unit breakdown of the proposal.
+    Differences,
 }
 
 #[derive(Debug, Default, Deserialize, JsonSchema)]
@@ -67,6 +69,22 @@ pub struct DisplayArgs {
     /// any supplied form, null included.
     #[serde(default)]
     pub part_id: Supplied<String>,
+
+    /// Differences view only: narrows to one participating
+    /// document by tree path. Refused on other views in any
+    /// supplied form, null included.
+    #[serde(default)]
+    pub document: Supplied<String>,
+
+    /// Differences view only: selects one unit by exact name.
+    /// Refused on other views in any supplied form, null included.
+    #[serde(default)]
+    pub unit: Supplied<String>,
+
+    /// Differences view only: names-only trimming. Refused on
+    /// other views in any supplied form, null included.
+    #[serde(default)]
+    pub names_only: Supplied<bool>,
 }
 
 /// A tool argument that is omittable but typed when supplied.
@@ -217,10 +235,11 @@ pub struct RenderArgs {
     /// Emits one complete-change unified diff (every rendered
     /// document, plus synthesized tasks) rather than the rendered
     /// file tree, and writes no scratch tree. Matches `nbspec
-    /// render --diff`; native differential parts show the applied
-    /// result (operations applied in memory), parts requiring an
-    /// external parser refuse the diff, and the diff pipes cleanly
-    /// into review tooling such as difit.
+    /// render --diff`; differential parts show the applied result
+    /// through their bound storage format (external parsers launch
+    /// only under the trust grant, after whole-operation
+    /// preflight; unbound parts refuse the whole diff), and the
+    /// diff pipes cleanly into review tooling such as difit.
     #[serde(default)]
     pub diff: bool,
 }

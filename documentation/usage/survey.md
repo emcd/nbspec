@@ -1,7 +1,10 @@
 # Survey
 
-`nbspec survey` comes in two views. Both are read-only: they
-write nothing and create no notebook.
+`nbspec survey` comes in two views. Both are read-only for
+nbspec's own actions: nbspec writes nothing and creates no
+notebook. A parser bound for inventory counting is a trusted
+executable launched under the user-global grant, not a sandbox;
+the archives view launches nothing.
 
 **Overview** (bare `survey`, or explicit `survey overview`):
 the whole-notebook dashboard. Summary counts (active
@@ -25,9 +28,14 @@ overall task progress), then:
   structure's storage locations, grouped by artifact kind.
   Kinds whose content interpretation declares primary units
   (today only specifications, counting requirements) show unit
-  counts from the native storage format; other kinds carry no
-  count. Unreadable or external-parser documents are error
-  rows, excluded from counts.
+  counts through their selected storage format — the native
+  in-process counter, or the bound external parser (registered
+  and granted) when the artifact selects one. A kind whose
+  parser cannot be bound, or with any errored document, reports
+  no unit total (successful rows keep their counts); other
+  kinds carry no count and never bind or parse. Unreadable
+  documents and documents whose bound format rejects them are
+  error rows, excluded from counts.
 
 The overview reports no completed proposals in any form. A
 proposal that cannot be loaded is an error entry; the survey

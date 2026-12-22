@@ -393,6 +393,11 @@ pub(crate) struct ArtifactEnumerationError {
     pub class_id: Option<String>,
     pub id: String,
     pub message: String,
+    /// Every binding index that matched an ambiguous file (the
+    /// error's own index plus each earlier dropped match), so
+    /// census completeness can null every affected kind while
+    /// the visible error row stays singular.
+    pub affected_indices: Vec<usize>,
 }
 
 /// Enumerates the durable documents of a structure at their
@@ -410,7 +415,7 @@ pub(crate) fn enumerate_durable_documents(
 ) -> (Vec<EnumeratedDocument>, Vec<ArtifactEnumerationError>) {
     let mut documents: Vec<EnumeratedDocument> = Vec::new();
     let mut errors: Vec<ArtifactEnumerationError> = Vec::new();
-    let mut seen: HashMap<String, String> = HashMap::new();
+    let mut seen: HashMap<String, (String, Vec<usize>)> = HashMap::new();
     let mut ambiguous: HashSet<String> = HashSet::new();
     for (artifact_index, artifact) in structure.artifacts.iter().enumerate() {
         let Some(location) = &artifact.storage.location else {
@@ -421,6 +426,7 @@ pub(crate) fn enumerate_durable_documents(
             class_id: Some(artifact.class_id.clone()),
             id: location.clone(),
             message,
+            affected_indices: Vec::new(),
         };
         if location.contains("{proposal-id}") {
             errors.push(enum_error(format!(
@@ -522,6 +528,7 @@ pub(crate) fn enumerate_durable_documents(
                         id: rel.clone(),
                         message: "matched entry is not a regular file"
                             .to_string(),
+                        affected_indices: Vec::new(),
                     });
                     continue;
                 },
@@ -532,6 +539,7 @@ pub(crate) fn enumerate_durable_documents(
                         id: rel.clone(),
                         message: "artifact document vanished during sweep"
                             .to_string(),
+                        affected_indices: Vec::new(),
                     });
                     continue;
                 },
@@ -541,11 +549,16 @@ pub(crate) fn enumerate_durable_documents(
                         class_id: Some(artifact.class_id.clone()),
                         id: rel.clone(),
                         message: error.to_string(),
+                        affected_indices: Vec::new(),
                     });
                     continue;
                 },
             };
-            if let Some(first) = seen.get(&rel) {
+            if seen.contains_key(&rel) {
+                let (first, indices) =
+                    seen.get_mut(&rel).expect("checked above");
+                let first = first.clone();
+                indices.push(artifact_index);
                 if ambiguous.insert(rel.clone()) {
                     documents.retain(|document| document.path != rel);
                     errors.push(ArtifactEnumerationError {
@@ -557,11 +570,15 @@ pub(crate) fn enumerate_durable_documents(
                              {first} and {}",
                             artifact.class_id
                         ),
+                        affected_indices: indices.clone(),
                     });
                 }
                 continue;
             }
-            seen.insert(rel.clone(), artifact.class_id.clone());
+            seen.insert(
+                rel.clone(),
+                (artifact.class_id.clone(), vec![artifact_index]),
+            );
             documents.push(EnumeratedDocument {
                 artifact_index,
                 class_id: artifact.class_id.clone(),
@@ -569,6 +586,17 @@ pub(crate) fn enumerate_durable_documents(
                 path: rel.clone(),
                 absolute: inspected,
             });
+        }
+    }
+    // A third matching binding arrives after the ambiguous error
+    // was recorded; complete its affected set from the final
+    // match list so every affected kind knows its census is
+    // incomplete.
+    for error in &mut errors {
+        if ambiguous.contains(&error.id)
+            && let Some((_, indices)) = seen.get(&error.id)
+        {
+            error.affected_indices = indices.clone();
         }
     }
     (documents, errors)

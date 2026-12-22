@@ -9,11 +9,11 @@ use jiff::Timestamp;
 use nb_api::NbClient;
 use serde_json::{Value, json};
 
-use crate::format::{MarkdownFormat, StorageFormat};
 use crate::interpretations::{PrimaryUnitDescriptor, primary_unit_descriptor};
 use crate::merge_targets::probe_confined_directory;
 use crate::operations::helpers::{
-    CapturedWork, capture_work_note, captured_work,
+    CapturedWork, KindBinding, capture_work_note, captured_work,
+    count_kind_units, kind_bindings,
 };
 use crate::reviews::{
     GateEvaluation, KNOWN_GATES, MERGE_GATE, evaluate_gate,
@@ -23,10 +23,7 @@ use crate::structure_layout::contract_for;
 use crate::validation::validate_change;
 
 use super::context::{project_root, resolve_notebook_name};
-use super::validate::{
-    enumerate_durable_documents, external_artifact_error,
-    list_proposal_candidates,
-};
+use super::validate::{enumerate_durable_documents, list_proposal_candidates};
 use super::{OperationError, OperationOutcome, OperationResult};
 
 const BAR_WIDTH: usize = 20;
@@ -42,9 +39,7 @@ pub enum SurveyView {
     Archives,
 }
 
-/// Dispatches one survey view. The overview resolves and reads
-/// the notebook; the archives view is repository-only (see
-/// [`survey_archives`]).
+/// Dispatches one survey view (see [`survey_archives`]).
 pub async fn survey(
     client: &NbClient,
     notebook: Option<&str>,
@@ -90,9 +85,8 @@ fn survey_archives(notebook: Option<&str>) -> OperationResult {
     Ok(OperationOutcome::new(text, structured))
 }
 
-/// Renders the overview. Per-entry failures are report rows;
-/// only resolution/config/structure/root-access failures (bar
-/// absence) fail before any report.
+/// Renders the overview; per-entry failures are rows, and only
+/// bar failures (resolution/config/structure/root) pre-report.
 async fn survey_overview(
     client: &NbClient,
     notebook: Option<&str>,
@@ -135,8 +129,10 @@ async fn survey_overview(
         ));
     }
     sort_proposals(&mut entries);
-    let inventory = inventory(&root, &structure);
-    let counts = SurveyCounts::summarize(&entries, &inventory, &structure);
+    let bindings = kind_bindings(&configuration, &root, &structure);
+    let inventory = inventory(&root, &structure, &bindings);
+    let counts =
+        SurveyCounts::summarize(&entries, &inventory, &structure, &bindings);
     let text = render_text(
         &notebook_name,
         &counts,
@@ -370,8 +366,7 @@ pub fn gate_status_of(
     }
 }
 
-/// Orders entries actionable-first (tier, then percent,
-/// updated_at, id; error/terminal tiers by id only).
+/// Orders entries actionable-first (tier, percent, updated_at, id).
 fn sort_proposals(entries: &mut [ProposalEntry]) {
     entries.sort_by(|left, right| {
         let tier = left.tier().cmp(&right.tier());
@@ -397,6 +392,8 @@ struct InventoryEntry {
     units: Option<usize>,
     unit_name: Option<String>,
     error: Option<String>,
+    /// Indices this error incompletes (ambiguous matches).
+    affected: Vec<usize>,
 }
 
 /// Per-kind artifact counts over error-free entries.
@@ -421,6 +418,7 @@ impl SurveyCounts {
         entries: &[ProposalEntry],
         inventory: &[InventoryEntry],
         structure: &crate::structures::Structure,
+        bindings: &[KindBinding],
     ) -> Self {
         let mut active = 0;
         let mut tasks_complete = 0;
@@ -442,7 +440,7 @@ impl SurveyCounts {
                 tasks_total += total;
             }
         }
-        let kinds = kind_summaries(inventory, structure);
+        let kinds = kind_summaries(inventory, structure, bindings);
         Self {
             active_proposals: active,
             tasks_complete,
@@ -467,6 +465,7 @@ fn unit_descriptor(
 fn kind_summaries(
     inventory: &[InventoryEntry],
     structure: &crate::structures::Structure,
+    bindings: &[crate::operations::helpers::KindBinding],
 ) -> Vec<KindSummary> {
     structure
         .artifacts
@@ -474,13 +473,6 @@ fn kind_summaries(
         .enumerate()
         .filter(|(_, artifact)| artifact.storage.location.is_some())
         .map(|(index, artifact)| {
-            // Numeric totals only when survey can count this kind
-            // (descriptor + same external guard as entries).
-            let countable =
-                unit_descriptor(structure, artifact).filter(|_| {
-                    external_artifact_error(artifact, structure, "the survey")
-                        .is_none()
-                });
             let mut documents = 0;
             let mut units = 0usize;
             for entry in inventory {
@@ -489,21 +481,39 @@ fn kind_summaries(
                     units += entry.units.unwrap_or(0);
                 }
             }
+            // Totals claim only complete censuses; successful
+            // rows keep their counts under a null total.
+            let (units, unit_name) = match &bindings[index] {
+                KindBinding::Presence => (None, None),
+                KindBinding::Failed { descriptor, .. } => {
+                    (None, Some(descriptor.unit_name.to_string()))
+                },
+                KindBinding::Countable { descriptor, .. } => {
+                    let incomplete = inventory.iter().any(|entry| {
+                        entry.error.is_some()
+                            && (entry.artifact_index == index
+                                || entry.affected.contains(&index))
+                    });
+                    let total = if incomplete { None } else { Some(units) };
+                    (total, Some(descriptor.unit_name.to_string()))
+                },
+            };
             KindSummary {
                 class_id: artifact.class_id.clone(),
                 documents,
-                units: countable.map(|_| units),
-                unit_name: countable.map(|d| d.unit_name.to_string()),
+                units,
+                unit_name,
             }
         })
         .collect()
 }
 
-/// Builds the inventory from shared confined enumeration.
-/// Rows are a census, not validation (see spec).
+/// Builds the inventory from shared confined enumeration (a census,
+/// not validation): counted through bound formats, per-document errors.
 fn inventory(
     root: &Path,
     structure: &crate::structures::Structure,
+    bindings: &[crate::operations::helpers::KindBinding],
 ) -> Vec<InventoryEntry> {
     let (documents, errors) = enumerate_durable_documents(root, structure);
     let mut entries: Vec<InventoryEntry> = errors
@@ -516,6 +526,7 @@ fn inventory(
             units: None,
             unit_name: None,
             error: Some(error.message),
+            affected: error.affected_indices.clone(),
         })
         .collect();
     for document in &documents {
@@ -528,48 +539,36 @@ fn inventory(
             units: None,
             unit_name: None,
             error: Some(message),
+            affected: Vec::new(),
         };
-        let Some(contract) = contract_for(structure, &artifact.contract)
-        else {
+        if contract_for(structure, &artifact.contract).is_none() {
             entries.push(error_entry(format!(
                 "artifact {} references unknown contract {}",
                 artifact.class_id, artifact.contract
             )));
             continue;
         };
-        if let Some(message) =
-            external_artifact_error(artifact, structure, "the survey")
-        {
-            entries.push(error_entry(message));
+        let binding = &bindings[document.artifact_index];
+        if let Some(message) = binding.failure_message() {
+            entries.push(error_entry(message.to_string()));
             continue;
         }
         match std::fs::read_to_string(&document.absolute) {
-            Ok(content) => {
-                // No-launch guard ahead of count dispatch: the
-                // external check above returned for every
-                // profile-bound artifact, so only profile-less
-                // (native) artifacts reach counting, and they
-                // dispatch exclusively to the native in-process
-                // Markdown format — never to a subprocess format.
-                let descriptor =
-                    primary_unit_descriptor(&contract.interpretation);
-                let counted = descriptor.and_then(|descriptor| {
-                    MarkdownFormat
-                        .primary_unit_count(&content)
-                        .map(|count| (count, descriptor.unit_name))
-                });
-                let (units, unit_name) = counted
-                    .map(|(count, name)| (Some(count), Some(name.to_string())))
-                    .unwrap_or((None, None));
-                entries.push(InventoryEntry {
+            Ok(content) => match count_kind_units(binding, &content) {
+                Ok(units) => entries.push(InventoryEntry {
                     artifact_index: document.artifact_index,
                     class_id: Some(document.class_id.clone()),
                     artifact_id: Some(document.artifact_id.clone()),
                     path: document.path.clone(),
                     units,
-                    unit_name,
+                    unit_name: binding
+                        .descriptor()
+                        .filter(|_| units.is_some())
+                        .map(|descriptor| descriptor.unit_name.to_string()),
                     error: None,
-                });
+                    affected: Vec::new(),
+                }),
+                Err(message) => entries.push(error_entry(message)),
             },
             Err(error) => {
                 entries.push(error_entry(format!(
@@ -581,7 +580,6 @@ fn inventory(
     sort_inventory(&mut entries, structure);
     entries
 }
-
 fn sort_inventory(
     entries: &mut [InventoryEntry],
     structure: &crate::structures::Structure,

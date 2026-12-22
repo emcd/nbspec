@@ -6,6 +6,7 @@ use serde_json::json;
 use crate::delta_apply::{
     check_delta_coherence_with, plan_delta_merge_with_plan,
 };
+use crate::extension::{ExtensionFormat, ParserExtension};
 use crate::format::{MarkdownFormat, StorageFormat};
 use crate::interchange::export::render_tasks_md;
 use crate::merge_plan::delta_addresses;
@@ -22,7 +23,9 @@ use crate::structure_layout::artifact_pair;
 use crate::structures::PartMode;
 
 use super::context::{ChangeContext, load_change_context, render_destination};
-use super::helpers::read_work_note;
+use super::helpers::{
+    LazyRegistry, bind_storage_side, read_work_note, storage_driver_conflict,
+};
 use super::{OperationOutcome, OperationResult};
 
 /// Renders a change for review.
@@ -34,9 +37,11 @@ use super::{OperationOutcome, OperationResult};
 /// composes one complete-change unified diff (see
 /// [`complete_change_diff`]) without creating, replacing, or
 /// refreshing any scratch tree, so it pipes cleanly into review
-/// tooling. Native differential parts show applied results (see
-/// [`applied_preview_bodies`]). The repository working tree is
-/// never modified either way.
+/// tooling. Differential parts show applied results through
+/// their bound storage formats (see [`applied_preview_bodies`]);
+/// nbspec itself never modifies the repository working tree,
+/// though a bound parser launched under grant is a trusted
+/// executable outside a filesystem sandbox.
 ///
 /// # Errors
 ///
@@ -93,24 +98,33 @@ pub async fn render(
     Ok(OperationOutcome::new(text, structured))
 }
 
-/// Computes applied preview results for native differential
-/// documents with merge targets, keyed by tree path:
-/// `Some(section)` carries the confined-read baseline alongside
-/// the applied body so formatting never reopens the target;
-/// `None` means merge would skip the document (vacuous
-/// absent-target plans and declared-empty plans alike). Native
-/// means both sides resolve to no storage driver; the preview runs
-/// the same confined target read, coherence, contract-address, and
-/// no-overwrite apply rules as native merge planning, launches no
-/// parser or validator, and enforces no review, ownership/drift, or
-/// strict policy. A differential part requiring an external parser
-/// on either side, or one that cannot apply coherently, refuses the
-/// whole diff via [`RenderError::AppliedPreviewRefused`] — the
-/// caller returns no partial output.
+/// Computes applied preview results for differential documents
+/// with merge targets, keyed by tree path: `Some(section)` carries
+/// the confined-read baseline alongside the applied body so
+/// formatting never reopens the target; `None` means merge would
+/// skip the document (vacuous absent-target plans and
+/// declared-empty plans alike). Each side binds independently
+/// through merge preflight (a side with no driver parses natively;
+/// a selected driver must be registered and granted). Static
+/// preflight runs per document in rendered order — driver
+/// resolution and conflicts, binding, launch-free coherence —
+/// with the registry loading lazily at the first document that
+/// needs it, so the first failure in rendered order within the
+/// static phase refuses the whole diff launching nothing.
+/// Parsing, contract addresses, confined target reads, and
+/// no-overwrite application then run per document under the bound
+/// formats, with no validator launched and no review,
+/// ownership/drift, or strict policy enforced.
 fn applied_preview_bodies(
     context: &ChangeContext,
 ) -> Result<HashMap<String, Option<AppliedSection>>, RenderError> {
-    let mut applied: HashMap<String, Option<AppliedSection>> = HashMap::new();
+    struct Pending<'a> {
+        document: &'a crate::rendering::RenderedDocument,
+        parser_delta: Option<ParserExtension>,
+        parser_target: Option<ParserExtension>,
+    }
+    let mut pending: Vec<Pending<'_>> = Vec::new();
+    let mut registry = LazyRegistry::default();
     for document in &context.documents {
         let Some((artifact, part)) =
             artifact_pair(&context.structure, &document.artifact_id)
@@ -127,29 +141,90 @@ fn applied_preview_bodies(
             path: target_path.to_string(),
             reason,
         };
-        let (part_driver, _) = resolve_part_storage(&context.structure, part)
-            .map_err(|error| refused(error.to_string()))?;
-        let (artifact_driver, _) =
+        let (part_driver, part_arguments) =
+            resolve_part_storage(&context.structure, part)
+                .map_err(|error| refused(error.to_string()))?;
+        let (artifact_driver, artifact_arguments) =
             resolve_artifact_storage(&context.structure, artifact)
                 .map_err(|error| refused(error.to_string()))?;
-        if let Some(driver) = part_driver.or(artifact_driver) {
-            return Err(refused(format!(
-                "requires external parser {driver}; applied preview is \
-                 native-only and launches nothing"
-            )));
+        if let Some(conflict) =
+            storage_driver_conflict(&part_driver, &artifact_driver)
+        {
+            return Err(refused(conflict));
         }
-        check_delta_coherence_with(&MarkdownFormat, &document.content)
+        let mut bind_side =
+            |driver: &Option<String>,
+             arguments: &std::collections::HashMap<String, String>|
+             -> Result<Option<ParserExtension>, RenderError> {
+                if driver.is_none() {
+                    return Ok(None);
+                }
+                let (extensions, trust) = registry
+                    .get(&context.configuration, &context.root)
+                    .map_err(&refused)?;
+                bind_storage_side(
+                    extensions,
+                    trust,
+                    driver.clone(),
+                    arguments,
+                    target_path,
+                )
+                .map_err(&refused)
+            };
+        let parser_delta = bind_side(&part_driver, &part_arguments)?;
+        let parser_target = bind_side(&artifact_driver, &artifact_arguments)?;
+        let native = MarkdownFormat;
+        let extension = parser_delta.as_ref().map(ExtensionFormat::new);
+        let format: &dyn StorageFormat = match &extension {
+            Some(bound) => bound,
+            None => &native,
+        };
+        check_delta_coherence_with(format, &document.content)
             .map_err(|failure| refused(failure.message()))?;
-        if let Some(message) =
-            MarkdownFormat::differential_declaration_diagnostic(
-                &document.content,
-            )
+        if parser_delta.is_none()
+            && let Some(message) =
+                MarkdownFormat::differential_declaration_diagnostic(
+                    &document.content,
+                )
         {
             return Err(refused(message));
         }
-        let plan = MarkdownFormat.parse_delta(&document.content).map_err(
-            |named| refused(format!("{}: {}", named.extension, named.failure)),
-        )?;
+        pending.push(Pending {
+            document,
+            parser_delta,
+            parser_target,
+        });
+    }
+    // Phase two: parse, address-check, read targets confined, and
+    // apply per document under the bound formats.
+    let mut applied: HashMap<String, Option<AppliedSection>> = HashMap::new();
+    for item in &pending {
+        let document = item.document;
+        let target_path = document.target_path.as_deref().unwrap_or_default();
+        let refused = |reason: String| RenderError::AppliedPreviewRefused {
+            path: target_path.to_string(),
+            reason,
+        };
+        let native_delta = MarkdownFormat;
+        let extension_delta =
+            item.parser_delta.as_ref().map(ExtensionFormat::new);
+        let delta_format: &dyn StorageFormat = match &extension_delta {
+            Some(bound) => bound,
+            None => &native_delta,
+        };
+        let native_target = MarkdownFormat;
+        let extension_target =
+            item.parser_target.as_ref().map(ExtensionFormat::new);
+        let target_format: &dyn StorageFormat = match &extension_target {
+            Some(bound) => bound,
+            None => &native_target,
+        };
+        let plan =
+            delta_format
+                .parse_delta(&document.content)
+                .map_err(|named| {
+                    refused(format!("{}: {}", named.extension, named.failure))
+                })?;
         // Declared-empty plans skip exactly as merge does (warn and
         // write nothing): omit the section instead of surfacing a
         // normalization-only heading change the merge would never make.
@@ -185,11 +260,12 @@ fn applied_preview_bodies(
             },
         };
         // Unsupported native shapes refuse the whole diff exactly
-        // as merge planning refuses them (declared-empty plans
-        // already omitted above): interpreting operations against
-        // a delta-operation container would twin or silently drop
-        // blocks the normalized reader cannot see.
-        if let Some(body) = target_body.as_deref()
+        // as merge planning refuses them, on native targets only:
+        // interpreting operations against a delta-operation
+        // container would twin or silently drop blocks the
+        // normalized reader cannot see.
+        if target_format.format_name() == "markdown"
+            && let Some(body) = target_body.as_deref()
             && let Some(container) =
                 crate::grammar::structural_delta_container(body)
         {
@@ -205,10 +281,10 @@ fn applied_preview_bodies(
             .and_then(|file| file.strip_suffix(".md"))
             .unwrap_or(target_path);
         let applied_doc = plan_delta_merge_with_plan(
-            &MarkdownFormat,
+            delta_format,
             &document.content,
             &plan,
-            &MarkdownFormat,
+            target_format,
             target_body.as_deref(),
             fallback,
             false,

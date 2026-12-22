@@ -57,7 +57,8 @@ pub enum Command {
 
     /// Displays a proposal through a required view subcommand:
     /// `status` reports proposal state, `instructions` prints the
-    /// authoring guidance for one proposal part.
+    /// authoring guidance for one proposal part, `differences`
+    /// reports the proposal's differential unit breakdown.
     Display {
         #[command(subcommand)]
         view: DisplayView,
@@ -70,9 +71,11 @@ pub enum Command {
 
         /// Emits one complete-change unified diff (every rendered
         /// document, plus synthesized tasks) without writing any
-        /// scratch tree. Native differential parts show the applied
-        /// result (operations applied in memory); parts requiring an
-        /// external parser refuse the diff.
+        /// scratch tree. Differential parts show the applied
+        /// result through their bound storage format (external
+        /// parsers launch only under the trust grant, after
+        /// whole-operation preflight); unbound parts refuse the
+        /// whole diff.
         #[arg(long)]
         diff: bool,
     },
@@ -265,6 +268,27 @@ pub enum DisplayView {
         /// Proposal-part class-id to instruct on.
         #[arg(value_name = "proposal-part-class-id")]
         proposal_part_class_id: String,
+    },
+
+    /// Reports the proposal's differential breakdown: per
+    /// participating document, the added, modified, removed, and
+    /// renamed units its bound storage format parses.
+    Differences {
+        /// Narrow to one participating document by tree path.
+        #[arg(long)]
+        document: Option<String>,
+
+        /// Select one unit by exact name.
+        #[arg(long)]
+        unit: Option<String>,
+
+        /// List operations and unit names only, without unit text.
+        #[arg(long)]
+        names_only: bool,
+
+        /// Proposal identifier (notebook folder under `proposals/`).
+        #[arg(value_name = "proposal-id")]
+        proposal_id: String,
     },
 }
 

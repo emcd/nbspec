@@ -174,6 +174,22 @@ async fn run_change_verb(
                 )
                 .await
             },
+            DisplayView::Differences {
+                document,
+                unit,
+                names_only,
+                proposal_id,
+            } => {
+                operations::display_differences(
+                    &client,
+                    notebook,
+                    proposal_id,
+                    document.as_deref(),
+                    unit.as_deref(),
+                    *names_only,
+                )
+                .await
+            },
         },
         Command::Survey { view } => {
             let view = match view {

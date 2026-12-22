@@ -28,6 +28,7 @@ use crate::structures::StructureError;
 use crate::validation::{BulkValidationFailure, ValidationFailure};
 use crate::worknotes::WorkNoteError;
 
+pub mod bindings;
 pub mod context;
 pub mod create;
 pub mod display;
@@ -44,7 +45,7 @@ pub use create::create;
 /// Pre-split library entry point: the status view under its
 /// original name, so existing Rust callers keep compiling.
 pub use display::display;
-pub use display::{display_instructions, display_status};
+pub use display::{display_differences, display_instructions, display_status};
 pub use helpers::{
     classify_folder_listing, classify_note_content, is_nb_missing_item,
 };

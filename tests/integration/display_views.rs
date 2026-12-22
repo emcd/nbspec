@@ -535,3 +535,361 @@ fn status_with_contents_lists_folders_and_files_together() {
         "mixed entries must interleave in lexical path order: {output}"
     );
 }
+
+const DIFFERENCES_SPEC: &str = "\
+# alpha
+
+## ADDED Requirements
+
+### Requirement: Alpha Feature
+The system SHALL alpha.
+
+#### Scenario: Alpha works
+- **WHEN** alpha
+- **THEN** alpha done
+
+## MODIFIED Requirements
+
+### Requirement: Beta Feature
+The system SHALL beta differently.
+
+#### Scenario: Beta works
+- **WHEN** beta
+- **THEN** beta done
+
+## REMOVED Requirements
+
+### Requirement: Gamma Feature
+
+## RENAMED Requirements
+
+- FROM: `### Requirement: Old Name`
+- TO: `### Requirement: New Name`
+";
+
+fn author_differences_change(fixture: &Fixture) {
+    let created = nbspec(fixture, &["create", CHANGE_ID, "--title", "Demo"]);
+    assert!(created.status.success(), "{}", stderr_of(&created));
+    let dir = fixture.notebook_path().join("proposals").join(CHANGE_ID);
+    let mut proposal =
+        std::fs::read_to_string(dir.join("summary.md")).unwrap();
+    proposal.push_str("\n## Why\n\nProve differences.\n");
+    std::fs::write(dir.join("summary.md"), proposal).unwrap();
+    std::fs::write(dir.join("specifications/alpha.md"), DIFFERENCES_SPEC)
+        .unwrap();
+    std::fs::write(
+        dir.join("designs/note.md"),
+        "# note\n\n## ADDED Requirements\n\n### Requirement: Not A Delta\nThe system SHALL not appear.\n",
+    )
+    .unwrap();
+}
+
+#[test]
+fn cli_differences_lists_operations_per_document() {
+    let fixture = Fixture::new();
+    author_differences_change(&fixture);
+
+    let listed = nbspec(&fixture, &["display", "differences", CHANGE_ID]);
+    assert!(listed.status.success(), "{}", stderr_of(&listed));
+    let output = stdout_of(&listed);
+    assert!(output.contains("(4)"), "{output}");
+    assert!(
+        output.contains(
+            "## specifications/alpha.md -> \
+             documentation/specifications/alpha.md"
+        ),
+        "{output}"
+    );
+    assert!(output.contains("- added: Alpha Feature"), "{output}");
+    assert!(output.contains("- modified: Beta Feature"), "{output}");
+    assert!(output.contains("- removed: Gamma Feature"), "{output}");
+    assert!(
+        output.contains("- renamed: Old Name -> New Name"),
+        "{output}"
+    );
+    assert!(output.contains("The system SHALL alpha."), "{output}");
+    assert!(
+        !output.contains("Not A Delta"),
+        "integral parts never appear: {output}"
+    );
+
+    // Names-only lists operations and names without bodies.
+    let names = nbspec(
+        &fixture,
+        &["display", "differences", "--names-only", CHANGE_ID],
+    );
+    assert!(names.status.success(), "{}", stderr_of(&names));
+    let names_out = stdout_of(&names);
+    assert!(names_out.contains("- added: Alpha Feature"), "{names_out}");
+    assert!(
+        !names_out.contains("The system SHALL alpha"),
+        "names-only omits bodies: {names_out}"
+    );
+    assert!(
+        !names_out.contains("Alpha works"),
+        "names-only omits nested detail: {names_out}"
+    );
+}
+
+#[test]
+fn cli_differences_unit_selection_and_refusals() {
+    let fixture = Fixture::new();
+    author_differences_change(&fixture);
+
+    let one = nbspec(
+        &fixture,
+        &[
+            "display",
+            "differences",
+            "--unit",
+            "Alpha Feature",
+            CHANGE_ID,
+        ],
+    );
+    assert!(one.status.success(), "{}", stderr_of(&one));
+    let one_out = stdout_of(&one);
+    assert!(one_out.contains("(1)"), "{one_out}");
+    assert!(one_out.contains("- added: Alpha Feature"), "{one_out}");
+    assert!(!one_out.contains("Beta Feature"), "{one_out}");
+
+    // Renamed entries select by either side.
+    let renamed = nbspec(
+        &fixture,
+        &["display", "differences", "--unit", "New Name", CHANGE_ID],
+    );
+    assert!(renamed.status.success(), "{}", stderr_of(&renamed));
+    assert!(
+        stdout_of(&renamed).contains("- renamed: Old Name -> New Name"),
+        "{}",
+        stdout_of(&renamed)
+    );
+
+    // Unknown unit and unknown document refuse naming the value.
+    let unknown_unit = nbspec(
+        &fixture,
+        &["display", "differences", "--unit", "Nope", CHANGE_ID],
+    );
+    assert!(!unknown_unit.status.success(), "unknown unit must refuse");
+    let message =
+        format!("{}{}", stdout_of(&unknown_unit), stderr_of(&unknown_unit));
+    assert!(message.contains("Nope"), "{message}");
+
+    let unknown_doc = nbspec(
+        &fixture,
+        &[
+            "display",
+            "differences",
+            "--document",
+            "specifications/ghost.md",
+            CHANGE_ID,
+        ],
+    );
+    assert!(
+        !unknown_doc.status.success(),
+        "unknown document must refuse"
+    );
+    let message =
+        format!("{}{}", stdout_of(&unknown_doc), stderr_of(&unknown_doc));
+    assert!(message.contains("specifications/ghost.md"), "{message}");
+    assert!(message.contains("specifications/alpha.md"), "{message}");
+
+    // A second document carrying the same unit name makes the
+    // unscoped selection ambiguous; --document disambiguates.
+    let dir = fixture.notebook_path().join("proposals").join(CHANGE_ID);
+    std::fs::write(
+        dir.join("specifications/other.md"),
+        "# other\n\n## ADDED Requirements\n\n### Requirement: Alpha Feature\nThe system SHALL also alpha.\n",
+    )
+    .unwrap();
+    let ambiguous = nbspec(
+        &fixture,
+        &[
+            "display",
+            "differences",
+            "--unit",
+            "Alpha Feature",
+            CHANGE_ID,
+        ],
+    );
+    assert!(!ambiguous.status.success(), "ambiguous unit must refuse");
+    let message =
+        format!("{}{}", stdout_of(&ambiguous), stderr_of(&ambiguous));
+    assert!(message.contains("specifications/alpha.md"), "{message}");
+    assert!(message.contains("specifications/other.md"), "{message}");
+
+    let narrowed = nbspec(
+        &fixture,
+        &[
+            "display",
+            "differences",
+            "--document",
+            "specifications/other.md",
+            "--unit",
+            "Alpha Feature",
+            CHANGE_ID,
+        ],
+    );
+    assert!(narrowed.status.success(), "{}", stderr_of(&narrowed));
+    let narrowed_out = stdout_of(&narrowed);
+    assert!(narrowed_out.contains("(1)"), "{narrowed_out}");
+    assert!(
+        narrowed_out.contains("## specifications/other.md"),
+        "{narrowed_out}"
+    );
+}
+
+#[test]
+fn cli_differences_empty_proposal_succeeds() {
+    let fixture = Fixture::new();
+    let created = nbspec(&fixture, &["create", CHANGE_ID, "--title", "Demo"]);
+    assert!(created.status.success(), "{}", stderr_of(&created));
+    let listed = nbspec(&fixture, &["display", "differences", CHANGE_ID]);
+    assert!(listed.status.success(), "{}", stderr_of(&listed));
+    let output = stdout_of(&listed);
+    assert!(output.contains("(0)"), "{output}");
+    assert!(output.contains("(no differences)"), "{output}");
+}
+
+#[tokio::test]
+async fn mcp_differences_payload_and_argument_matrix() {
+    let fixture = Fixture::new();
+    let mut harness = McpHarness::spawn(&fixture).await;
+    let created = harness
+        .call_tool(
+            "create",
+            json!({"proposal_id": CHANGE_ID, "title": "Demo"})
+                .as_object()
+                .cloned()
+                .expect("create args object"),
+        )
+        .await;
+    assert_success(&created);
+    let dir = fixture.notebook_path().join("proposals").join(CHANGE_ID);
+    std::fs::write(dir.join("specifications/alpha.md"), DIFFERENCES_SPEC)
+        .unwrap();
+
+    // Discovery advertises the differences parameters on display.
+    let tools = harness.list_tools().await;
+    let display_tool = tools["result"]["tools"]
+        .as_array()
+        .expect("tools array")
+        .iter()
+        .find(|tool| tool["name"] == "display")
+        .expect("display tool");
+    let properties = display_tool["inputSchema"]["properties"]
+        .as_object()
+        .expect("display properties");
+    for field in ["document", "unit", "names_only"] {
+        assert!(properties.contains_key(field), "display schema: {field}");
+    }
+    assert!(
+        display_tool["description"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("differences"),
+        "display description names the view"
+    );
+
+    // Happy path: full structured breakdown.
+    let listed = harness
+        .call_tool(
+            "display",
+            json!({"proposal_id": CHANGE_ID, "view": "differences"})
+                .as_object()
+                .cloned()
+                .expect("display args object"),
+        )
+        .await;
+    let result = assert_success(&listed);
+    let structured = result
+        .get("structuredContent")
+        .expect("differences structuredContent");
+    assert_eq!(structured["difference_count"], 4);
+    let differences = structured["differences"].as_array().expect("entries");
+    assert_eq!(differences[0]["operation"], "added");
+    assert_eq!(differences[0]["unit_name"], "Alpha Feature");
+    assert_eq!(
+        differences[0]["target"],
+        "documentation/specifications/alpha.md"
+    );
+    assert_eq!(differences[0]["nested_units"][0]["name"], "Alpha works");
+    assert_eq!(differences[2]["operation"], "removed");
+    assert!(differences[2].get("raw").is_none(), "{differences:?}");
+    assert_eq!(differences[3]["operation"], "renamed");
+    assert_eq!(differences[3]["from"], "Old Name");
+    assert_eq!(differences[3]["to"], "New Name");
+
+    let cases: Vec<(Value, &str)> = vec![
+        (
+            json!({"proposal_id": CHANGE_ID, "unit": "Alpha Feature"}),
+            "only accepted with view differences",
+        ),
+        (
+            json!({
+                "proposal_id": CHANGE_ID,
+                "view": "status",
+                "names_only": false,
+            }),
+            "only accepted with view differences",
+        ),
+        (
+            json!({
+                "proposal_id": CHANGE_ID,
+                "view": "instructions",
+                "part_id": "specifications",
+                "document": "specifications/alpha.md",
+            }),
+            "only accepted with view differences",
+        ),
+        (
+            json!({
+                "proposal_id": CHANGE_ID,
+                "view": "differences",
+                "include_contents": false,
+            }),
+            "only accepted with view status",
+        ),
+        (
+            json!({
+                "proposal_id": CHANGE_ID,
+                "view": "differences",
+                "part_id": null,
+            }),
+            "only accepted with view instructions",
+        ),
+        (
+            json!({
+                "proposal_id": CHANGE_ID,
+                "view": "differences",
+                "document": null,
+            }),
+            "document must be a string",
+        ),
+        (
+            json!({
+                "proposal_id": CHANGE_ID,
+                "view": "differences",
+                "unit": null,
+            }),
+            "unit must be a string",
+        ),
+        (
+            json!({
+                "proposal_id": CHANGE_ID,
+                "view": "differences",
+                "names_only": null,
+            }),
+            "names_only must be a boolean",
+        ),
+    ];
+    for (args, fragment) in cases {
+        let response = harness
+            .call_tool(
+                "display",
+                args.as_object().cloned().expect("display args object"),
+            )
+            .await;
+        let text = first_text(assert_tool_error(&response));
+        assert!(text.contains(fragment), "{fragment} in: {text}");
+    }
+}

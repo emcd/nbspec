@@ -8,9 +8,7 @@ use crate::changes::{
     ChangeStatus, META_NOTE, WORK_NOTE, change_folder, validate_change_id,
 };
 use crate::configuration::load_configuration;
-use crate::extension::{
-    ExtensionRegistry, ParserExtension, ValidatorExtension,
-};
+use crate::extension::ExtensionRegistry;
 use crate::interchange::archive::{
     commit_archive_staging, stage_archive_file,
 };
@@ -31,7 +29,9 @@ use super::context::{
     ChangeContext, load_change_context, project_root, read_metadata,
     resolve_notebook_name,
 };
-use super::helpers::{WorkCapture, capture_work_note, work_gate_state};
+use super::helpers::{
+    WorkCapture, capture_work_note, extension_registry, work_gate_state,
+};
 use super::{OperationError, OperationOutcome, OperationResult};
 
 /// Transfers a change's durable artifacts into the repository.
@@ -426,84 +426,6 @@ pub async fn merge(
 /// materialization report. Used by every merge path that reaches the
 /// repository. The snapshot binds the gate inputs: verdicts are read
 /// only after the live namespace still matches it.
-/// Builds the third-party extension registry from user-controlled
-/// configuration. Authored proposal content never selects
-/// executables: only registered commands run. A project is
-/// explicitly trusted when its canonicalized root matches a
-/// user-global `trusted_projects` entry; only then do its
-/// repository-local registrations — and its default-format
-/// selection — take effect. Untrusted project registrations are
-/// returned alongside so the caller refuses before any planning
-/// rather than silently ignoring them.
-/// Builds the third-party extension registry from the flat registry
-/// files (`validators.toml`, `storage-drivers.toml`) in the
-/// user-global and project configuration directories. Entries merge
-/// by name with the project layer winning; project-layer entries are
-/// also reported separately so the caller refuses them without an
-/// explicit user-global trust grant before any planning rather than
-/// silently ignoring them. Authored proposal content never selects
-/// executables: only registered commands run.
-fn extension_registry(
-    configuration: &crate::configuration::Configuration,
-    project_root: &std::path::Path,
-) -> Result<(ExtensionRegistry, Vec<String>), OperationError> {
-    fn canonical(path: &std::path::Path) -> std::path::PathBuf {
-        path.canonicalize().unwrap_or_else(|_| path.to_path_buf())
-    }
-    let trusted = {
-        let root = canonical(project_root);
-        configuration
-            .trusted_projects
-            .iter()
-            .any(|allowed| canonical(allowed) == root)
-    };
-    let sources = crate::configuration::load_registry_sources(
-        &configuration.project_directory,
-        configuration.global_directory.as_deref(),
-    )?;
-    let mut untrusted: Vec<String> = sources
-        .project_validators
-        .iter()
-        .map(|registration| format!("validator {}", registration.name))
-        .chain(
-            sources
-                .project_parsers
-                .iter()
-                .map(|registration| format!("parser {}", registration.name)),
-        )
-        .collect();
-    untrusted.sort();
-    if trusted {
-        untrusted.clear();
-    }
-    let registry = ExtensionRegistry {
-        parsers: sources
-            .parsers
-            .into_iter()
-            .map(|registration| {
-                (
-                    registration.name.clone(),
-                    ParserExtension::new(
-                        registration.name,
-                        registration.command,
-                    ),
-                )
-            })
-            .collect(),
-        validators: sources
-            .validators
-            .into_iter()
-            .map(|registration| {
-                ValidatorExtension::new(
-                    registration.name,
-                    registration.command,
-                )
-            })
-            .collect(),
-    };
-    Ok((registry, untrusted))
-}
-
 fn materialize(
     context: &ChangeContext,
     proposal_id: &str,

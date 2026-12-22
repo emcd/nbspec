@@ -98,7 +98,10 @@ this file is the procedure reference, not the implementation.
 - `nbspec display status [--include-contents] <proposal-id>` — show
   change state and artifacts; `nbspec display instructions
   <proposal-id> <proposal-part-class-id>` — print the authoring
-  instruction for one proposal part.
+  instruction for one proposal part; `nbspec display differences
+  [--document <tree-path>] [--unit <unit-name>] [--names-only]
+  <proposal-id>` — report the proposal's differential unit
+  breakdown through bound storage formats.
 - `nbspec survey` — read-only whole-notebook overview:
   actionable-first proposal entries (gate, work, validation,
   age) and the artifacts inventory with primary-unit counts.
@@ -188,9 +191,11 @@ per-artifact readiness). For filesystem-tooling reviewers,
 `nbspec render <proposal-id>` emits a deterministic scratch tree and
 `nbspec render <proposal-id> --diff` emits a complete proposal diff
 without writing a scratch tree — it includes proposal content and
-synthesized work tasks when present, and native differential parts
-show the applied result (operations applied in memory; parts
-requiring an external parser refuse the diff). Both are suitable
+synthesized work tasks when present, and differential parts
+show the applied result through their bound storage formats
+(operations applied in memory; external parsers launch only
+under the trust grant after whole-operation preflight, and
+unbound parts refuse the diff). Both are suitable
 for tools like `difit` (the rendered
 output lives in a scratch workspace and does not land in git
 history, so `git show` does not apply). Authors amend the change via notebook edits; merge happens

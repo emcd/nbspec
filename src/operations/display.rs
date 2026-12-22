@@ -2,18 +2,24 @@ use nb_api::{NbClient, NbError};
 use serde_json::{Map, Value, json};
 
 use crate::changes::{change_folder, validate_change_id};
+use crate::delta_apply::check_delta_coherence_with;
+use crate::extension::{ExtensionFormat, ParserExtension};
+use crate::format::{MarkdownFormat, StorageFormat};
+use crate::interpretations::primary_unit_descriptor;
 use crate::merge_targets::target_status_with_structure;
-use crate::rendering::render_documents;
+use crate::rendering::{RenderedDocument, render_documents};
+use crate::structure_binding::{resolve_doc_binding, resolve_part_storage};
 use crate::structure_layout::{
     authoring_order, namespace_folders, namespace_notes,
 };
-use crate::structures::Structure;
+use crate::structures::{PartMode, Structure};
 use crate::worknotes::WorkChecklist;
 
-use super::context::project_root;
+use super::context::{load_change_context, project_root};
 use super::helpers::{
-    artifact_has_content, folder_listing, load_metadata, metadata_summary,
-    read_work_note, render_work_checklist, show_note_source, structure_for,
+    artifact_has_content, bind_storage_side, folder_listing, load_metadata,
+    metadata_summary, read_work_note, render_work_checklist, show_note_source,
+    structure_for,
 };
 use super::{OperationError, OperationOutcome, OperationResult};
 
@@ -368,4 +374,356 @@ fn render_work_report(summary: &WorkSummary) -> String {
         WorkSummary::Missing => "(no tasks todo note found)\n".to_string(),
         WorkSummary::ParseError(message) => format!("{message}\n"),
     }
+}
+
+/// One participating document prepared for the differences view:
+/// its delta-side storage selection, resolved before any launch.
+struct PendingDifference<'a> {
+    document: &'a RenderedDocument,
+    driver: Option<String>,
+    arguments: std::collections::HashMap<String, String>,
+    parser: Option<ParserExtension>,
+}
+
+/// Refusal for a participating document that cannot be prepared or
+/// parsed, naming the document in every case.
+fn difference_refusal(
+    document: &RenderedDocument,
+    reason: &str,
+) -> OperationError {
+    OperationError::InvalidArgument(format!(
+        "differences refused for {}: {reason}",
+        document.tree_path
+    ))
+}
+
+/// Reports the structured differential breakdown of a proposal:
+/// per participating rendered document (differential mode whose
+/// contract interpretation declares primary units), the delta
+/// operations its bound storage format parses. Binding is
+/// delta-side only — the artifact side never participates and no
+/// merge target is opened. Every participating binding and
+/// launch-free coherence check resolves before the first parser
+/// launch; `--document` narrows that set to one document after the
+/// proposal has loaded and rendered. Selection by exact `--unit`
+/// name operates at unit level only.
+///
+/// # Errors
+///
+/// Returns notebook, configuration, and structure errors from
+/// loading the proposal, invalid-argument refusals for unknown or
+/// ambiguous selections, and per-document refusals naming the
+/// document when binding, coherence, or parsing fails.
+pub async fn display_differences(
+    client: &NbClient,
+    notebook: Option<&str>,
+    proposal_id: &str,
+    document: Option<&str>,
+    unit: Option<&str>,
+    names_only: bool,
+) -> OperationResult {
+    let context = load_change_context(client, notebook, proposal_id).await?;
+    let mut participating: Vec<&RenderedDocument> = Vec::new();
+    for rendered in &context.documents {
+        let (_, part, contract) =
+            resolve_doc_binding(&context.structure, &rendered.artifact_id)
+                .map_err(|error| {
+                    difference_refusal(
+                        rendered,
+                        &format!("cannot resolve binding: {error}"),
+                    )
+                })?;
+        if part.mode == PartMode::Differential
+            && primary_unit_descriptor(&contract.interpretation).is_some()
+        {
+            participating.push(rendered);
+        }
+    }
+    let selected: Vec<&RenderedDocument> = match document {
+        Some(wanted) => {
+            let matched: Vec<&RenderedDocument> = participating
+                .iter()
+                .copied()
+                .filter(|rendered| rendered.tree_path == wanted)
+                .collect();
+            if matched.is_empty() {
+                let known = participating
+                    .iter()
+                    .map(|rendered| rendered.tree_path.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                let known = if known.is_empty() {
+                    "(none)".to_string()
+                } else {
+                    known
+                };
+                return Err(OperationError::InvalidArgument(format!(
+                    "unknown document {wanted:?}; participating \
+                     documents: {known}"
+                )));
+            }
+            matched
+        },
+        None => participating,
+    };
+    let mut pending: Vec<PendingDifference<'_>> = Vec::new();
+    for rendered in selected {
+        let (_, part, _) =
+            resolve_doc_binding(&context.structure, &rendered.artifact_id)
+                .map_err(|error| {
+                    difference_refusal(
+                        rendered,
+                        &format!("cannot resolve binding: {error}"),
+                    )
+                })?;
+        let (driver, arguments) =
+            resolve_part_storage(&context.structure, part).map_err(
+                |error| {
+                    difference_refusal(
+                        rendered,
+                        &format!("cannot resolve storage selection: {error}"),
+                    )
+                },
+            )?;
+        pending.push(PendingDifference {
+            document: rendered,
+            driver,
+            arguments,
+            parser: None,
+        });
+    }
+    // Registries load lazily at the first external document:
+    // native-only proposals never consult them, and a registry
+    // failure attributes to that document, in rendered order.
+    let mut registry = crate::operations::helpers::LazyRegistry::default();
+    // Phase one: bind and coherence-check every participating
+    // document before the first launch. Any failure refuses the
+    // whole view naming the first failing document in rendered
+    // order, launching nothing.
+    for item in &mut pending {
+        if item.driver.is_some() {
+            let (extensions, trust) = registry
+                .get(&context.configuration, &context.root)
+                .map_err(|reason| {
+                    difference_refusal(item.document, &reason)
+                })?;
+            item.parser = bind_storage_side(
+                extensions,
+                trust,
+                item.driver.clone(),
+                &item.arguments,
+                &item.document.tree_path,
+            )
+            .map_err(|reason| difference_refusal(item.document, &reason))?;
+        }
+        let native = MarkdownFormat;
+        let extension = item.parser.as_ref().map(ExtensionFormat::new);
+        let format: &dyn StorageFormat = match &extension {
+            Some(bound) => bound,
+            None => &native,
+        };
+        check_delta_coherence_with(format, &item.document.content).map_err(
+            |failure| difference_refusal(item.document, &failure.message()),
+        )?;
+    }
+    // Phase two: parse operation plans through the bound formats
+    // and compose entries in rendered document order.
+    let mut entries: Vec<Value> = Vec::new();
+    for item in &pending {
+        let native = MarkdownFormat;
+        let extension = item.parser.as_ref().map(ExtensionFormat::new);
+        let format: &dyn StorageFormat = match &extension {
+            Some(bound) => bound,
+            None => &native,
+        };
+        let plan =
+            format
+                .parse_delta(&item.document.content)
+                .map_err(|named| {
+                    difference_refusal(
+                        item.document,
+                        &format!("{}: {}", named.extension, named.failure),
+                    )
+                })?;
+        for requirement in &plan.added {
+            entries.push(unit_entry(
+                item.document,
+                "added",
+                requirement,
+                names_only,
+            ));
+        }
+        for requirement in &plan.modified {
+            entries.push(unit_entry(
+                item.document,
+                "modified",
+                requirement,
+                names_only,
+            ));
+        }
+        for name in &plan.removed {
+            entries.push(json!({
+                "document": item.document.tree_path,
+                "target": item.document.target_path,
+                "operation": "removed",
+                "unit_name": name,
+            }));
+        }
+        for rename in &plan.renamed {
+            entries.push(json!({
+                "document": item.document.tree_path,
+                "target": item.document.target_path,
+                "operation": "renamed",
+                "from": rename.from,
+                "to": rename.to,
+            }));
+        }
+    }
+    if let Some(wanted) = unit {
+        entries = select_unit(entries, wanted, document)?;
+    }
+    let count = entries.len();
+    let text = render_differences_text(proposal_id, &entries, names_only);
+    let structured = json!({
+        "proposal_id": proposal_id,
+        "difference_count": count,
+        "differences": entries,
+    });
+    Ok(OperationOutcome::new(text, structured))
+}
+
+/// Builds one added/modified entry from a parsed requirement.
+fn unit_entry(
+    document: &RenderedDocument,
+    operation: &str,
+    requirement: &crate::grammar::Requirement,
+    names_only: bool,
+) -> Value {
+    let mut entry = json!({
+        "document": document.tree_path,
+        "target": document.target_path,
+        "operation": operation,
+        "unit_name": requirement.name,
+    });
+    if !names_only {
+        entry["text"] = json!(requirement.text);
+        entry["raw"] = json!(requirement.raw);
+        entry["nested_units"] = json!(
+            requirement
+                .scenarios
+                .iter()
+                .map(|scenario| json!({
+                    "name": scenario.name,
+                    "body": scenario.body,
+                }))
+                .collect::<Vec<_>>()
+        );
+    }
+    entry
+}
+
+/// Narrows entries to the exact unit name. An unmatched name
+/// refuses naming it; a name matching entries in more than one
+/// document refuses naming the candidate documents unless
+/// `--document` already narrowed the set.
+fn select_unit(
+    entries: Vec<Value>,
+    wanted: &str,
+    document: Option<&str>,
+) -> Result<Vec<Value>, OperationError> {
+    let matches: Vec<Value> = entries
+        .into_iter()
+        .filter(|entry| {
+            entry.get("unit_name").and_then(Value::as_str) == Some(wanted)
+                || entry.get("from").and_then(Value::as_str) == Some(wanted)
+                || entry.get("to").and_then(Value::as_str) == Some(wanted)
+        })
+        .collect();
+    if matches.is_empty() {
+        let scope = match document {
+            Some(name) => format!(" in document {name:?}"),
+            None => String::new(),
+        };
+        return Err(OperationError::InvalidArgument(format!(
+            "no difference names unit {wanted:?}{scope}"
+        )));
+    }
+    if document.is_none() {
+        let mut documents: Vec<&str> = Vec::new();
+        for entry in &matches {
+            let name =
+                entry.get("document").and_then(Value::as_str).unwrap_or("");
+            if !documents.contains(&name) {
+                documents.push(name);
+            }
+        }
+        if documents.len() > 1 {
+            return Err(OperationError::InvalidArgument(format!(
+                "unit {wanted:?} matches multiple documents: {}; \
+                 narrow with --document",
+                documents.join(", ")
+            )));
+        }
+    }
+    Ok(matches)
+}
+
+/// Renders the differences text: entries grouped by document in
+/// order, operation lines under each document heading.
+fn render_differences_text(
+    proposal_id: &str,
+    entries: &[Value],
+    names_only: bool,
+) -> String {
+    let mut text = format!(
+        "Differences for proposal {proposal_id} ({})\n",
+        entries.len()
+    );
+    if entries.is_empty() {
+        text.push_str("\n(no differences)\n");
+        return text;
+    }
+    let mut current: Option<&str> = None;
+    for entry in entries {
+        let document =
+            entry.get("document").and_then(Value::as_str).unwrap_or("");
+        if current != Some(document) {
+            current = Some(document);
+            text.push_str(&format!("\n## {document}"));
+            if let Some(target) = entry.get("target").and_then(Value::as_str) {
+                text.push_str(&format!(" -> {target}"));
+            }
+            text.push('\n');
+        }
+        let operation =
+            entry.get("operation").and_then(Value::as_str).unwrap_or("");
+        match operation {
+            "renamed" => {
+                let from =
+                    entry.get("from").and_then(Value::as_str).unwrap_or("");
+                let to = entry.get("to").and_then(Value::as_str).unwrap_or("");
+                text.push_str(&format!("\n- renamed: {from} -> {to}\n"));
+            },
+            "removed" => {
+                let name = entry
+                    .get("unit_name")
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
+                text.push_str(&format!("\n- removed: {name}\n"));
+            },
+            _ => {
+                let name = entry
+                    .get("unit_name")
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
+                text.push_str(&format!("\n- {operation}: {name}\n"));
+                if !names_only
+                    && let Some(raw) = entry.get("raw").and_then(Value::as_str)
+                {
+                    text.push_str(&format!("\n{raw}\n"));
+                }
+            },
+        }
+    }
+    text
 }

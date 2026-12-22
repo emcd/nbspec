@@ -654,3 +654,10 @@ pub(crate) async fn load_metadata(
     let content = show_note_body(&show)?;
     Ok(parse_meta_note(&content)?)
 }
+
+// ── extension registry and storage binding helpers ─────────────────
+
+pub(crate) use super::bindings::{
+    KindBinding, LazyRegistry, bind_storage_side, count_kind_units,
+    extension_registry, kind_bindings, storage_driver_conflict,
+};

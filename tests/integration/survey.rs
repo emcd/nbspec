@@ -478,10 +478,10 @@ fn inventory_census_counts_missing_containers_and_malformed_blocks() {
     std::fs::write(specs.join("unreadable.md"), [0xff, 0xfe]).unwrap();
 
     let text = survey_stdout(&fixture);
-    assert!(
-        text.contains("3 specifications (1 requirement), 1 designs"),
-        "{text}"
-    );
+    // The unreadable sibling makes the kind census incomplete:
+    // successful rows keep their counts, the kind total is null.
+    assert!(text.contains("3 specifications, 1 designs"), "{text}");
+    assert!(!text.contains("(1 requirement)"), "{text}");
     assert!(text.contains("▪ countable-bad — 1 requirement — documentation/specifications/countable-bad.md"), "{text}");
     assert!(
         text.contains("▪ empty-container — 0 requirements"),
@@ -530,7 +530,7 @@ pub(super) fn write_custom_structure(
 }
 
 #[tokio::test]
-async fn external_inventory_documents_are_error_entries_without_launching() {
+async fn external_inventory_unbound_documents_are_error_entries() {
     let fixture = Fixture::new();
     write_custom_structure(
         &fixture,
@@ -592,9 +592,13 @@ contract = \"design-contract\"
     );
 
     let text = survey_stdout(&fixture);
-    assert!(text.contains("does not launch"), "{text}");
-    assert!(text.contains("does not invoke"), "{text}");
+    // The spec kind's parser is unregistered: binding fails per
+    // document and nothing launches. The design kind binds only a
+    // validator: presence counting needs no representation, so
+    // its row succeeds and no validator is invoked.
+    assert!(text.contains("could not be bound"), "{text}");
     assert!(text.contains("0 specifications"), "{text}");
+    assert!(text.contains("1 designs"), "{text}");
     assert!(
         !text.contains("(0 requirements)"),
         "external kind reports no numeric total:\n{text}"
@@ -614,7 +618,7 @@ contract = \"design-contract\"
         .expect("specifications kind");
     assert_eq!(specs["documents"], 0);
     assert_eq!(specs["units"], serde_json::Value::Null);
-    assert_eq!(specs["unit_name"], serde_json::Value::Null);
+    assert_eq!(specs["unit_name"], "requirement");
     let entry = structured["inventory"]
         .as_array()
         .unwrap()
@@ -626,9 +630,17 @@ contract = \"design-contract\"
         entry["error"]
             .as_str()
             .unwrap_or_default()
-            .contains("does not launch"),
+            .contains("could not be bound"),
         "{entry}"
     );
+    let design_entry = structured["inventory"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["path"] == "documentation/designs/note.md")
+        .expect("note.md entry");
+    assert_eq!(design_entry["units"], serde_json::Value::Null);
+    assert_eq!(design_entry["error"], serde_json::Value::Null);
 }
 
 #[cfg(unix)]

@@ -205,8 +205,8 @@ impl McpServer {
         operation_result(output)
     }
 
-    /// Displays a proposal through one of two views (CLI:
-    /// `nbspec display status|instructions`).
+    /// Displays a proposal through one of three views (CLI:
+    /// `nbspec display status|instructions|differences`).
     #[tool(
         name = "display",
         description = "Displays a proposal. view=status (default) reports \
@@ -216,8 +216,13 @@ impl McpServer {
                        note contents and folder listings. \
                        view=instructions requires part_id (a proposal-part \
                        class-id) and returns the authoring instruction \
-                       declared for that part. Maps to the `nbspec display` \
-                       CLI verb."
+                       declared for that part. view=differences reports \
+                       the differential breakdown (per participating \
+                       document: added/modified/removed/renamed units), \
+                       optionally narrowed by document (tree path) and \
+                       unit (exact name), with names_only omitting unit \
+                       bodies; include_contents and part_id refuse there. \
+                       Maps to the `nbspec display` CLI verb."
     )]
     async fn display(
         &self,
@@ -236,14 +241,21 @@ impl McpServer {
             Supplied::Absent => DisplayViewArg::Status,
             Supplied::Null => {
                 return operation_result(invalid(
-                    "view must be status or instructions when supplied",
+                    "view must be status or instructions or differences when supplied",
                 ));
             },
             Supplied::Value(view) => view,
         };
         let output = match view {
             DisplayViewArg::Status => {
-                if !matches!(args.part_id, Supplied::Absent) {
+                if !matches!(args.document, Supplied::Absent)
+                    || !matches!(args.unit, Supplied::Absent)
+                    || !matches!(args.names_only, Supplied::Absent)
+                {
+                    invalid(
+                        "document, unit, and names_only are only accepted with view differences",
+                    )
+                } else if !matches!(args.part_id, Supplied::Absent) {
                     invalid("part_id is only accepted with view instructions")
                 } else {
                     match args.include_contents {
@@ -272,7 +284,14 @@ impl McpServer {
                 }
             },
             DisplayViewArg::Instructions => {
-                if !matches!(args.include_contents, Supplied::Absent) {
+                if !matches!(args.document, Supplied::Absent)
+                    || !matches!(args.unit, Supplied::Absent)
+                    || !matches!(args.names_only, Supplied::Absent)
+                {
+                    invalid(
+                        "document, unit, and names_only are only accepted with view differences",
+                    )
+                } else if !matches!(args.include_contents, Supplied::Absent) {
                     invalid(
                         "include_contents is only accepted with view status",
                     )
@@ -290,6 +309,50 @@ impl McpServer {
                                 Some(&self.context.notebook),
                                 &args.proposal_id,
                                 part_id,
+                            )
+                            .await
+                        },
+                    }
+                }
+            },
+            DisplayViewArg::Differences => {
+                if !matches!(args.include_contents, Supplied::Absent) {
+                    invalid(
+                        "include_contents is only accepted with view status",
+                    )
+                } else if !matches!(args.part_id, Supplied::Absent) {
+                    invalid("part_id is only accepted with view instructions")
+                } else {
+                    match (&args.document, &args.unit, &args.names_only) {
+                        (Supplied::Null, _, _) => {
+                            invalid("document must be a string when supplied")
+                        },
+                        (_, Supplied::Null, _) => {
+                            invalid("unit must be a string when supplied")
+                        },
+                        (_, _, Supplied::Null) => invalid(
+                            "names_only must be a boolean when supplied",
+                        ),
+                        (document, unit, names_only) => {
+                            let document = match document {
+                                Supplied::Value(value) => Some(value.as_str()),
+                                _ => None,
+                            };
+                            let unit = match unit {
+                                Supplied::Value(value) => Some(value.as_str()),
+                                _ => None,
+                            };
+                            let names_only = match names_only {
+                                Supplied::Value(value) => *value,
+                                _ => false,
+                            };
+                            crate::operations::display_differences(
+                                &self.context.client,
+                                Some(&self.context.notebook),
+                                &args.proposal_id,
+                                document,
+                                unit,
+                                names_only,
                             )
                             .await
                         },
@@ -460,11 +523,13 @@ impl McpServer {
                        Maps to the `nbspec render` CLI verb. The diff=true \
                        parameter emits one complete-change unified diff \
                        (every rendered document, plus synthesized tasks; \
-                       native differential parts show the applied result, \
-                       computed in memory without launching parsers) \
+                       differential parts show the applied result through \
+                       their bound storage format — external parsers \
+                       launch only under the trust grant after \
+                       whole-operation preflight, validators never launch) \
                        suitable for piping to review tooling such as \
-                       difit, and writes no scratch tree. The repository \
-                       working tree is never modified."
+                       difit, and writes no scratch tree. Nbspec itself \
+                       never modifies the repository working tree."
     )]
     async fn render(
         &self,

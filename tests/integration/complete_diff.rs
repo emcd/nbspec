@@ -266,11 +266,12 @@ The system SHALL y.
 }
 
 #[test]
-fn external_parser_differential_refuses_applied_preview() {
+fn external_parser_unbound_refuses_applied_preview() {
     let fixture = Fixture::new();
     // Custom structure selecting an external storage driver for
-    // specifications on both sides: the applied preview must refuse
-    // whole-diff and launch nothing.
+    // specifications on both sides with no registration and no
+    // grant: binding preflight refuses the whole diff and nothing
+    // launches.
     let config_dir = fixture
         .project_root()
         .join(".auxiliary/configuration/nbspec");
@@ -344,7 +345,7 @@ location = \"specifications/{artifact-id}.md\"
     );
     assert!(stdout_of(&diffed).is_empty(), "no partial diff on refusal");
     assert!(
-        stderr_of(&diffed).contains("external parser"),
+        stderr_of(&diffed).contains("could not be bound"),
         "diagnostic names the refusal: {}",
         stderr_of(&diffed)
     );
