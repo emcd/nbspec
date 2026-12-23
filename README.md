@@ -56,14 +56,6 @@ specifications describe the world *after* the change lands.
 - Configuration: [documentation/usage/configuration.md](documentation/usage/configuration.md)
 - Agent-facing procedure: [documentation/agents/nbspec.md](documentation/agents/nbspec.md)
 
-## Additional Indicia
-
-[![Last Commit](https://img.shields.io/github/last-commit/emcd/nbspec)](https://github.com/emcd/nbspec/)
-[![Copier](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/copier-org/copier/master/img/badge/badge-grayscale-inverted-border-orange.json)](https://github.com/copier-org/copier)
-[![pre-commit](https://img.shields.io/badge/pre--commit-enabled-brightgreen?logo=pre-commit)](https://github.com/pre-commit/pre-commit)
-[![Rust](https://img.shields.io/badge/language-Rust-orange?logo=rust)](https://www.rust-lang.org/)
-[![Downloads](https://img.shields.io/crates/d/nbspec)](https://crates.io/crates/nbspec/)
-
 ## Contribution 🤝
 
 Contribution to this project is welcome! However, it must follow the [code of
@@ -78,6 +70,14 @@ improve the source code or documentation.
 For development guidance and standards, please see the [development
 guide](https://emcd.github.io/documentation-common/v1/sphinx-html/common/contribution.html).
 
+## Additional Indicia
+
+[![Last Commit](https://img.shields.io/github/last-commit/emcd/nbspec)](https://github.com/emcd/nbspec/)
+[![Copier](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/copier-org/copier/master/img/badge/badge-grayscale-inverted-border-orange.json)](https://github.com/copier-org/copier)
+[![pre-commit](https://img.shields.io/badge/pre--commit-enabled-brightgreen?logo=pre-commit)](https://github.com/pre-commit/pre-commit)
+[![Rust](https://img.shields.io/badge/language-Rust-orange?logo=rust)](https://www.rust-lang.org/)
+[![Downloads](https://img.shields.io/crates/d/nbspec)](https://crates.io/crates/nbspec/)
+
 ## Other Projects by This Author 🌟
 
 * [agentmux](https://github.com/emcd/agentmux/) ([agentmux](https://crates.io/crates/agentmux/) on crates.io)
@@ -86,11 +86,11 @@ guide](https://emcd.github.io/documentation-common/v1/sphinx-html/common/contrib
 
 * [cistella](https://github.com/emcd/cistella/) ([cistella](https://crates.io/crates/cistella/) on crates.io)
 
-  🧱 A **sandboxing application** which **isolates agent sessions** via various technologies.
+  🧺 A **sandboxing application** which **isolates agent sessions** via various technologies.
 
 * [nb-mcp-server](https://github.com/emcd/nb-mcp-server/) ([nb-mcp-server](https://crates.io/crates/nb-mcp-server/) on crates.io)
 
-  🗒️ An MCP server wrapping the `nb` CLI for **LLM-friendly note-taking**.
+  📓 An MCP server for `nb` notebooks offering **LLM-friendly note-taking**.
 
 * [python-accretive](https://github.com/emcd/python-accretive/) ([accretive](https://pypi.org/project/accretive/) on PyPI)
 
@@ -118,7 +118,7 @@ guide](https://emcd.github.io/documentation-common/v1/sphinx-html/common/contrib
 
 * [python-ictr](https://github.com/emcd/python-ictr/) ([ictr](https://pypi.org/project/ictr/) on PyPI)
 
-  🍦 **Non-Intrusive Debugging** - A Python library which provides flavored traces, configuration hierarchies, customized outputs, and ready-made recipes for logging and debug printing.
+  🪶 **Non-Intrusive Debugging** - A Python library which provides flavored traces, configuration hierarchies, customized outputs, and ready-made recipes for logging and debug printing.
 
 ## License 📄
 

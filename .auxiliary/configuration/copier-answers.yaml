@@ -1,5 +1,5 @@
 # Changes here will be overwritten by Copier; NEVER EDIT MANUALLY
-_commit: gha-1
+_commit: 0.14.0
 _src_path: gh:emcd/rust-project-common
 authors: ''
 cpu_architectures:
@@ -13,6 +13,7 @@ description: Notebook-first spec-driven development
 enable_benchmarking: false
 enable_cargo_deny: false
 enable_custom_ci: true
+enable_documentation: false
 enable_fuzzing: false
 enable_property_tests: false
 enable_publication: true
@@ -21,6 +22,8 @@ operating_systems:
 - linux
 - macos
 - windows
+platform_exclusions:
+- macos:x86_64
 project_name: nbspec
 rust_version: '1.98'
 workspace_mode: isolated
