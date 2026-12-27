@@ -1,4 +1,4 @@
-<!-- nbspec: change=rename-change-terminology notebook=nbspec note=proposals/rename-change-terminology/specifications/merge-delta-sections.md hash=sha256:a284db2ec8bce4af5828b2a14f7744964e7f16309d2edf9da99887e29be12025 -->
+<!-- nbspec: change=add-designs-grammar notebook=nbspec note=proposals/add-designs-grammar/specifications/merge_delta_sections.md hash=sha256:7b218a0b1a4ce06468b9eea783a8308733a6535d7a180171f414376751262748 -->
 # Merge delta sections
 
 ## Requirements
@@ -24,8 +24,9 @@ fenced code blocks (backtick/tilde runs of 3+, length-matched
 closing) are prose, never merge state. Drifted targets refuse;
 `--force` applies onto the drifted body anyway.
 
-Native Markdown differential materialization SHALL use
-`## Requirements` for its structural requirement container, and
+For requirement grammar, native Markdown differential
+materialization SHALL use `## Requirements` for its structural
+requirement container, and
 durable targets are read under that container only. Container
 selection for creation and append follows the target storage:
 native Markdown targets always write `## Requirements`, even when
@@ -54,6 +55,41 @@ merge SHALL refuse with a diagnostic naming the counterpart and
 its owning proposal instead of creating a second target from ADDED
 content. The supported migration is an explicit git rename of the
 durable file (provenance headers unchanged) and re-run.
+
+Design documents under the `openspec-design` interpretation
+decompose by H2 section instead: the target block map is the
+document's `##` sections addressed by exact heading title, with
+any preamble before the first H2 preserved verbatim and never
+addressed. The same operation order and exact-title matching
+apply: `RENAMED` re-heads a section in place, `REMOVED` deletes
+the section including its nested subsections, `MODIFIED` replaces
+the section body in place, and `ADDED` appends new sections after
+the last existing section in delta order. In delta notes, section
+units are `####` blocks under `## ADDED Sections`, `## MODIFIED
+Sections`, `## REMOVED Sections`, and `## RENAMED Sections`
+operation headers. Unit boundaries are exact four-hash lines
+only: a heading line's hash-run length decides its role, so
+nested headings inside a unit body are encoded shifted two
+levels deeper than their target form (`###` in the target is
+`#####` in the delta unit, `####` is `######`), and apply shifts
+body heading lines back two levels while re-heading the unit
+line itself to `##`, making the encoding reversible. Unmasked
+hash lines at levels `#`, `##`, or `###` inside a delta unit
+body are stray lines and refuse before interpretation (fenced
+lookalikes remain prose, as everywhere). Section titles that
+are empty, or that name an operation header (`ADDED|MODIFIED|
+REMOVED|RENAMED Sections` or `... Requirements`, case-insensitive),
+refuse on `ADDED` and on the `TO` side of `RENAMED` so a valid
+plan cannot create an unsupported target. Duplicate H2 titles
+in a native design target refuse before interpreting any
+operations as ambiguous addressing, and a native design target
+carrying `## ADDED Sections` as a content section refuses on the
+same unsupported-shape terms as the requirements container. A
+fresh design document built against an absent target consists of
+the delta note's title and preamble followed by its added sections
+in delta order, with no structural container. A delta note's
+preamble before the first operation header is prose only: an
+unmasked H2 there refuses as a stray heading.
 
 #### Scenario: REMOVED deletes the named block
 
@@ -97,6 +133,31 @@ durable file (provenance headers unchanged) and re-run.
 - **AND** no target is written, no archive is published, and the
   namespace is not retired (force does not waive the refusal)
 - **AND** applied preview refuses the whole diff on the same shape
+
+#### Scenario: MODIFIED section replaces in place
+
+- **WHEN** a design target carries `## Context` and `## Decisions`
+  sections and a MODIFIED Sections delta carries a `#### Decisions`
+  unit with a new body
+- **THEN** the merged target's Decisions body is replaced in place
+- **AND** the Context section, preamble, and section order are
+  byte-identical afterwards
+
+#### Scenario: New design arrives as ADDED sections
+
+- **WHEN** an ADDED Sections differential targets an absent design
+  document
+- **THEN** the document is built from the delta title and preamble
+  followed by the added sections in delta order under `##` headings
+
+#### Scenario: Duplicate section titles refuse
+
+- **WHEN** a native design target carries two `## Decisions`
+  sections and an effective delta applies to it
+- **THEN** merge refuses with a diagnostic naming the duplicate
+  title before interpreting any operations
+- **AND** no target is written, no archive is published, and the
+  namespace is not retired
 
 ### Requirement: Absent targets and name mismatches fail safe
 
@@ -351,16 +412,25 @@ values under the `invalid-content-interpretation` umbrella:
 `no-delta-sections`, `empty-section`,
 `duplicate-requirement`, `missing-normative-text`,
 `missing-scenario`, `empty-scenario`,
-`missing-requirements-container`, and `empty-document`.
-Diagnostics for delta-structure and integral target-grammar
-violations SHALL carry `code` =
+`missing-requirements-container`, `duplicate-section-title`,
+`stray-heading`, `reserved-section-title`, `incoherent-delta`,
+`dangling-address`, and
+`empty-document`. Diagnostics for delta-structure and integral
+target-grammar violations SHALL carry `code` =
 `invalid-content-interpretation` and `detail` from this list.
 New detail codes join this registry only via spec delta here.
 `empty-document` is owned for delta-grammar documents (delta
 specifications and integral target documents under the
-delta-specification interpretation) only; other interpretations
-report absent content as sweep item errors, never with this
-registry. `missing-requirements-container` applies to integral
+openspec-specification interpretation, and integral target
+documents under the openspec-design interpretation) only; other
+interpretations report absent content as sweep item errors,
+never with this registry. `duplicate-section-title` is owned
+for openspec-design target and merged-output diagnostics
+naming an H2 title that appears more than once.
+`incoherent-delta` owns cross-section conflicts, rename cycles,
+and unpaired renames in section deltas; `dangling-address` owns
+contract-address refusals at validation.
+`missing-requirements-container` applies to integral
 target documents under main-container semantics (repeated
 containers follow the standing target parser); a present
 container with zero requirements reports `empty-section`.
@@ -393,3 +463,11 @@ container with zero requirements reports `empty-section`.
 - **WHEN** an integral target document has a `## Requirements`
   container with zero requirements
 - **THEN** the diagnostic carries `detail` = `empty-section`
+
+#### Scenario: Duplicate section title carries its registry detail
+
+- **WHEN** validation or merged-output checking finds two
+  `## Decisions` sections in a design target
+- **THEN** the diagnostic carries `code` =
+  `invalid-content-interpretation` and `detail` =
+  `duplicate-section-title` naming the duplicate title

@@ -1,4 +1,4 @@
-<!-- nbspec: change=add-display-differences notebook=nbspec note=proposals/add-display-differences/specifications/section_manifests.md hash=sha256:f9ee089ef7ac921343d1fabfa5af39719377a687893eeb89112e4d1b4ceedd01 -->
+<!-- nbspec: change=add-designs-grammar notebook=nbspec note=proposals/add-designs-grammar/specifications/section_manifests.md hash=sha256:0217ba63d2caff99ce82868bcc3580f607f9ff33feb34c255b065ed645ab94c8 -->
 # Section manifests
 
 ## Requirements
@@ -55,13 +55,13 @@ Artifacts declare a storage location template and an optional storage profile �
 - **WHEN** a part names a non-kebab-case template or an unsupported storage medium
 - **THEN** configuration refuses before any planning
 
-### Requirement: Specifications are differential-only; plain notes refuse
+### Requirement: Differential parts declare operations; plain notes refuse
 
-Specifications declare the differential mode exclusively (breaking change from any former whole-write behavior). A native differential carrying no operation declaration is an authoring error: validation reports it and merge refuses it with no target, no archive, and no retirement. A new specification is an ADDED differential against an absent target. A declared differential with no effective operations warns and skips without refusing. Integral designs with no differential sections still materialize whole as today.
+The default structure declares specifications and designs differential exclusively (breaking change from any former whole-write behaviour for those kinds). A native differential carrying no operation declaration is an authoring error: validation reports it and merge refuses it with no target, no archive, and no retirement. A new specification or design document is an ADDED differential against an absent target. A declared differential with no effective operations warns and skips without refusing. Integral parts in custom structures still materialize whole as declared. The shipped contracts name their grammar occupants: `openspec-specification` for specifications and `openspec-design` for designs; the retired names `delta-specification` and `design-note` route to no shipped grammar. The shipped `openspec-design` contract requires the `Context` and `Decisions` sections; custom `openspec-design` contracts may declare different required sections. Required sections apply to whole documents — authored integral designs, merged outputs, and durable targets — never to partial differential deltas, whose conformance is the section-delta grammar itself.
 
 #### Scenario: Plain native differential refuses
 
-- **WHEN** a specifications note carries no operation declaration
+- **WHEN** a specifications or designs note carries no operation declaration
 - **THEN** merge refuses with the native authoring diagnostic and writes nothing, publishes nothing, and retires nothing
 
 #### Scenario: Declared empty differential warns and skips
@@ -71,8 +71,13 @@ Specifications declare the differential mode exclusively (breaking change from a
 
 #### Scenario: New specification arrives as ADDED
 
-- **WHEN** an ADDED differential targets an absent specification document
+- **WHEN** an ADDED differential targets an absent specification or design document
 - **THEN** its added blocks become the initial content
+
+#### Scenario: New design arrives as ADDED sections
+
+- **WHEN** an ADDED Sections differential targets an absent design document
+- **THEN** the document is built from the delta title, its preamble, and the added sections in delta order
 
 ### Requirement: Contracts declare content-interpretation bindings with validator configuration
 
@@ -85,7 +90,7 @@ Each named content contract binds one content interpretation to validation: eith
 
 ### Requirement: Artifacts are integral; proposal parts declare integral or differential mode
 
-Planning never sniffs content to decide how a document applies: mode is declared. Artifacts are always integral; proposal parts declare integral (carried as content, e.g. an abstract or design) or differential (applied surgically) per entry. Specifications are differential-only. Each part side pairs with at most one artifact side; notebook-side and filesystem-side destinations are distinct address spaces with containment enforced on both. Third-party differential drivers define their own declaration semantics through parse results; native declaration uses Markdown sections without imposing them on third-party drivers.
+Planning never sniffs content to decide how a document applies: mode is declared. Artifacts are always integral; proposal parts declare integral (carried as content, e.g. an abstract or summary) or differential (applied surgically) per entry. In the default structure, specifications and designs declare differential mode and summary and decisions declare integral mode. Each part side pairs with at most one artifact side; notebook-side and filesystem-side destinations are distinct address spaces with containment enforced on both. Third-party differential drivers define their own declaration semantics through parse results; native declaration uses Markdown sections without imposing them on third-party drivers.
 
 #### Scenario: Empty differential warns and writes nothing
 
@@ -99,12 +104,12 @@ Planning never sniffs content to decide how a document applies: mode is declared
 
 #### Scenario: Mixed change plans each document by its own mode
 
-- **WHEN** one change carries a surgical differential, an integral design document, and an empty differential
+- **WHEN** one change carries a surgical differential, an integral summary document, and an empty differential
 - **THEN** the differential applies surgically, the integral document materializes whole, and the empty differential warns and writes nothing — each with its own report line and no cross-contamination
 
 ### Requirement: Pairing requires one shared contract; merged output validates under the artifact side
 
-A part pairs with an artifact only when both sides reference the same contract; differing contracts refuse as a mismatched pairing before any write. Merged-output validation is owned by the artifact-side contract in all cases — including when the pairing was proposed from the differential side — because the artifact side is what persists.
+A part pairs with an artifact only when both sides reference the same contract; differing contracts refuse as a mismatched pairing before any write. Merged-output validation is owned by the artifact-side contract in all cases — including when the pairing was proposed from the differential side — because the artifact side is what persists. For `openspec-design` targets that validation includes the contract's required sections on the merged whole document, checked before any write: a planned output missing a required section, or emptying one, refuses with the registry diagnostic naming the section, and no target is written, no archive is published, and no namespace is retired. Partial deltas are never held to whole-document section presence; only the merged whole document (or a fresh document built from ADDED sections) must carry every required section non-empty.
 
 #### Scenario: Differing contracts refuse as mismatched pairing
 
@@ -120,6 +125,16 @@ A part pairs with an artifact only when both sides reference the same contract; 
 
 - **WHEN** a proposal has a valid plan for one target and a later binding fails to resolve during planning
 - **THEN** the whole change refuses with an unresolvable-binding diagnostic; no target is written, no archive is published, and the proposal namespace is not retired — an earlier valid state never excuses a later bad binding
+
+#### Scenario: Creation missing a required section refuses before write
+
+- **WHEN** an ADDED Sections delta builds a new design document without a `#### Context` unit
+- **THEN** planning refuses with `missing-required-section` naming `Context` before any write, and no archive is published or namespace retired
+
+#### Scenario: Succession emptying a required section refuses before write
+
+- **WHEN** a section delta removes `Decisions`, or modifies it to an empty body, against an existing design target
+- **THEN** merged-output validation refuses with the required-section diagnostic before any write, and the existing target, archive state, and namespace are untouched
 
 ### Requirement: File paths resolve from bindings; block addresses resolve from contracts
 

@@ -1,4 +1,4 @@
-<!-- nbspec: change=add-display-differences notebook=nbspec note=proposals/add-display-differences/specifications/mcp_tool_surface.md hash=sha256:acb9e0ca9335613a37de1f664a55204611c4161fc27fc1c8479c2e7dd2597b2b -->
+<!-- nbspec: change=add-designs-grammar notebook=nbspec note=proposals/add-designs-grammar/specifications/mcp_tool_surface.md hash=sha256:7b066a3af77571a240c507aed4fc7fb7e19ffa3a31e53d600f9a1c12b2697117 -->
 # mcp-tool-surface
 
 ## Requirements
@@ -480,17 +480,24 @@ The same fail-closed rule applies when an artifact storage
 profile requires an external parser, even if its contract binds
 no external validator: such artifacts count as failed items
 with an explicit error and no parser is launched. For
-delta-specification artifacts the sweep SHALL follow the
+openspec-specification artifacts the sweep SHALL follow the
 standing native target-parser semantics (repeated
 ``## Requirements`` containers parse as the merge path parses
 them): no container reports `missing-requirements-container`, a
 present container with zero requirements reports
 `empty-section`, and a document with no authored content
-reports `empty-document` (delta-grammar scope only). Other
-native interpretations are presence-only in v1: a document with
-no authored content is a failed item carrying an error, not a
-diagnostic. Documents that cannot be read as UTF-8 are failed
-items carrying the read error; grammar diagnostics apply only
+reports `empty-document` (delta-grammar scope only). For
+openspec-design artifacts the sweep SHALL follow the standing
+native section target semantics (H2 sections decompose as the
+merge path parses them): a contract-required section missing
+or empty reports `missing-required-section` or
+`empty-required-section`, duplicate H2 titles report invalid
+naming the duplicate title, and a document with no authored
+content reports `empty-document`. Other native interpretations
+are presence-only in v1: a document with no authored content
+is a failed item carrying an error, not a diagnostic.
+Documents that cannot be read as UTF-8 are failed items
+carrying the read error; grammar diagnostics apply only
 to successfully read documents.
 
 #### Scenario: Proposals sweep reports mixed results and fails
@@ -560,9 +567,15 @@ to successfully read documents.
 - **WHEN** a durable specification file has no authored content
 - **THEN** the item is invalid with detail `empty-document`
 
-#### Scenario: Empty presence-only document fails as an error item
+#### Scenario: Empty durable design document is invalid
 - **WHEN** a durable design document has no authored content
-- **THEN** the item fails with an error entry and no diagnostic
+- **THEN** the item is invalid with detail `empty-document`
+
+#### Scenario: Design target missing a required section
+- **WHEN** a durable design document has authored content but no
+  `## Decisions` section
+- **THEN** the item is invalid with detail
+  `missing-required-section` naming the repository-relative path
 
 #### Scenario: External parser artifact fails without execution
 - **WHEN** an artifact storage profile selects an external
@@ -714,16 +727,16 @@ Proposal candidates SHALL be selected under the same valid-id rule the `validate
 - **THEN** the gate entry reports `current` naming the approving reviewer
 
 ### Requirement: Survey inventory lists artifacts by primary units
-The inventory SHALL enumerate artifacts from the configured structure exactly as the `validate artifacts` sweep enumerates them: artifacts with a storage location are matched in declaration order with confined directory probes and confined file reads, filename matching strips the template prefix then suffix requiring a nonempty artifact id, and a location binding `{proposal-id}`, an unenumerable template, an escaping or unlistable directory, a non-regular or symlinked match, and a file matched by multiple bindings each yield one fail-closed error entry rather than a silent omission. Primary-unit identity SHALL be owned by the content interpretation: a federated interpretation registry declares each interpretation's primary unit and its unit name (today seeded with `delta-specification` → requirements), and kinds whose interpretation declares no primary units SHALL report `units` null and `unit_name` null. For kinds whose interpretation declares primary units, the count SHALL be computed through the selected storage format: an artifact binding no storage profile counts through the native in-process format's opt-in primary-unit counting capability (for the native Markdown format, its target units under repeated `## Requirements` containers, contributing all their blocks as before), and an artifact selecting a storage profile SHALL bind its parser exactly as merge planning does (registered driver, user-global trust grant, resolved arguments) and count the units its bound format parses. Binding SHALL be resolved per kind before counting that kind (the census exception to whole-operation preflight scoped in the execution-path requirement: a successfully bound kind may launch and count before another kind's binding fails); a binding that cannot be resolved or launched counts under the failure rules below, and nothing is launched for a kind whose binding preflight refuses. A parser launched for counting is a trusted executable, not a filesystem sandbox; the survey's own writes remain none and no promise is made about a bound parser's own effects beyond its protocol input. Successful document rows retain their unit counts even when a sibling error entry makes the kind total null. A zero from a counter or parser is census behaviour after a permitted confined read; it SHALL NOT absorb unreadable-input, confinement, binding, or parse errors, which remain error entries. Survey counting SHALL compose the registry declaration with the selected format and SHALL NOT hardcode interpretation names or unit names itself; several interpretations sharing one storage format may name their primary units differently. Kinds whose interpretation declares no primary units SHALL NOT bind, parse, or validate for counting: a confined readable document is a successful presence row regardless of any storage profile or contract validator it binds, and no validator is ever launched for inventory counting. Inventory rows are a census, not a validation outcome: a differential Markdown document with a missing or empty requirements container reports `units` 0 as a successful row, units are counted exactly as the selected format returns them whether or not they satisfy scenario or grammar rules, and a non-unit-bearing document with no authored content is likewise a successful presence row counted as a document; only documents that cannot be read as UTF-8, cannot be inspected under confinement, whose kind's parser cannot be bound, or whose bound format rejects the document are error rows. Validation outcomes remain the `validate artifacts` sweep applied over the same enumeration, unchanged. Inventory entries SHALL carry `class_id`, `artifact_id` (the filename stem, null on enumeration errors), repository-relative `path`, `units`, `unit_name` (the interpretation's declared unit name, null when the interpretation declares none or on error entries), and `error` (null on success), and SHALL be ordered by artifact declaration order, within a unit-bearing kind by unit count descending then path ascending, within other kinds by path ascending, with error entries after successful entries within their kind by path ascending. The structured `artifact_kinds` list SHALL carry one entry per located artifact binding in declaration order with `class_id`, `documents` (error-free count), `units`, and `unit_name`, including zero counts for kinds with no documents: for unit-bearing kinds, `units` is the summed count when the kind's binding succeeded and every matched document counted (0 when no document matched and the binding succeeded), and null when the binding failed or any matched document is an error entry, while `unit_name` remains the declared name; for other kinds both are null.
+The inventory SHALL enumerate artifacts from the configured structure exactly as the `validate artifacts` sweep enumerates them: artifacts with a storage location are matched in declaration order with confined directory probes and confined file reads, filename matching strips the template prefix then suffix requiring a nonempty artifact id, and a location binding `{proposal-id}`, an unenumerable template, an escaping or unlistable directory, a non-regular or symlinked match, and a file matched by multiple bindings each yield one fail-closed error entry rather than a silent omission. Primary-unit identity SHALL be owned by the content interpretation: a federated interpretation registry declares each interpretation's primary unit and its unit name (today seeded with `openspec-specification` → requirements and `openspec-design` → sections), and kinds whose interpretation declares no primary units SHALL report `units` null and `unit_name` null. For kinds whose interpretation declares primary units, the count SHALL be computed through the selected storage format: an artifact binding no storage profile counts through the native in-process format's opt-in primary-unit counting capability (for the native Markdown formats, their target units under repeated `## Requirements` containers contributing all their blocks as before, or their H2 sections for designs), and an artifact selecting a storage profile SHALL bind its parser exactly as merge planning does (registered driver, user-global trust grant, resolved arguments) and count the units its bound format parses. Binding SHALL be resolved per kind before counting that kind (the census exception to whole-operation preflight scoped in the execution-path requirement: a successfully bound kind may launch and count before another kind's binding fails); a binding that cannot be resolved or launched counts under the failure rules below, and nothing is launched for a kind whose binding preflight refuses. A parser launched for counting is a trusted executable, not a filesystem sandbox; the survey's own writes remain none and no promise is made about a bound parser's own effects beyond its protocol input. Successful document rows retain their unit counts even when a sibling error entry makes the kind total null. A zero from a counter or parser is census behaviour after a permitted confined read; it SHALL NOT absorb unreadable-input, confinement, binding, or parse errors, which remain error entries. Survey counting SHALL compose the registry declaration with the selected format and SHALL NOT hardcode interpretation names or unit names itself; several interpretations sharing one storage format may name their primary units differently. Kinds whose interpretation declares no primary units SHALL NOT bind, parse, or validate for counting: a confined readable document is a successful presence row regardless of any storage profile or contract validator it binds, and no validator is ever launched for inventory counting. Inventory rows are a census, not a validation outcome: a differential Markdown document with a missing or empty requirements container (or a design document with no H2 sections) reports `units` 0 as a successful row, units are counted exactly as the selected format returns them whether or not they satisfy scenario or grammar rules, and a non-unit-bearing document with no authored content is likewise a successful presence row counted as a document; only documents that cannot be read as UTF-8, cannot be inspected under confinement, whose kind's parser cannot be bound, or whose bound format rejects the document are error rows. Validation outcomes remain the `validate artifacts` sweep applied over the same enumeration, unchanged. Inventory entries SHALL carry `class_id`, `artifact_id` (the filename stem, null on enumeration errors), repository-relative `path`, `units`, `unit_name` (the interpretation's declared unit name, null when the interpretation declares none or on error entries), and `error` (null on success), and SHALL be ordered by artifact declaration order, within a unit-bearing kind by unit count descending then path ascending, within other kinds by path ascending, with error entries after successful entries within their kind by path ascending. The structured `artifact_kinds` list SHALL carry one entry per located artifact binding in declaration order with `class_id`, `documents` (error-free count), `units`, and `unit_name`, including zero counts for kinds with no documents: for unit-bearing kinds, `units` is the summed count when the kind's binding succeeded and every matched document counted (0 when no document matched and the binding succeeded), and null when the binding failed or any matched document is an error entry, while `unit_name` remains the declared name; for other kinds both are null.
 
 #### Scenario: Inventory counts primary units in deterministic order
 - **WHEN** specifications of nine and three primary units and one design document are present
 - **THEN** the specifications group lists the nine-unit document first, each followed by its repository-relative path
-- **AND** the design entry carries no unit count, and `artifact_kinds` reports the summed specification unit total
+- **AND** the design entry carries its section count, and `artifact_kinds` reports the summed specification unit total and the design section total
 
 #### Scenario: Missing containers and malformed-but-countable blocks are census rows
 - **WHEN** one specification has no requirements container, one has an empty container, one has a requirement block with no scenario, and one design document has no authored content
-- **THEN** all four appear as successful inventory rows, the first three with unit counts 0, 0, and 1, and the design counted as a document with null units
+- **THEN** all four appear as successful inventory rows, the first three with unit counts 0, 0, and 1, and the design with a section count of 0
 - **AND** none is excluded from the counts, while `validate artifacts` continues to report its own invalid outcomes for the same files
 
 #### Scenario: Unreadable and external documents are error entries excluded from counts
@@ -731,9 +744,9 @@ The inventory SHALL enumerate artifacts from the configured structure exactly as
 - **THEN** the unreadable and unbound documents appear as inventory error entries with their paths and reasons and contribute nothing to document or unit counts, while the bound external document's row retains its counted units, the kind's document count includes successful rows only, and the kind's unit total is null because the census is incomplete
 - **AND** the survey still succeeds and nothing is launched for the unbound parser
 
-#### Scenario: Validator-bound presence documents are census rows
+#### Scenario: Validator-bound design documents count sections without launching validators
 - **WHEN** a design document binds a contract with an external validator and is readable under confinement
-- **THEN** it appears as a successful presence row with null units
+- **THEN** it appears as a successful row counted by its sections
 - **AND** no validator is launched for the inventory
 
 #### Scenario: Mixed kind keeps successful rows under a null total
