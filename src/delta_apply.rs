@@ -183,6 +183,31 @@ pub fn plan_delta_merge_with_plan(
     title_fallback: &str,
     overwrite_collisions: bool,
 ) -> Result<AppliedDoc, ApplyFailure> {
+    // Section grammar documents apply through the section
+    // recomposition path only when both sides bind the native
+    // section format. Exactly one native-section side is an
+    // unsupported combination (external raw encodings are never
+    // blindly unshifted, and external targets are never
+    // recomposed as native Markdown): refuse before any target
+    // parse or write. Both-external pairings keep the generic
+    // path, where each driver owns its side's convention.
+    let delta_section = format.format_name() == "markdown-sections";
+    let target_section = target_format.format_name() == "markdown-sections";
+    if delta_section ^ target_section {
+        return Err(ApplyFailure::dangling(
+            "mixed section/native storage bindings are unsupported; bind matching grammars on both sides"
+                .to_string(),
+        ));
+    }
+    if delta_section && target_section {
+        return crate::section_apply::apply_section_delta(
+            delta_content,
+            delta,
+            target_body,
+            title_fallback,
+            overwrite_collisions,
+        );
+    }
     let added_names: Vec<String> =
         delta.added.iter().map(|req| req.name.clone()).collect();
     if target_body.is_none()

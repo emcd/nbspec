@@ -13,7 +13,7 @@ use crate::structure_layout::contract_for;
 use crate::structures::resolve_structure;
 use crate::validation::{
     BulkItemResult, BulkValidationFailure, ValidationFailure, validate_change,
-    validate_target_document,
+    validate_section_target_document, validate_target_document,
 };
 
 use super::context::{
@@ -24,7 +24,7 @@ use super::{OperationError, OperationOutcome, OperationResult};
 /// Validates a change against the OpenSpec grammar and its structure.
 ///
 /// Checks structure-required artifacts for authored content and
-/// delta-specification documents for grammar conformance, natively —
+/// openspec-specification documents for grammar conformance, natively —
 /// no external binary. A valid change yields a single summary line
 /// and process success; an invalid change yields
 /// [`ValidationFailure`] (wrapped), whose display lists one
@@ -686,9 +686,25 @@ fn validate_one_artifact(
             ));
         },
     };
-    if contract.interpretation == "delta-specification" {
+    if contract.interpretation
+        == crate::interpretations::SPECIFICATION_INTERPRETATION
+    {
         let diagnostics =
             validate_target_document(&content, &artifact.class_id, rel);
+        if diagnostics.is_empty() {
+            BulkItemResult::valid("artifact", rel)
+        } else {
+            BulkItemResult::invalid("artifact", rel, diagnostics)
+        }
+    } else if contract.interpretation
+        == crate::interpretations::DESIGN_INTERPRETATION
+    {
+        let diagnostics = validate_section_target_document(
+            &content,
+            &artifact.class_id,
+            rel,
+            &contract.arguments.require,
+        );
         if diagnostics.is_empty() {
             BulkItemResult::valid("artifact", rel)
         } else {

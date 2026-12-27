@@ -136,7 +136,7 @@ fn populated_survey_reports_counts_inventory_and_completed() {
     assert!(text.contains("## artifacts"), "{text}");
     assert!(
         text.contains(
-            "2 specifications (3 requirements), 1 designs, 0 decisions"
+            "2 specifications (3 requirements), 1 designs (0 sections), 0 decisions"
         ),
         "{text}"
     );
@@ -489,7 +489,7 @@ fn inventory_census_counts_missing_containers_and_malformed_blocks() {
     );
     assert!(text.contains("▪ no-container — 0 requirements"), "{text}");
     assert!(
-        text.contains("▪ empty — documentation/designs/empty.md"),
+        text.contains("▪ empty — 0 sections — documentation/designs/empty.md"),
         "{text}"
     );
     assert!(
@@ -541,11 +541,11 @@ version = 1
 
 [[contracts]]
 id = \"spec-contract\"
-interpretation = \"delta-specification\"
+interpretation = \"openspec-specification\"
 
 [[contracts]]
 id = \"design-contract\"
-interpretation = \"design-note\"
+interpretation = \"openspec-design\"
 validator = \"vet\"
 
 [[storage-profiles]]
@@ -639,7 +639,8 @@ contract = \"design-contract\"
         .iter()
         .find(|entry| entry["path"] == "documentation/designs/note.md")
         .expect("note.md entry");
-    assert_eq!(design_entry["units"], serde_json::Value::Null);
+    assert_eq!(design_entry["units"], 0);
+    assert_eq!(design_entry["unit_name"], "section");
     assert_eq!(design_entry["error"], serde_json::Value::Null);
 }
 

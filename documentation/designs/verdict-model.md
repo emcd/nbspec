@@ -1,4 +1,4 @@
-<!-- nbspec: change=add-review-verb notebook=nbspec note=proposals/add-review-verb/designs/verdict-model.md hash=sha256:65b56ed511a4cc4d30f3df8fc77a079eb2b19ae7e57a51fd3d825dc4f2b0186c -->
+<!-- nbspec: change=add-review-verb notebook=nbspec note=proposals/add-review-verb/designs/verdict-model.md hash=sha256:9745fdc25de0a72f807b5382c11aed8d049bf25d6d78cf805cddb20a24e7673c -->
 # verdict-model
 
 ## Context
@@ -9,6 +9,11 @@ Owner on 2026-07-05; this design records them with rationale, plus the storage
 and integration decisions. Decision 3 was revised 2026-07-11 after Notebook
 MCP Owner's scoped storage review (nb 7.24.0, source-verified against
 `/usr/local/bin/nb:15364-15457`).
+
+## Decisions
+
+The binding invariants and storage/integration decisions follow
+as numbered sections.
 
 ## Decision 1 — Verdicts bind (gate, aggregate content hash)
 

@@ -223,10 +223,10 @@ The system SHALL gamma.
 - **THEN** gamma
 ";
     let document = RenderedDocument {
-        artifact_id: "designs".to_string(),
-        tree_path: "designs/gamma.md".to_string(),
-        target_path: Some("documentation/designs/gamma.md".to_string()),
-        source_note: "proposals/add-demo/designs/gamma.md".to_string(),
+        artifact_id: "decisions".to_string(),
+        tree_path: "decisions/gamma.md".to_string(),
+        target_path: Some("documentation/decisions/gamma.md".to_string()),
+        source_note: "proposals/add-demo/decisions/gamma.md".to_string(),
         content: content.to_string(),
     };
     let report = merge_documents(
@@ -242,7 +242,7 @@ The system SHALL gamma.
     .unwrap();
     assert_eq!(report.written.len(), 1);
     let body =
-        std::fs::read_to_string(root.join("documentation/designs/gamma.md"))
+        std::fs::read_to_string(root.join("documentation/decisions/gamma.md"))
             .unwrap();
     assert!(body.contains("## ADDED Requirements"));
     std::fs::remove_dir_all(&root).unwrap();

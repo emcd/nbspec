@@ -24,6 +24,7 @@ mod operations;
 mod rendering;
 mod retirement;
 mod reviews;
+mod section_grammar;
 mod strict_merge;
 mod structure_merge;
 mod structures;

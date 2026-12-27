@@ -163,8 +163,8 @@ async fn mcp_survey_tool_reports_structured_and_refuses_unknown_args() {
         .iter()
         .find(|kind| kind["class_id"] == "designs")
         .expect("designs kind");
-    assert_eq!(designs["units"], serde_json::Value::Null);
-    assert_eq!(designs["unit_name"], serde_json::Value::Null);
+    assert_eq!(designs["units"], 0);
+    assert_eq!(designs["unit_name"], "section");
     assert_eq!(by_id("add-alpha")["valid"], true);
     // Missing work keeps percent: 0 alongside the missing flag.
     assert_eq!(
@@ -364,7 +364,7 @@ version = 1
 
 [[contracts]]
 id = \"spec-contract\"
-interpretation = \"delta-specification\"
+interpretation = \"openspec-specification\"
 
 [[contracts]]
 id = \"plain-contract\"

@@ -4,7 +4,7 @@ use serde_json::{Map, Value, json};
 use crate::changes::{change_folder, validate_change_id};
 use crate::delta_apply::check_delta_coherence_with;
 use crate::extension::{ExtensionFormat, ParserExtension};
-use crate::format::{MarkdownFormat, StorageFormat};
+use crate::format::StorageFormat;
 use crate::interpretations::primary_unit_descriptor;
 use crate::merge_targets::target_status_with_structure;
 use crate::rendering::{RenderedDocument, render_documents};
@@ -386,6 +386,7 @@ fn render_work_report(summary: &WorkSummary) -> String {
 /// its delta-side storage selection, resolved before any launch.
 struct PendingDifference<'a> {
     document: &'a RenderedDocument,
+    interpretation: String,
     driver: Option<String>,
     arguments: std::collections::HashMap<String, String>,
     parser: Option<ParserExtension>,
@@ -474,7 +475,7 @@ pub async fn display_differences(
     };
     let mut pending: Vec<PendingDifference<'_>> = Vec::new();
     for rendered in selected {
-        let (_, part, _) =
+        let (_, part, contract) =
             resolve_doc_binding(&context.structure, &rendered.artifact_id)
                 .map_err(|error| {
                     difference_refusal(
@@ -493,6 +494,7 @@ pub async fn display_differences(
             )?;
         pending.push(PendingDifference {
             document: rendered,
+            interpretation: contract.interpretation.clone(),
             driver,
             arguments,
             parser: None,
@@ -522,11 +524,22 @@ pub async fn display_differences(
             )
             .map_err(|reason| difference_refusal(item.document, &reason))?;
         }
-        let native = MarkdownFormat;
+        let native = crate::format::native_format_for_interpretation(
+            &item.interpretation,
+        );
+        if item.parser.is_none() && native.is_none() {
+            return Err(difference_refusal(
+                item.document,
+                &format!(
+                    "no shipped grammar for interpretation {:?}",
+                    item.interpretation
+                ),
+            ));
+        }
         let extension = item.parser.as_ref().map(ExtensionFormat::new);
         let format: &dyn StorageFormat = match &extension {
             Some(bound) => bound,
-            None => &native,
+            None => native.as_deref().expect("checked above"),
         };
         check_delta_coherence_with(format, &item.document.content).map_err(
             |failure| difference_refusal(item.document, &failure.message()),
@@ -536,11 +549,13 @@ pub async fn display_differences(
     // and compose entries in rendered document order.
     let mut entries: Vec<Value> = Vec::new();
     for item in &pending {
-        let native = MarkdownFormat;
+        let native = crate::format::native_format_for_interpretation(
+            &item.interpretation,
+        );
         let extension = item.parser.as_ref().map(ExtensionFormat::new);
         let format: &dyn StorageFormat = match &extension {
             Some(bound) => bound,
-            None => &native,
+            None => native.as_deref().expect("checked in phase one"),
         };
         let plan =
             format

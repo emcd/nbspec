@@ -113,10 +113,11 @@ fn default_structure_marks_specifications_differential_mode() {
         .iter()
         .find(|part| part.class_id == "designs")
         .unwrap();
-    assert_eq!(design.mode, PartMode::Integral);
-    // New specifications are differential ADDED deltas against absent
-    // targets; there is no whole-specification route. Plain notes in
-    // specifications/ are authoring errors, not whole-writes.
+    assert_eq!(design.mode, PartMode::Differential);
+    // New specifications and designs are differential ADDED deltas
+    // against absent targets; there is no whole-document route for
+    // either. Plain notes in specifications/ or designs/ are
+    // authoring errors, not whole-writes.
 }
 
 #[test]

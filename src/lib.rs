@@ -28,6 +28,8 @@ pub mod provenance;
 pub mod rendering;
 pub mod retirement;
 pub mod reviews;
+pub mod section_apply;
+pub mod section_grammar;
 pub mod span_edits;
 pub mod structure_binding;
 pub mod structure_layout;

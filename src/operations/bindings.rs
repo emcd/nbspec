@@ -174,6 +174,9 @@ pub(crate) enum KindBinding {
         descriptor: crate::interpretations::PrimaryUnitDescriptor,
         /// Bound parser when the artifact selects a driver.
         parser: Option<ParserExtension>,
+        /// Native counting uses the section grammar (designs)
+        /// instead of the requirement grammar.
+        section_grammar: bool,
     },
     /// The kind's parser could not be bound; the message names
     /// the binding failure for each matched document.
@@ -229,10 +232,14 @@ pub(crate) fn kind_bindings(
     )> = None;
     let mut registry_error: Option<String> = None;
     for artifact in &structure.artifacts {
-        let descriptor =
-            contract_for(structure, &artifact.contract).and_then(|contract| {
-                primary_unit_descriptor(&contract.interpretation)
-            });
+        let contract = contract_for(structure, &artifact.contract);
+        let descriptor = contract.and_then(|contract| {
+            primary_unit_descriptor(&contract.interpretation)
+        });
+        let section_grammar = contract.is_some_and(|contract| {
+            contract.interpretation
+                == crate::interpretations::DESIGN_INTERPRETATION
+        });
         let Some(descriptor) = descriptor else {
             bindings.push(KindBinding::Presence);
             continue;
@@ -256,6 +263,7 @@ pub(crate) fn kind_bindings(
             bindings.push(KindBinding::Countable {
                 descriptor,
                 parser: None,
+                section_grammar,
             });
             continue;
         };
@@ -283,9 +291,11 @@ pub(crate) fn kind_bindings(
             &arguments,
             &artifact.class_id,
         ) {
-            Ok(parser) => {
-                bindings.push(KindBinding::Countable { descriptor, parser })
-            },
+            Ok(parser) => bindings.push(KindBinding::Countable {
+                descriptor,
+                parser,
+                section_grammar,
+            }),
             Err(message) => bindings.push(KindBinding::Failed {
                 descriptor,
                 message,
@@ -307,8 +317,17 @@ pub(crate) fn count_kind_units(
     match binding {
         KindBinding::Presence => Ok(None),
         KindBinding::Failed { message, .. } => Err(message.clone()),
-        KindBinding::Countable { parser: None, .. } => {
-            Ok(MarkdownFormat.primary_unit_count(content))
+        KindBinding::Countable {
+            parser: None,
+            section_grammar,
+            ..
+        } => {
+            if *section_grammar {
+                Ok(crate::format::MarkdownSectionFormat
+                    .primary_unit_count(content))
+            } else {
+                Ok(MarkdownFormat.primary_unit_count(content))
+            }
         },
         KindBinding::Countable {
             parser: Some(parser),

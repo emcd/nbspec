@@ -7,7 +7,7 @@ use crate::delta_apply::{
     check_delta_coherence_with, plan_delta_merge_with_plan,
 };
 use crate::extension::{ExtensionFormat, ParserExtension};
-use crate::format::{MarkdownFormat, StorageFormat};
+use crate::format::StorageFormat;
 use crate::interchange::export::render_tasks_md;
 use crate::merge_plan::delta_addresses;
 use crate::merge_targets::{TargetRead, read_target_body};
@@ -152,6 +152,11 @@ fn applied_preview_bodies(
         {
             return Err(refused(conflict));
         }
+        let interpretation = crate::structure_layout::contract_for(
+            &context.structure,
+            &artifact.contract,
+        )
+        .map_or("", |contract| contract.interpretation.as_str());
         let mut bind_side =
             |driver: &Option<String>,
              arguments: &std::collections::HashMap<String, String>|
@@ -173,19 +178,30 @@ fn applied_preview_bodies(
             };
         let parser_delta = bind_side(&part_driver, &part_arguments)?;
         let parser_target = bind_side(&artifact_driver, &artifact_arguments)?;
-        let native = MarkdownFormat;
+        if interpretation == crate::interpretations::DESIGN_INTERPRETATION
+            && parser_delta.is_some() ^ parser_target.is_some()
+        {
+            return Err(refused(format!(
+                "unsupported storage combination for {target_path}: external parser on exactly one side; bind matching grammars on both sides"
+            )));
+        }
+        let native =
+            crate::format::native_format_for_interpretation(interpretation);
+        if native.is_none()
+            && (parser_delta.is_none() || parser_target.is_none())
+        {
+            return Err(refused(format!(
+                "no shipped grammar for interpretation {interpretation:?}; select a storage driver or rename the contract interpretation"
+            )));
+        }
         let extension = parser_delta.as_ref().map(ExtensionFormat::new);
         let format: &dyn StorageFormat = match &extension {
             Some(bound) => bound,
-            None => &native,
+            None => native.as_deref().expect("checked above"),
         };
         check_delta_coherence_with(format, &document.content)
             .map_err(|failure| refused(failure.message()))?;
-        if parser_delta.is_none()
-            && let Some(message) =
-                MarkdownFormat::differential_declaration_diagnostic(
-                    &document.content,
-                )
+        if let Some(message) = format.declaration_diagnostic(&document.content)
         {
             return Err(refused(message));
         }
@@ -205,19 +221,31 @@ fn applied_preview_bodies(
             path: target_path.to_string(),
             reason,
         };
-        let native_delta = MarkdownFormat;
+        let (_, _, contract) =
+            resolve_doc_binding(&context.structure, &document.artifact_id)
+                .map_err(|error| refused(error.to_string()))?;
+        let native = crate::format::native_format_for_interpretation(
+            &contract.interpretation,
+        );
+        if native.is_none()
+            && (item.parser_delta.is_none() || item.parser_target.is_none())
+        {
+            return Err(refused(format!(
+                "no shipped grammar for interpretation {:?}; select a storage driver or rename the contract interpretation",
+                contract.interpretation
+            )));
+        }
         let extension_delta =
             item.parser_delta.as_ref().map(ExtensionFormat::new);
         let delta_format: &dyn StorageFormat = match &extension_delta {
             Some(bound) => bound,
-            None => &native_delta,
+            None => native.as_deref().expect("checked above"),
         };
-        let native_target = MarkdownFormat;
         let extension_target =
             item.parser_target.as_ref().map(ExtensionFormat::new);
         let target_format: &dyn StorageFormat = match &extension_target {
             Some(bound) => bound,
-            None => &native_target,
+            None => native.as_deref().expect("checked above"),
         };
         let plan =
             delta_format
@@ -236,9 +264,6 @@ fn applied_preview_bodies(
             applied.insert(document.tree_path.clone(), None);
             continue;
         }
-        let (_, _, contract) =
-            resolve_doc_binding(&context.structure, &document.artifact_id)
-                .map_err(|error| refused(error.to_string()))?;
         for address in delta_addresses(&plan) {
             check_address_against_contract(contract, &address)
                 .map_err(|error| refused(error.to_string()))?;
@@ -264,16 +289,14 @@ fn applied_preview_bodies(
         // interpreting operations against a delta-operation
         // container would twin or silently drop blocks the
         // normalized reader cannot see.
-        if target_format.format_name() == "markdown"
-            && let Some(body) = target_body.as_deref()
-            && let Some(container) =
-                crate::grammar::structural_delta_container(body)
-        {
-            return Err(refused(format!(
-                "unsupported target shape: native target carries \
-                 structural delta-operation container `## {container}` \
-                 instead of `## Requirements`"
-            )));
+        let unsupported = target_body.as_deref().and_then(|body| {
+            crate::section_grammar::unsupported_shape_message(
+                target_format.format_name(),
+                body,
+            )
+        });
+        if let Some(shape) = unsupported {
+            return Err(refused(format!("unsupported target shape: {shape}")));
         }
         let fallback = target_path
             .rsplit('/')

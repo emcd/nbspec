@@ -16,6 +16,25 @@
 //!
 //! [`StorageFormat::primary_unit_count`]: crate::format::StorageFormat::primary_unit_count
 
+/// The shipped specification grammar occupant: OpenSpec
+/// requirement blocks with lightweight Gherkin-style scenarios.
+pub const SPECIFICATION_INTERPRETATION: &str = "openspec-specification";
+
+/// The shipped design grammar occupant: H2-section documents
+/// applied differentially.
+pub const DESIGN_INTERPRETATION: &str = "openspec-design";
+
+/// Interpretation names retired by the openspec-* rename: they
+/// route to no shipped grammar (custom structures rename them).
+pub const RETIRED_INTERPRETATIONS: [&str; 2] =
+    ["delta-specification", "design-note"];
+
+/// Reports whether an interpretation name is a retired shipped
+/// name that must not route to any native grammar.
+pub fn is_retired_interpretation(name: &str) -> bool {
+    RETIRED_INTERPRETATIONS.contains(&name)
+}
+
 /// One interpretation's primary-unit declaration.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PrimaryUnitDescriptor {
@@ -33,8 +52,11 @@ pub fn primary_unit_descriptor(
     interpretation: &str,
 ) -> Option<PrimaryUnitDescriptor> {
     match interpretation {
-        "delta-specification" => Some(PrimaryUnitDescriptor {
+        SPECIFICATION_INTERPRETATION => Some(PrimaryUnitDescriptor {
             unit_name: "requirement",
+        }),
+        DESIGN_INTERPRETATION => Some(PrimaryUnitDescriptor {
+            unit_name: "section",
         }),
         _ => None,
     }

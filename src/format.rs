@@ -21,7 +21,7 @@ use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::extension::NamedFailure;
+use crate::extension::{ExtensionFailure, NamedFailure};
 use crate::grammar::{
     Rename, Requirement, TargetBlock, UnpairedSide, duplicate_section_kinds,
     find_unpaired_renames, fold_requirement_name, parse_delta_specification,
@@ -132,6 +132,13 @@ pub trait StorageFormat {
     /// Rejects incoherent deltas before any write. Returns the
     /// human-readable diagnostic on failure.
     fn check_delta_coherence(&self, content: &str) -> Result<(), String>;
+    /// Native declaration diagnostic for a differential document
+    /// carrying no operation declaration, when this format defines
+    /// declaration semantics. Third-party formats report through
+    /// parse results instead and keep the default `None`.
+    fn declaration_diagnostic(&self, _content: &str) -> Option<String> {
+        None
+    }
     /// Renders an in-place reheader for a renamed unit. Rename
     /// preserves the unit's slot; only the header line changes.
     /// `current_header` is the unit's existing header line: flat
@@ -245,11 +252,96 @@ impl StorageFormat for MarkdownFormat {
         }
     }
 
+    fn declaration_diagnostic(&self, content: &str) -> Option<String> {
+        Self::differential_declaration_diagnostic(content)
+    }
+
     fn structural_mask(&self, lines: &[&str]) -> Vec<bool> {
         crate::grammar::mask_fenced_lines(lines)
             .into_iter()
             .map(|masked| !masked)
             .collect()
+    }
+}
+
+/// The native Markdown section format: the `openspec-design`
+/// grammar whose units are H2 sections. Delta notes carry units
+/// as `####` blocks with nested headings shifted two levels
+/// deeper (see `section_grammar`).
+pub struct MarkdownSectionFormat;
+
+impl StorageFormat for MarkdownSectionFormat {
+    fn format_name(&self) -> &'static str {
+        "markdown-sections"
+    }
+
+    fn normalize_unit_name(&self, name: &str) -> String {
+        fold_requirement_name(name)
+    }
+
+    fn parse_target_units(
+        &self,
+        content: &str,
+    ) -> Result<Vec<TargetUnit>, NamedFailure> {
+        Ok(crate::section_grammar::parse_section_blocks(content))
+    }
+
+    fn primary_unit_count(&self, content: &str) -> Option<usize> {
+        Some(crate::section_grammar::section_count(content))
+    }
+
+    fn parse_delta(&self, content: &str) -> Result<DeltaPlan, NamedFailure> {
+        crate::section_grammar::parse_section_delta(content)
+            .map(|delta| delta.plan())
+            .map_err(|message| NamedFailure {
+                extension: "markdown-sections".to_string(),
+                failure: ExtensionFailure::Malformed(message),
+            })
+    }
+
+    fn check_delta_coherence(&self, content: &str) -> Result<(), String> {
+        crate::section_grammar::check_section_coherence(content)
+    }
+
+    fn declaration_diagnostic(&self, content: &str) -> Option<String> {
+        crate::section_grammar::section_declaration_diagnostic(content)
+    }
+
+    fn reheader_unit(&self, name: &str, _current_header: &str) -> String {
+        format!("## {name}")
+    }
+
+    fn supports_nested_units(&self) -> bool {
+        true
+    }
+
+    fn document_frame(&self, content: &str) -> DocumentFrame {
+        MarkdownFormat.document_frame(content)
+    }
+
+    fn structural_mask(&self, lines: &[&str]) -> Vec<bool> {
+        MarkdownFormat.structural_mask(lines)
+    }
+}
+
+/// Chooses the native in-process format for a document's content
+/// interpretation when no external driver is selected:
+/// `openspec-design` documents parse under the section grammar,
+/// everything else under the requirement grammar.
+pub fn native_format_for_interpretation(
+    interpretation: &str,
+) -> Option<Box<dyn StorageFormat>> {
+    match interpretation {
+        crate::interpretations::DESIGN_INTERPRETATION => {
+            Some(Box::new(MarkdownSectionFormat))
+        },
+        name if crate::interpretations::is_retired_interpretation(name) => {
+            None
+        },
+        // Custom interpretations over native Markdown storage keep
+        // the historical requirement-grammar routing; only the
+        // retired shipped names route nowhere.
+        _ => Some(Box::new(MarkdownFormat)),
     }
 }
 

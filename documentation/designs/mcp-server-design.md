@@ -1,5 +1,13 @@
-<!-- nbspec: change=add-mcp-surface notebook=nbspec note=proposals/add-mcp-surface/designs/mcp-server-design.md hash=sha256:82f82b63de80583ba0e05fde60686df61b21ce203e4bc867b3a1e12cd7ae8a95 -->
+<!-- nbspec: change=add-mcp-surface notebook=nbspec note=proposals/add-mcp-surface/designs/mcp-server-design.md hash=sha256:495490b04be5df05f8455973fb143159288eefb3c694788597f398deb0d0d157 -->
 # mcp-server-design
+
+## Context
+
+The MCP server launches as `nbspec serve mcp` on the existing
+`nbspec` binary; the sections that follow record the binary
+layout, notebook resolution sources, tool handler pattern,
+serialized dispatch, Windows host precondition, and structured
+diagnostics.
 
 ## Entry Point and Binary Layout
 
@@ -176,3 +184,10 @@ error at the protocol boundary, not deep inside operations.
   request-routing work that is out of scope here.
 - New operations beyond the five CLI verbs: `review` and
   `suggest` (from `ideas/1`) ship in later cycles.
+
+## Decisions
+
+Entry point and binary layout, notebook resolution sources,
+tool handler pattern, serialized dispatch, Windows host
+precondition, and structured diagnostics — see the sections
+above for each ruling and its rationale.

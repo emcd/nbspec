@@ -258,11 +258,8 @@ pub fn merge_documents_with_structure(
     } else {
         refusals.extend(stale);
     }
-    // Phase one — preflight: every binding resolves before the first
-    // launch. Binding, target-equality, parser, validator, and trust
-    // failures all refuse here with no writes and no launches. Parser
-    // selection comes only from structure bindings; native Markdown
-    // is the default when no binding names a driver.
+    // Phase one: every binding resolves before the first launch;
+    // all failures refuse here with no writes and no launches.
     let mut bound: Vec<BoundPlan<'_>> = Vec::new();
     for document in documents {
         let target_path = document.target_path.clone();
@@ -328,13 +325,8 @@ pub fn merge_documents_with_structure(
                 },
             }
         }
-        // Storage selection with independent effective arguments per
-        // side: the delta parses with the part side's configuration and
-        // the target reads with the artifact side's. Named profiles
-        // bundle a driver with its arguments; explicit values beat
-        // profile values within a side. Both sides naming different
-        // drivers refuses fail-closed: units cannot reconcile across
-        // drivers.
+        // Storage selection is per-side (independent arguments);
+        // both sides naming different drivers refuses fail-closed.
         let (artifact_driver, artifact_args) = match artifact {
             Some(artifact) => {
                 match crate::structure_binding::resolve_artifact_storage(
@@ -400,12 +392,20 @@ pub fn merge_documents_with_structure(
         ) else {
             continue;
         };
-        // Contract validator: only the bound validator may run, and
-        // only under the canonical user-global grant. A missing
-        // registration is a configuration error; a missing grant is a
-        // trust refusal. Structural-only contracts need neither. The
-        // effective invocation carries the contract's validator
-        // arguments as documented invocation arguments.
+        if contract.interpretation
+            == crate::interpretations::DESIGN_INTERPRETATION
+            && parser_delta.is_some() ^ parser_target.is_some()
+        {
+            refusals.push(Refusal {
+                target: target_label.to_string(),
+                reason: RefusalReason::UnresolvableBinding(format!(
+                    "unsupported storage combination for openspec-design document {target_label}: external parser on exactly one side; bind matching grammars on both sides"
+                )),
+            });
+            continue;
+        }
+        // Contract validator: only the bound validator may run,
+        // under the canonical grant; structural-only needs neither.
         let validator = match contract.validator.as_deref() {
             None => None,
             Some(name) => match extensions
@@ -452,18 +452,28 @@ pub fn merge_documents_with_structure(
                 },
             },
         };
-        // Coherence is launch-free for every driver (third-party
-        // formats delegate text checks to Markdown): authoring errors
-        // refuse here, before any extension in the whole run launches.
-        // Parsing may launch a selected parser, so it stays in phase
-        // two; binding, trust, registration, invocation-shape, and
-        // coherence failures all land before the first launch.
+        // Coherence is launch-free for every driver: authoring
+        // errors refuse here, before any extension launches.
         if part.mode == crate::structures::PartMode::Differential {
-            let native = MarkdownFormat;
+            let native = crate::format::native_format_for_interpretation(
+                &contract.interpretation,
+            );
+            if native.is_none()
+                && (parser_delta.is_none() || parser_target.is_none())
+            {
+                refusals.push(Refusal {
+                    target: target_label.to_string(),
+                    reason: RefusalReason::UnresolvableBinding(format!(
+                        "no shipped grammar for interpretation {:?};                          select a storage driver or rename the                          contract interpretation",
+                        contract.interpretation
+                    )),
+                });
+                continue;
+            }
             let extension = parser_delta.as_ref().map(ExtensionFormat::new);
             let format: &dyn StorageFormat = match &extension {
                 Some(bound) => bound,
-                None => &native,
+                None => native.as_deref().expect("checked above"),
             };
             if let Err(failure) =
                 crate::delta_apply::check_delta_coherence_with(
@@ -477,20 +487,10 @@ pub fn merge_documents_with_structure(
                 });
                 continue;
             }
-            // Native differentials declare operations with Markdown
-            // section headers (format semantics, not a mode probe):
-            // a note carrying no operation declaration is an
-            // authoring error and refuses. Third-party drivers
-            // define their own declaration semantics through
-            // parse_delta, so this launch-free Markdown probe
-            // applies to native documents only. Genuinely declared
-            // differentials with no effective operations stay on
-            // the warn-and-skip path in phase two.
-            if parser_delta.is_none()
-                && let Some(message) =
-                    MarkdownFormat::differential_declaration_diagnostic(
-                        &document.content,
-                    )
+            // Native declaration diagnostics are launch-free
+            // format probes (trait default: none for extensions).
+            if let Some(message) =
+                format.declaration_diagnostic(&document.content)
             {
                 refusals.push(Refusal {
                     target: target_label.to_string(),
@@ -512,26 +512,41 @@ pub fn merge_documents_with_structure(
     if !refusals.is_empty() {
         return Err(MergeError::Refused { refusals });
     }
-    // Phase two — plan and execute against the preflight bindings.
-    // Each side parses with its own effective invocation; the delta
-    // side drives planning while the artifact side reads the target.
+    // Phase two: plan and execute against preflight bindings.
     for bound in &bound {
         let document = bound.document;
-        // The planning parsers are the preflight-resolved effective
-        // invocations (registered commands plus resolved arguments) or
-        // native Markdown; nothing here re-resolves or launches.
-        let native = MarkdownFormat;
+        // Planning parsers are the preflight-resolved invocations.
+        let native = crate::format::native_format_for_interpretation(
+            &bound.contract.interpretation,
+        );
+        if bound.mode == crate::structures::PartMode::Differential
+            && native.is_none()
+            && (bound.parser_delta.is_none() || bound.parser_target.is_none())
+        {
+            refusals.push(Refusal {
+                target: bound
+                    .target_path
+                    .clone()
+                    .unwrap_or_else(|| document.tree_path.clone()),
+                reason: RefusalReason::UnresolvableBinding(format!(
+                    "no shipped grammar for interpretation {:?}; select a storage driver or rename the contract interpretation",
+                    bound.contract.interpretation
+                )),
+            });
+            continue;
+        }
+        let fallback = MarkdownFormat;
         let extension_delta =
             bound.parser_delta.as_ref().map(ExtensionFormat::new);
         let format: &dyn StorageFormat = match &extension_delta {
             Some(bound) => bound,
-            None => &native,
+            None => native.as_deref().unwrap_or(&fallback),
         };
         let extension_target =
             bound.parser_target.as_ref().map(ExtensionFormat::new);
         let target_format: &dyn StorageFormat = match &extension_target {
             Some(bound) => bound,
-            None => &native,
+            None => native.as_deref().unwrap_or(&fallback),
         };
         let Some(target_path) = bound.target_path.as_deref() else {
             // Archive-only documents never write, but a bound
@@ -566,11 +581,8 @@ pub fn merge_documents_with_structure(
             });
             continue;
         }
-        // Declared mode alone governs: differential documents always
-        // parse through the bound driver — coherence, parsing, and
-        // address validation run with no content sniffing. A declared
-        // whole part carrying delta-shaped prose is carried as content,
-        // never parsed for operations.
+        // Declared mode alone governs (no content sniffing): a
+        // whole part carrying delta-shaped prose stays content.
         let surgical = bound.mode == crate::structures::PartMode::Differential;
         let mut parsed: Option<DeltaPlan> = None;
         if surgical {
@@ -594,11 +606,8 @@ pub fn merge_documents_with_structure(
             // native differentials, but a second gate here keeps
             // direct planning paths consistent. Third-party
             // emptiness stays on the warn-and-skip path below.
-            if bound.parser_delta.is_none()
-                && let Some(message) =
-                    MarkdownFormat::differential_declaration_diagnostic(
-                        &document.content,
-                    )
+            if let Some(message) =
+                format.declaration_diagnostic(&document.content)
             {
                 refusals.push(Refusal {
                     target: target_path.to_string(),
@@ -742,35 +751,29 @@ pub fn merge_documents_with_structure(
             }
         }
         // Unsupported native target shape refuses before any
-        // operations are interpreted: a legacy delta-operation
-        // container makes the target's blocks invisible to the
-        // normalized reader, so ADDED would twin them and REMOVED
-        // would silently no-op. Detection is structural-heading
-        // only (fenced lookalikes are prose); declared-empty plans
-        // already skipped above and never reach this check.
-        if surgical
-            && target_format.format_name() == "markdown"
-            && let TargetRead::Body(content) = &target
-            && let Some(container) = crate::grammar::structural_delta_container(
-                crate::provenance::split_document(content).1,
-            )
-        {
+        // operations are interpreted; declared-empty plans
+        // already skipped above.
+        let unsupported_shape =
+            if surgical && let TargetRead::Body(content) = &target {
+                crate::section_grammar::unsupported_shape_message(
+                    target_format.format_name(),
+                    crate::provenance::split_document(content).1,
+                )
+            } else {
+                None
+            };
+        if let Some(shape) = unsupported_shape {
             refusals.push(Refusal {
                 target: target_path.to_string(),
                 reason: RefusalReason::UnsupportedTargetShape(format!(
-                    "native target carries structural delta-operation \
-                     container `## {container}` instead of \
-                     `## Requirements`"
+                    "unsupported target shape: {shape}"
                 )),
             });
             continue;
         }
         // Application planning only runs on state-clean (or
-        // force-overridden) targets. The collision overwrite derives
-        // from actually overridden drift — never the raw command
-        // flag — so force used for the review gate, a clean
-        // succession, or unmanaged adoption still refuses clean
-        // collisions; absences never resolve under any flag.
+        // force-overridden) targets; collision overwrite derives
+        // from actually overridden drift, never the raw flag.
         let overwrite_collisions = force
             && matches!(
                 state,
@@ -822,12 +825,9 @@ pub fn merge_documents_with_structure(
                 skipped: false,
             }
         };
-        // Filename rollout guard: a differential creation at the
-        // derived (kebab-normalized) target must not twin an
-        // existing underscore-stem counterpart carrying provenance
-        // from another change. Migration is an explicit git rename;
-        // merge never retargets silently. Skipped documents create
-        // nothing and never trip the guard.
+        // Filename rollout guard: a differential creation must not
+        // twin an underscore-stem counterpart carrying provenance;
+        // migration is an explicit git rename, never silent.
         if surgical
             && !planned.skipped
             && matches!(target, TargetRead::Absent)
@@ -847,6 +847,30 @@ pub fn merge_documents_with_structure(
             continue;
         }
         if !planned.skipped {
+            // Artifact-side validation before write (required
+            // sections on the merged whole; partials exempt).
+            if bound.parser_target.is_none()
+                && bound.contract.interpretation
+                    == crate::interpretations::DESIGN_INTERPRETATION
+            {
+                let diagnostics =
+                    crate::section_grammar::merged_output_diagnostics(
+                        &planned.new_body,
+                        &document.artifact_id,
+                        target_path,
+                        &bound.contract.arguments.require,
+                    );
+                if !diagnostics.is_empty() {
+                    refusals.push(Refusal {
+                        target: target_path.to_string(),
+                        reason: RefusalReason::ContractFindings {
+                            contract: bound.contract.id.clone(),
+                            diagnostics,
+                        },
+                    });
+                    continue;
+                }
+            }
             // Only the bound validator checks this output, with the
             // contract's severity. Structural-only contracts run no
             // extension and need no grant.

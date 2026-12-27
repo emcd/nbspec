@@ -159,7 +159,7 @@ arguments.require = [\"Why\"]
 
 [[contracts]]
 id = \"spec-contract\"
-interpretation = \"delta-specification\"
+interpretation = \"openspec-specification\"
 
 {extra_profiles}
 [[artifacts]]
@@ -591,11 +591,11 @@ arguments.require = [\"Why\"]
 
 [[contracts]]
 id = \"spec-contract\"
-interpretation = \"delta-specification\"
+interpretation = \"openspec-specification\"
 
 [[contracts]]
 id = \"spec2-contract\"
-interpretation = \"delta-specification\"
+interpretation = \"openspec-specification\"
 
 {extra_profiles}
 [[artifacts]]
@@ -903,7 +903,7 @@ version = 1
 
 [[contracts]]
 id = \"spec-contract\"
-interpretation = \"delta-specification\"
+interpretation = \"openspec-specification\"
 
 [[storage-profiles]]
 id = \"ext\"

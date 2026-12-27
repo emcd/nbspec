@@ -579,7 +579,7 @@ fn author_differences_change(fixture: &Fixture) {
         .unwrap();
     std::fs::write(
         dir.join("designs/note.md"),
-        "# note\n\n## ADDED Requirements\n\n### Requirement: Not A Delta\nThe system SHALL not appear.\n",
+        "# note\n\n## ADDED Sections\n\n#### Design Detail\n\nDesign body.\n",
     )
     .unwrap();
 }
@@ -592,7 +592,7 @@ fn cli_differences_lists_operations_per_document() {
     let listed = nbspec(&fixture, &["display", "differences", CHANGE_ID]);
     assert!(listed.status.success(), "{}", stderr_of(&listed));
     let output = stdout_of(&listed);
-    assert!(output.contains("(4)"), "{output}");
+    assert!(output.contains("(5)"), "{output}");
     assert!(
         output.contains(
             "## specifications/alpha.md -> \
@@ -609,8 +609,8 @@ fn cli_differences_lists_operations_per_document() {
     );
     assert!(output.contains("The system SHALL alpha."), "{output}");
     assert!(
-        !output.contains("Not A Delta"),
-        "integral parts never appear: {output}"
+        output.contains("- added: Design Detail"),
+        "design sections participate: {output}"
     );
 
     // Names-only lists operations and names without bodies.

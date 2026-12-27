@@ -334,11 +334,13 @@ The system SHALL authenticate users.
 }
 
 #[test]
-fn free_form_artifacts_face_no_grammar() {
+fn section_delta_designs_validate_clean() {
     let documents = vec![
         proposal_document(),
         specification_document("user-auth", VALID_SPECIFICATION),
-        design_document("# notes\n\nProse with no delta sections at all.\n"),
+        design_document(
+            "# notes\n\n## ADDED Sections\n\n#### Context\n\nProse.\n\n#### Decisions\n\nChosen.\n",
+        ),
     ];
     assert_eq!(validate(&documents), Vec::new());
 }

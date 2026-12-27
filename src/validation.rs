@@ -17,8 +17,8 @@ use crate::changes::{
     first_h1_title, h2_section_content, note_has_authored_content,
 };
 use crate::grammar::{
-    Requirement, has_exact_requirements_section, parse_delta_specification,
-    parse_requirements_container,
+    Requirement, fold_requirement_name, has_exact_requirements_section,
+    parse_delta_specification, parse_requirements_container,
 };
 use crate::rendering::RenderedDocument;
 use crate::structure_layout::{
@@ -336,7 +336,8 @@ pub fn validate_change(
         });
     }
     for document in documents {
-        let Some((_, part)) = artifact_pair(structure, &document.artifact_id)
+        let Some((artifact, part)) =
+            artifact_pair(structure, &document.artifact_id)
         else {
             continue;
         };
@@ -357,7 +358,20 @@ pub fn validate_change(
         if !authored {
             continue;
         }
-        validate_delta_document(document, &mut diagnostics);
+        let contract = contract_for(structure, &artifact.contract);
+        let interpretation =
+            contract.map_or("", |contract| contract.interpretation.as_str());
+        if interpretation == crate::interpretations::DESIGN_INTERPRETATION {
+            validate_section_delta_document(
+                document,
+                &mut diagnostics,
+                contract,
+            );
+        } else if !crate::interpretations::is_retired_interpretation(
+            interpretation,
+        ) {
+            validate_delta_document(document, &mut diagnostics);
+        }
     }
 
     // Structural checks: H1 heading presence and required sections.
@@ -386,6 +400,13 @@ pub fn validate_change(
                 "document has no H1 heading".to_string(),
             ));
         }
+        // Differential notes are held to their delta grammar, not
+        // whole-document section presence; required sections apply
+        // to authored integral documents here and to merged whole
+        // outputs at merge time.
+        if part.mode == PartMode::Differential {
+            continue;
+        }
         let required_sections = contract_for(structure, &artifact.contract)
             .map(|contract| contract.arguments.require.clone())
             .unwrap_or_default();
@@ -413,7 +434,7 @@ pub fn validate_change(
     diagnostics
 }
 
-/// Applies the delta-specification grammar rules to one document.
+/// Applies the openspec-specification grammar rules to one document.
 fn validate_delta_document(
     document: &RenderedDocument,
     diagnostics: &mut Vec<Diagnostic>,
@@ -557,7 +578,7 @@ fn document_diagnostic(
 }
 
 /// Validates one integral target document (a durable artifact)
-/// against the delta-specification target grammar: authored
+/// against the openspec-specification target grammar: authored
 /// content, the normalized `## Requirements` container (repeated
 /// containers follow standing target-parser semantics), and the
 /// per-requirement normative/scenario rules. `path` is the
@@ -646,6 +667,255 @@ pub fn validate_target_document(
                     ),
                 ));
             }
+        }
+    }
+    diagnostics
+}
+
+/// Applies the openspec-design section-delta grammar rules to
+/// one differential document: declaration presence, non-empty
+/// operation sections, duplicate unit titles, and reserved
+/// titles. Whole-document required sections never apply to
+/// partial deltas.
+fn validate_section_delta_document(
+    document: &RenderedDocument,
+    diagnostics: &mut Vec<Diagnostic>,
+    contract: Option<&crate::structures::ContractDecl>,
+) {
+    let delta =
+        match crate::section_grammar::parse_section_delta(&document.content) {
+            Ok(delta) => delta,
+            Err(message) => {
+                let detail = if message.contains("empty title") {
+                    "reserved-section-title"
+                } else if message.starts_with("stray heading") {
+                    "stray-heading"
+                } else {
+                    "incoherent-delta"
+                };
+                diagnostics.push(document_diagnostic(
+                    document,
+                    None,
+                    DiagnosticCode::InvalidContentInterpretation,
+                    detail,
+                    message,
+                ));
+                return;
+            },
+        };
+    let presence = delta.presence;
+    if !(presence.added
+        || presence.modified
+        || presence.removed
+        || presence.renamed)
+    {
+        diagnostics.push(document_diagnostic(
+            document,
+            None,
+            DiagnosticCode::InvalidContentInterpretation,
+            "no-delta-sections",
+            "no delta sections (ADDED, MODIFIED, REMOVED, or RENAMED Sections)"
+                .to_string(),
+        ));
+        return;
+    }
+    let empty_checks: [(bool, bool, &str); 4] = [
+        (
+            presence.added,
+            delta.added.is_empty(),
+            "ADDED Sections section declares no sections",
+        ),
+        (
+            presence.modified,
+            delta.modified.is_empty(),
+            "MODIFIED Sections section declares no sections",
+        ),
+        (
+            presence.removed,
+            delta.removed.is_empty(),
+            "REMOVED Sections section names no sections",
+        ),
+        (
+            presence.renamed,
+            delta.renamed.is_empty(),
+            "RENAMED Sections section contains no FROM:/TO: pairs",
+        ),
+    ];
+    for (present, empty, message) in empty_checks {
+        if present && empty {
+            diagnostics.push(document_diagnostic(
+                document,
+                None,
+                DiagnosticCode::InvalidContentInterpretation,
+                "empty-section",
+                message.to_string(),
+            ));
+        }
+    }
+    for (section_label, units) in
+        [("ADDED", &delta.added), ("MODIFIED", &delta.modified)]
+    {
+        let mut seen: HashSet<String> = HashSet::new();
+        for unit in units {
+            if !seen.insert(fold_requirement_name(&unit.name)) {
+                diagnostics.push(document_diagnostic(
+                    document,
+                    Some(unit.line),
+                    DiagnosticCode::InvalidContentInterpretation,
+                    "duplicate-section-title",
+                    format!(
+                        "duplicate section title in {section_label} Sections: {}",
+                        unit.name
+                    ),
+                ));
+            }
+            if crate::section_grammar::is_reserved_section_title(&unit.name) {
+                diagnostics.push(document_diagnostic(
+                    document,
+                    Some(unit.line),
+                    DiagnosticCode::InvalidContentInterpretation,
+                    "reserved-section-title",
+                    format!(
+                        "section title {:?} names a delta operation header",
+                        unit.name
+                    ),
+                ));
+            }
+        }
+    }
+    for rename in &delta.renamed {
+        if crate::section_grammar::is_reserved_section_title(&rename.to) {
+            diagnostics.push(document_diagnostic(
+                document,
+                None,
+                DiagnosticCode::InvalidContentInterpretation,
+                "reserved-section-title",
+                format!(
+                    "RENAMED TO section title {:?} names a delta \
+                     operation header",
+                    rename.to
+                ),
+            ));
+        }
+    }
+    // Plan coherence and contract addresses mirror merge-time
+    // checks so proposal validation catches what planning would
+    // refuse; incoherence is reported even when a duplicate was
+    // already diagnosed per-unit (messages are never filtered).
+    let plan = delta.plan();
+    if let Err(message) = crate::format::check_plan_coherence(&plan, &|name| {
+        fold_requirement_name(name)
+    }) {
+        diagnostics.push(document_diagnostic(
+            document,
+            None,
+            DiagnosticCode::InvalidContentInterpretation,
+            "incoherent-delta",
+            message,
+        ));
+    }
+    if let Some(contract) = contract {
+        for address in crate::merge_plan::delta_addresses(&plan) {
+            if let Err(error) =
+                crate::structure_binding::check_address_against_contract(
+                    contract, &address,
+                )
+            {
+                diagnostics.push(document_diagnostic(
+                    document,
+                    None,
+                    DiagnosticCode::InvalidContentInterpretation,
+                    "dangling-address",
+                    error.to_string(),
+                ));
+            }
+        }
+    }
+}
+
+/// Validates one integral target document (a durable design)
+/// against the openspec-design section target grammar: authored
+/// content, contract-required H2 sections present and non-empty,
+/// and no duplicate section titles. `path` is the
+/// repository-relative document path carried in diagnostics.
+pub fn validate_section_target_document(
+    content: &str,
+    artifact_id: &str,
+    path: &str,
+    required: &[String],
+) -> Vec<Diagnostic> {
+    let make =
+        |line: Option<usize>, detail: &str, message: String| Diagnostic {
+            note: path.to_string(),
+            artifact_id: artifact_id.to_string(),
+            line,
+            message,
+            code: DiagnosticCode::InvalidContentInterpretation,
+            detail: detail.to_string(),
+        };
+    let sections = crate::section_grammar::parse_section_blocks(content);
+    if sections.is_empty() && !note_has_authored_content(content) {
+        return vec![make(
+            None,
+            "empty-document",
+            "document has no authored content".to_string(),
+        )];
+    }
+    if first_h1_title(content).is_none() {
+        return vec![Diagnostic {
+            note: path.to_string(),
+            artifact_id: artifact_id.to_string(),
+            line: None,
+            message: "document has no H1 heading".to_string(),
+            code: DiagnosticCode::InvalidStorageFormat,
+            detail: "missing-h1-heading".to_string(),
+        }];
+    }
+    let mut diagnostics = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    for section in &sections {
+        if crate::section_grammar::is_reserved_section_title(&section.name) {
+            diagnostics.push(make(
+                Some(section.start_line),
+                "reserved-section-title",
+                format!(
+                    "section title {:?} names a delta operation header",
+                    section.name
+                ),
+            ));
+        }
+        if !seen.insert(fold_requirement_name(&section.name)) {
+            diagnostics.push(make(
+                Some(section.start_line),
+                "duplicate-section-title",
+                format!(
+                    "duplicate section title in document: {}",
+                    section.name
+                ),
+            ));
+        }
+    }
+    for name in required {
+        match sections.iter().find(|section| &section.name == name) {
+            None => diagnostics.push(make(
+                None,
+                "missing-required-section",
+                format!("missing required ## {name} section"),
+            )),
+            Some(section) => {
+                let body_empty = section
+                    .raw
+                    .lines()
+                    .skip(1)
+                    .all(|line| line.trim().is_empty());
+                if body_empty {
+                    diagnostics.push(make(
+                        Some(section.start_line),
+                        "empty-required-section",
+                        format!("required ## {name} section is empty"),
+                    ));
+                }
+            },
         }
     }
     diagnostics

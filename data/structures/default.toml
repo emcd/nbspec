@@ -16,13 +16,16 @@ require = ["Why", "What Changes"]
 
 [[contracts]]
 id = "spec-contract"
-interpretation = "delta-specification"
+interpretation = "openspec-specification"
 severity = "advisory"
 
 [[contracts]]
 id = "design-contract"
-interpretation = "design-note"
+interpretation = "openspec-design"
 severity = "advisory"
+
+[contracts.arguments]
+require = ["Context", "Decisions"]
 
 [[contracts]]
 id = "decision-contract"
@@ -96,12 +99,27 @@ contract = "design-contract"
 requires = ["summary"]
 description = "Technical design notes with implementation decisions"
 instruction = """
-Write design notes under the proposal's `designs/<name>` folder when
-the proposal is cross-cutting, introduces dependencies or new
-architectural patterns, or carries security, performance, or
-migration complexity.
+Write design notes as section deltas under the proposal's
+`designs/<name>` folder when the proposal is cross-cutting,
+introduces dependencies or new architectural patterns, or carries
+security, performance, or migration complexity. Designs are
+differential: a new design document is built from ADDED sections
+against an absent target, and a successor proposal edits an
+existing design document surgically instead of rewriting it whole.
 
-Sections:
+Delta form (use ## headers):
+- **ADDED Sections**: new sections of a design document
+- **MODIFIED Sections**: replacements for existing sections -
+  include the FULL updated section body
+- **REMOVED Sections**: sections being deleted
+- **RENAMED Sections**: section title changes only - FROM:/TO: format
+
+Units are `#### <section title>` blocks inside the operation
+sections. Nested headings inside a unit are written two levels
+deeper than in the target document (`###` subsections become
+`#####`, `####` become `######`); apply shifts them back.
+
+Standard sections (Context and Decisions are required):
 - **Context**: background, current state, constraints
 - **Goals / Non-Goals**: what the design achieves and excludes
 - **Decisions**: key technical choices with rationale and
@@ -177,7 +195,7 @@ location = "specifications/{artifact-id}.md"
 [[proposal-parts]]
 class-id = "designs"
 contract = "design-contract"
-mode = "integral"
+mode = "differential"
 template = "designs"
 omissible = true
 

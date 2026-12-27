@@ -158,7 +158,11 @@ fn artifacts_sweep_checks_durable_documents() {
         "{report}"
     );
     assert!(
-        report.contains("- artifact documentation/designs/empty.md: error"),
+        report.contains("- artifact documentation/designs/empty.md: invalid"),
+        "{report}"
+    );
+    assert!(
+        report.contains("document has no authored content"),
         "{report}"
     );
     assert!(
@@ -544,11 +548,11 @@ version = 1
 
 [[contracts]]
 id = \"spec-contract\"
-interpretation = \"delta-specification\"
+interpretation = \"openspec-specification\"
 
 [[contracts]]
 id = \"design-contract\"
-interpretation = \"design-note\"
+interpretation = \"openspec-design\"
 validator = \"vet\"
 
 [[storage-profiles]]

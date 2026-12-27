@@ -13,7 +13,7 @@ use crate::delta_apply::{
 use crate::extension::{
     ExtensionFailure, ExtensionRegistry, ParserExtension, ValidatorExtension,
 };
-use crate::format::{DeltaPlan, MarkdownFormat, StorageFormat};
+use crate::format::{DeltaPlan, StorageFormat};
 use crate::merge_refusals::{Refusal, RefusalReason};
 use crate::merge_targets::TargetRead;
 use crate::provenance;
@@ -62,14 +62,9 @@ pub(crate) fn plan_document_body_with_mode(
     // Shared native declaration gate: a native differential carrying
     // no operation declaration refuses here exactly as in merge
     // preflight, so previews and direct planning agree. Third-party
-    // drivers keep their own declaration semantics; only the native
-    // Markdown probe applies, keyed on the bound format.
-    if format.format_name() == "markdown"
-        && let Some(message) =
-            MarkdownFormat::differential_declaration_diagnostic(
-                &document.content,
-            )
-    {
+    // drivers keep their own declaration semantics (the trait
+    // default reports none); each native grammar reports its own.
+    if let Some(message) = format.declaration_diagnostic(&document.content) {
         return Err(RefusalReason::IncoherentDelta(message));
     }
     let target_body = match target {

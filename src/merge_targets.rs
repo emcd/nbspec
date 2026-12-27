@@ -7,7 +7,6 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::format::MarkdownFormat;
 use crate::merging::{
     MergeError, Refusal, RefusalReason, plan_document_body_with_mode,
 };
@@ -308,6 +307,23 @@ pub fn target_status_with_structure(
         ));
     }
     let surgical = mode == crate::structures::PartMode::Differential;
+    let interpretation = crate::structure_binding::resolve_doc_binding(
+        structure,
+        &document.artifact_id,
+    )
+    .map_or("", |(_, _, contract)| contract.interpretation.as_str())
+    .to_string();
+    let native =
+        crate::format::native_format_for_interpretation(&interpretation);
+    if surgical && native.is_none() {
+        return Ok(TargetStatus::Unmergeable(format!(
+            "no shipped grammar for interpretation {interpretation:?}; \
+             rename the contract interpretation or select a storage              driver"
+        )));
+    }
+    let native_fallback = crate::format::MarkdownFormat;
+    let format: &dyn crate::format::StorageFormat =
+        native.as_deref().unwrap_or(&native_fallback);
     let target = read_target_body(project_root, target_path)?;
     // Shared native declaration gate: a native differential carrying
     // no operation declaration previews as unmergeable with the same
@@ -315,10 +331,7 @@ pub fn target_status_with_structure(
     // above without launching; declared empty differentials keep
     // their warn-and-skip path downstream.
     if surgical
-        && let Some(message) =
-            MarkdownFormat::differential_declaration_diagnostic(
-                &document.content,
-            )
+        && let Some(message) = format.declaration_diagnostic(&document.content)
     {
         return Ok(TargetStatus::Unmergeable(message));
     }
@@ -326,8 +339,10 @@ pub fn target_status_with_structure(
     // surface even when the target itself would also refuse. Only
     // declared delta documents carrying delta sections validate.
     if surgical
-        && let Err(failure) =
-            crate::delta_apply::check_delta_coherence(&document.content)
+        && let Err(failure) = crate::delta_apply::check_delta_coherence_with(
+            format,
+            &document.content,
+        )
     {
         return Ok(TargetStatus::Unmergeable(failure.message()));
     }
@@ -341,7 +356,7 @@ pub fn target_status_with_structure(
                 target_path,
                 &target,
                 false,
-                &MarkdownFormat,
+                format,
                 mode,
             ) {
                 Ok(_) => Ok(TargetStatus::NotMerged),
@@ -365,7 +380,7 @@ pub fn target_status_with_structure(
                 target_path,
                 &target,
                 false,
-                &MarkdownFormat,
+                format,
                 mode,
             ) {
                 Ok(planned) => {

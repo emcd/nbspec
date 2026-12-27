@@ -74,11 +74,15 @@ fn gate_status_maps_evaluations_and_names_reviewers() {
 }
 
 #[test]
-fn interpretation_registry_declares_delta_specification_units_only() {
+fn interpretation_registry_declares_shipped_units_only() {
     use nbspec::interpretations::primary_unit_descriptor;
-    let descriptor = primary_unit_descriptor("delta-specification")
-        .expect("delta-specification declares primary units");
+    let descriptor = primary_unit_descriptor("openspec-specification")
+        .expect("openspec-specification declares primary units");
     assert_eq!(descriptor.unit_name, "requirement");
+    let sections = primary_unit_descriptor("openspec-design")
+        .expect("openspec-design declares primary units");
+    assert_eq!(sections.unit_name, "section");
+    assert_eq!(primary_unit_descriptor("delta-specification"), None);
     assert_eq!(primary_unit_descriptor("design-note"), None);
     assert_eq!(primary_unit_descriptor("decision-record"), None);
     assert_eq!(primary_unit_descriptor("summary"), None);

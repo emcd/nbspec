@@ -1,7 +1,7 @@
-<!-- nbspec: change=add-section-manifests notebook=nbspec note=proposals/add-section-manifests/designs/two_layer_vocabulary.md hash=sha256:d774961585f0f41bb79cd5bb178472e58a75e49c24281191b0c52bdfa718feaf -->
+<!-- nbspec: change=add-section-manifests notebook=nbspec note=proposals/add-section-manifests/designs/two_layer_vocabulary.md hash=sha256:7a7fcf1be68242e206b24713e97d4596bdf8d2caa2fc987c3a46baadf6b6a464 -->
 # Two-layer vocabulary
 
-## Why framework first, specifics later
+## Context
 
 The trait answers "how are bytes parsed". Configuration answers "what does a document mean, what may change it, where both sides live, who checks it". Specifics — which interpretations, which validators, which section lists, which templates — answer "what ships". Mixing the third question into the first two bakes product decisions into architecture: every new interpretation would then read as an architecture change. The framework must be reviewable, testable, and mergeable with no shipped occupant beyond what parity already requires.
 
@@ -9,6 +9,13 @@ The trait answers "how are bytes parsed". Configuration answers "what does a doc
 
 - Framework (this proposal): vocabulary, structures-as-binder, contracts as entities, placeholders, gate and refusal semantics, config boundary, trust layering, kebab-case, code rename.
 - Follow-up small proposals (design-heavy, minimal spec deltas each): individual content contracts and their validators, templates, the block-addressed verb surface, second-storage backends. Each adheres to the framework interfaces exactly as a third-party extension would.
+
+## Decisions
+
+Framework first, specifics later: the framework must be
+reviewable, testable, and mergeable with no shipped occupant
+beyond what parity already requires (see Context); specifics
+ship as follow-ups per What lives where.
 
 ## Alternatives considered
 

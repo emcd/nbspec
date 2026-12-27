@@ -30,3 +30,14 @@ operation declaration is an authoring error: `validate` reports it
 and `merge` refuses it (no target, no archive, no retirement). A
 declared differential with no effective operations still warns and
 skips without refusing.
+
+Designs are differential too, addressed by H2 section: a design
+note declares operations with `## ADDED` / `MODIFIED` / `REMOVED` /
+`RENAMED Sections`, and each unit is a `#### <section title>` block
+(re-headed to `##` on apply; nested headings inside a unit are
+written two levels deeper than in the target document and shifted
+back on apply). A new design document is built from its ADDED
+sections against an absent target, and a successor proposal edits
+an existing design document surgically. Whole documents must carry
+the required `Context` and `Decisions` sections — enforced on
+merged outputs and durable targets, never on partial deltas.
