@@ -59,10 +59,8 @@ pub(crate) async fn folder_listing(
             },
         }
     }
-    let notes = client
-        .list_notes_typed(Some(folder), &[], None, notebook)
-        .await;
-    let folders = client.list_folders_typed(Some(folder), notebook).await;
+    let notes = client.list_notes(Some(folder), &[], None, notebook).await;
+    let folders = client.list_folders(Some(folder), notebook).await;
     classify_folder_listing(notes, folders)
 }
 
@@ -505,7 +503,7 @@ pub(crate) async fn artifact_has_content(
         crate::structure_layout::ArtifactLayout::Note(note) => {
             let selector = format!("{folder}/{note}.md");
             let content = client
-                .show_note(&selector, notebook)
+                .show_note(nb_api::NoteTarget::selector(&selector), notebook)
                 .await
                 .and_then(|show| show_note_body(&show));
             classify_note_content(content, &selector)
@@ -649,7 +647,10 @@ pub(crate) async fn load_metadata(
     let change_directory = notebook_root.join(folder);
     refuse_mixed_layout(&change_directory)?;
     let show = client
-        .show_note(&format!("{folder}/{META_NOTE}.md"), notebook)
+        .show_note(
+            nb_api::NoteTarget::selector(format!("{folder}/{META_NOTE}.md")),
+            notebook,
+        )
         .await?;
     let content = show_note_body(&show)?;
     Ok(parse_meta_note(&content)?)

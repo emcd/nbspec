@@ -48,7 +48,13 @@ pub async fn display_status(
     if include_contents {
         for note in namespace_notes(&structure, proposal_id)? {
             let selector = format!("{folder}/{note}.md");
-            let body = match client.show_note(&selector, notebook).await {
+            let body = match client
+                .show_note(
+                    nb_api::NoteTarget::selector(selector.clone()),
+                    notebook,
+                )
+                .await
+            {
                 Ok(show) => show_note_source(&show)
                     .unwrap_or_else(|error| format!("(unreadable: {error})")),
                 Err(NbError::NotFound { .. }) => "(missing)".to_string(),
