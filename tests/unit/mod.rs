@@ -1,4 +1,5 @@
 mod archives;
+mod authoring;
 mod changes;
 mod cli;
 mod configuration;

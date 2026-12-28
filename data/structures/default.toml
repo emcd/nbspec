@@ -87,6 +87,12 @@ Storage requirements:
 
 Specifications should be testable - each scenario is a potential
 test case.
+
+Alternatively, author entries with the block-addressed verbs
+(`nbspec add|modify|remove|rename|edit --document <tree-path>
+--unit <exact-name> --body-file <file>`): supply the full
+target-form requirement block and the verb encodes and checks
+the delta entry for you. See documentation/usage/authoring-verbs.md.
 """
 
 [artifacts.storage]
@@ -129,6 +135,13 @@ Standard sections (Context and Decisions are required):
 - **Open Questions**: outstanding unknowns
 
 Focus on architecture and approach, not line-by-line implementation.
+
+Alternatively, author entries with the block-addressed verbs
+(`nbspec add|modify|remove|rename|edit --document <tree-path>
+--unit <exact-name> --body-file <file>`): supply the section in
+target form (`##` title, natural heading levels) and the verb
+encodes the delta form for you. See
+documentation/usage/authoring-verbs.md.
 """
 
 [artifacts.storage]

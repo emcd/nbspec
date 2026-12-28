@@ -21,9 +21,9 @@ use rmcp::{
 
 use crate::mcp::errors::{operation_result, validation_result};
 use crate::mcp::params::{
-    CreateArgs, DisplayArgs, DisplayViewArg, ExportArgs, ImportArgs,
-    MergeArgs, RenderArgs, ReviewArgs, Supplied, SurveyArgs, SurveyViewArg,
-    ValidateArgs, ValidateTargetArg,
+    AuthoringArgs, CreateArgs, DisplayArgs, DisplayViewArg, ExportArgs,
+    ImportArgs, MergeArgs, RenderArgs, ReviewArgs, Supplied, SurveyArgs,
+    SurveyViewArg, ValidateArgs, ValidateTargetArg,
 };
 
 /// Configuration provided when booting the MCP stdio service.
@@ -203,6 +203,168 @@ impl McpServer {
         )
         .await;
         operation_result(output)
+    }
+
+    /// Shared dispatch for the five authoring tools: presence
+    /// semantics first (explicit nulls refuse as untyped,
+    /// required parameters refuse when absent), then the shared
+    /// authoring operation. The per-verb body/to matrix and
+    /// entry-kind rules are enforced by the operation.
+    async fn authoring_tool(
+        &self,
+        verb: crate::operations::AuthoringVerb,
+        args: AuthoringArgs,
+    ) -> Result<CallToolResult, McpError> {
+        let _dispatch = self.context.dispatch.lock().await;
+        let invalid = |message: &str| {
+            Err(crate::operations::OperationError::InvalidArgument(
+                message.to_string(),
+            ))
+        };
+        let required = |value: &Supplied<String>, name: &str| match value {
+            Supplied::Absent => Err(invalid(&format!("{name} is required"))),
+            Supplied::Null => {
+                Err(invalid(&format!("{name} must be a string when supplied")))
+            },
+            Supplied::Value(text) => Ok(text.clone()),
+        };
+        let optional = |value: &Supplied<String>, name: &str| match value {
+            Supplied::Absent => Ok(None),
+            Supplied::Null => {
+                Err(invalid(&format!("{name} must be a string when supplied")))
+            },
+            Supplied::Value(text) => Ok(Some(text.clone())),
+        };
+        let document = match required(&args.document, "document") {
+            Ok(value) => value,
+            Err(error) => return operation_result(error),
+        };
+        let unit = match required(&args.unit, "unit") {
+            Ok(value) => value,
+            Err(error) => return operation_result(error),
+        };
+        let body = match optional(&args.body, "body") {
+            Ok(value) => value,
+            Err(error) => return operation_result(error),
+        };
+        let to = match optional(&args.to, "to") {
+            Ok(value) => value,
+            Err(error) => return operation_result(error),
+        };
+        let output = crate::operations::author(
+            &self.context.client,
+            Some(&self.context.notebook),
+            &args.proposal_id,
+            verb,
+            &document,
+            &unit,
+            body.as_deref(),
+            to.as_deref(),
+        )
+        .await;
+        operation_result(output)
+    }
+
+    /// Adds one differential entry for a unit absent from its
+    /// durable target (CLI: `nbspec add`).
+    #[tool(
+        name = "add",
+        description = "Adds one differential entry to a proposal document. \
+                       Maps to the `nbspec add` CLI verb. document is the \
+                       rendered tree path, unit the exact unit name, and \
+                       body the full target-form unit as a literal string; \
+                       the server encodes the delta form and checks \
+                       existence and coherence before writing. Refuses \
+                       when the unit already exists in the target or \
+                       already has a delta entry."
+    )]
+    async fn add(
+        &self,
+        Parameters(args): Parameters<AuthoringArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        self.authoring_tool(crate::operations::AuthoringVerb::Add, args)
+            .await
+    }
+
+    /// Modifies one unit present in its durable target (CLI:
+    /// `nbspec modify`).
+    #[tool(
+        name = "modify",
+        description = "Adds a MODIFIED differential entry for a unit \
+                       present in its durable target. Maps to the \
+                       `nbspec modify` CLI verb. document/unit address \
+                       the block; body is the full target-form \
+                       replacement unit as a literal string. Refuses \
+                       when the unit is absent from the target or \
+                       already has a delta entry (use edit)."
+    )]
+    async fn modify(
+        &self,
+        Parameters(args): Parameters<AuthoringArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        self.authoring_tool(crate::operations::AuthoringVerb::Modify, args)
+            .await
+    }
+
+    /// Removes one unit present in its durable target (CLI:
+    /// `nbspec remove`).
+    #[tool(
+        name = "remove",
+        description = "Adds a REMOVED differential entry for a unit \
+                       present in its durable target. Maps to the \
+                       `nbspec remove` CLI verb. body is optional \
+                       rationale prose written under the unit header. \
+                       Refuses when the unit is absent from the target \
+                       or already has a delta entry (use edit)."
+    )]
+    async fn remove(
+        &self,
+        Parameters(args): Parameters<AuthoringArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        self.authoring_tool(crate::operations::AuthoringVerb::Remove, args)
+            .await
+    }
+
+    /// Renames one unit present in its durable target (CLI:
+    /// `nbspec rename`).
+    #[tool(
+        name = "rename",
+        description = "Adds a RENAMED differential entry (FROM/TO pair) \
+                       for a unit present in its durable target. Maps \
+                       to the `nbspec rename` CLI verb. unit is the \
+                       current name, to the destination; a body is \
+                       refused. Refuses when the source is absent, the \
+                       destination is occupied or reserved, or either \
+                       name already has a delta entry."
+    )]
+    async fn rename(
+        &self,
+        Parameters(args): Parameters<AuthoringArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        self.authoring_tool(crate::operations::AuthoringVerb::Rename, args)
+            .await
+    }
+
+    /// Replaces the contents of one existing delta entry (CLI:
+    /// `nbspec edit`).
+    #[tool(
+        name = "edit",
+        description = "Replaces the contents of one existing delta entry \
+                       in place, preserving its operation. Maps to the \
+                       `nbspec edit` CLI verb. For added/modified \
+                       entries pass body (target-form); for removed \
+                       entries body is replacement rationale; for \
+                       renamed entries pass to as the new destination \
+                       and no body. Refuses missing or ambiguous \
+                       entries and any result that would strand a \
+                       dependent entry."
+    )]
+    async fn edit(
+        &self,
+        Parameters(args): Parameters<AuthoringArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        self.authoring_tool(crate::operations::AuthoringVerb::Edit, args)
+            .await
     }
 
     /// Displays a proposal through one of three views (CLI:

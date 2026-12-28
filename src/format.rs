@@ -330,7 +330,7 @@ impl StorageFormat for MarkdownSectionFormat {
 /// everything else under the requirement grammar.
 pub fn native_format_for_interpretation(
     interpretation: &str,
-) -> Option<Box<dyn StorageFormat>> {
+) -> Option<Box<dyn StorageFormat + Send>> {
     match interpretation {
         crate::interpretations::DESIGN_INTERPRETATION => {
             Some(Box::new(MarkdownSectionFormat))

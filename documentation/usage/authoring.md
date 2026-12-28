@@ -3,7 +3,12 @@
 Authoring uses ordinary `nb` tooling: edit
 `proposals/<proposal-id>/summary`, add specification notes under
 `proposals/<proposal-id>/specifications/`, and check off work items with
-`nb tasks do`.
+`nb tasks do`. For differential entries, prefer the
+block-addressed authoring verbs (`nbspec add|modify|remove|rename|edit`),
+which encode the delta form and check existence and coherence
+before writing — see [Authoring verbs](authoring-verbs.md).
+Hand-authoring the delta notes described below remains fully
+supported.
 
 Under the shipped default structure, two naming conventions are
 load-bearing. Root artifact notes resolve by full filename, so their

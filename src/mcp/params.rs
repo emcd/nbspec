@@ -32,6 +32,37 @@ pub struct CreateArgs {
     pub title: Option<String>,
 }
 
+/// Arguments shared by the five block-addressed authoring
+/// tools (`add`, `modify`, `remove`, `rename`, `edit`). Presence
+/// is tracked with [`Supplied`] so explicit nulls refuse as
+/// untyped rather than reading as omission; the body is a
+/// literal string on this transport (no file source).
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AuthoringArgs {
+    /// Proposal identifier (notebook folder under `proposals/`).
+    pub proposal_id: String,
+
+    /// Differential document by rendered tree path; required.
+    #[serde(default)]
+    pub document: Supplied<String>,
+
+    /// Primary unit by exact name; required.
+    #[serde(default)]
+    pub unit: Supplied<String>,
+
+    /// Target-form unit body as a literal string. Required for
+    /// `add`/`modify`, optional rationale for `remove`, refused
+    /// for `rename`.
+    #[serde(default)]
+    pub body: Supplied<String>,
+
+    /// Destination unit name for `rename` (and `edit` of a
+    /// renamed entry); refused elsewhere.
+    #[serde(default)]
+    pub to: Supplied<String>,
+}
+
 /// Display view selector for the MCP `display` tool. Mirrors the
 /// CLI `nbspec display` subcommands; omitted means `status`.
 #[derive(

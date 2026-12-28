@@ -28,6 +28,9 @@ use crate::structures::StructureError;
 use crate::validation::{BulkValidationFailure, ValidationFailure};
 use crate::worknotes::WorkNoteError;
 
+pub mod authoring;
+pub mod authoring_support;
+pub mod authoring_text;
 pub mod bindings;
 pub mod context;
 pub mod create;
@@ -41,6 +44,7 @@ pub mod validate;
 
 // Re-export the primary verbs so `crate::operations::create` etc. keep
 // working as before the directory split.
+pub use authoring::{AuthoringVerb, author};
 pub use create::create;
 /// Pre-split library entry point: the status view under its
 /// original name, so existing Rust callers keep compiling.

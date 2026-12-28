@@ -95,6 +95,12 @@ this file is the procedure reference, not the implementation.
 ## CLI surface
 
 - `nbspec create <proposal-id>` — scaffold a notebook change namespace.
+- `nbspec add|modify|remove|rename|edit --document <tree-path>
+  --unit <exact-name>` — block-addressed authoring verbs over
+  differential documents: bodies are target-form, the verb
+  encodes delta form and runs existence/coherence/exact-effect
+  checks before writing through one transaction. See
+  `documentation/usage/authoring-verbs.md`.
 - `nbspec display status [--include-contents] <proposal-id>` — show
   change state and artifacts; `nbspec display instructions
   <proposal-id> <proposal-part-class-id>` — print the authoring

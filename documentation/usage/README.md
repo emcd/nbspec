@@ -15,5 +15,6 @@ releases should work but are not exercised in our test matrix).
 - [Merge](merge.md) — materialize, archive, retire
 - [Import / Export](import-export.md) — OpenSpec filesystem interchange
 - [Authoring](authoring.md) — writing changes in the notebook
+- [Authoring verbs](authoring-verbs.md) — block-addressed add/modify/remove/rename/edit
 - [MCP server](mcp-server.md) — `nbspec serve mcp`
 - [Configuration](configuration.md) — settings, structures, registries, trust

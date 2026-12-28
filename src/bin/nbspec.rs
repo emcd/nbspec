@@ -4,8 +4,8 @@ use std::process::ExitCode;
 
 use clap::Parser;
 use nbspec::cli::{
-    Cli, Command, DisplayView, ServeService, SurveyView, ValidateView,
-    failure_report,
+    AuthoringVerbArgs, Cli, Command, DisplayView, ServeService, SurveyView,
+    ValidateView, failure_report,
 };
 use nbspec::interchange::{self, ExportOptions, ImportOptions};
 use nbspec::mcp::{self, McpConfiguration};
@@ -129,6 +129,44 @@ fn resolve_comment(
     Ok(Some(content))
 }
 
+/// Resolves an authoring body from its CLI source: `--body` is
+/// literal content, `--body-file` reads the named file (or
+/// standard input for `-`). Mutual exclusion is enforced by the
+/// clap grammar; the MCP tools take only the literal string.
+fn resolve_body(
+    args: &AuthoringVerbArgs,
+) -> Result<Option<String>, DispatchError> {
+    let Some(path) = args.body_file.as_deref() else {
+        return Ok(args.body.clone());
+    };
+    let content = if path == "-" {
+        let mut buffer = String::new();
+        match std::io::Read::read_to_string(&mut std::io::stdin(), &mut buffer)
+        {
+            Ok(_) => buffer,
+            Err(error) => {
+                return Err(DispatchError::Service(
+                    anyhow::Error::new(error).context(
+                        "cannot read the authoring body from standard input",
+                    ),
+                ));
+            },
+        }
+    } else {
+        match std::fs::read_to_string(path) {
+            Ok(content) => content,
+            Err(error) => {
+                return Err(DispatchError::Service(
+                    anyhow::Error::new(error).context(format!(
+                        "cannot read the authoring body file {path}"
+                    )),
+                ));
+            },
+        }
+    };
+    Ok(Some(content))
+}
+
 async fn run_change_verb(
     arguments: &Cli,
     command: &Command,
@@ -146,6 +184,76 @@ async fn run_change_verb(
                 notebook,
                 proposal_id,
                 title.as_deref(),
+            )
+            .await
+        },
+        Command::Add { args } => {
+            let body = resolve_body(args)?;
+            operations::author(
+                &client,
+                notebook,
+                &args.proposal_id,
+                operations::AuthoringVerb::Add,
+                &args.document,
+                &args.unit,
+                body.as_deref(),
+                args.to.as_deref(),
+            )
+            .await
+        },
+        Command::Modify { args } => {
+            let body = resolve_body(args)?;
+            operations::author(
+                &client,
+                notebook,
+                &args.proposal_id,
+                operations::AuthoringVerb::Modify,
+                &args.document,
+                &args.unit,
+                body.as_deref(),
+                args.to.as_deref(),
+            )
+            .await
+        },
+        Command::Remove { args } => {
+            let body = resolve_body(args)?;
+            operations::author(
+                &client,
+                notebook,
+                &args.proposal_id,
+                operations::AuthoringVerb::Remove,
+                &args.document,
+                &args.unit,
+                body.as_deref(),
+                args.to.as_deref(),
+            )
+            .await
+        },
+        Command::Rename { args } => {
+            let body = resolve_body(args)?;
+            operations::author(
+                &client,
+                notebook,
+                &args.proposal_id,
+                operations::AuthoringVerb::Rename,
+                &args.document,
+                &args.unit,
+                body.as_deref(),
+                args.to.as_deref(),
+            )
+            .await
+        },
+        Command::Edit { args } => {
+            let body = resolve_body(args)?;
+            operations::author(
+                &client,
+                notebook,
+                &args.proposal_id,
+                operations::AuthoringVerb::Edit,
+                &args.document,
+                &args.unit,
+                body.as_deref(),
+                args.to.as_deref(),
             )
             .await
         },

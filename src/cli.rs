@@ -6,7 +6,7 @@
 //! change verbs are flat verbs operating on a proposal, mirroring the
 //! tool vocabulary the MCP surface exposes.
 
-use clap::{Parser, Subcommand, ValueEnum};
+use clap::{Args, Parser, Subcommand, ValueEnum};
 use std::path::PathBuf;
 
 use crate::operations::OperationError;
@@ -53,6 +53,44 @@ pub enum Command {
         /// Human-readable proposal title.
         #[arg(long)]
         title: Option<String>,
+    },
+
+    /// Adds one differential entry for a unit absent from its
+    /// durable target. The body is the full target-form unit;
+    /// the verb encodes the delta form and checks existence and
+    /// coherence before writing.
+    Add {
+        #[command(flatten)]
+        args: AuthoringVerbArgs,
+    },
+
+    /// Modifies one differential entry for a unit present in its
+    /// durable target, with the full target-form replacement body.
+    Modify {
+        #[command(flatten)]
+        args: AuthoringVerbArgs,
+    },
+
+    /// Removes one unit present in its durable target, recording
+    /// a REMOVED entry with optional rationale prose.
+    Remove {
+        #[command(flatten)]
+        args: AuthoringVerbArgs,
+    },
+
+    /// Renames one unit present in its durable target, recording
+    /// a FROM:/TO: pair; `--to` names the destination.
+    Rename {
+        #[command(flatten)]
+        args: AuthoringVerbArgs,
+    },
+
+    /// Replaces the contents of one existing delta entry in
+    /// place: a target-form body for added/modified/removed
+    /// entries, or `--to` for a renamed entry's destination.
+    Edit {
+        #[command(flatten)]
+        args: AuthoringVerbArgs,
     },
 
     /// Displays a proposal through a required view subcommand:
@@ -226,6 +264,43 @@ pub enum Command {
         #[command(subcommand)]
         service: ServeService,
     },
+}
+
+/// Shared arguments of the block-addressed authoring verbs.
+/// The per-verb body/to matrix is enforced by the operation:
+/// `add`/`modify` require a body, `remove` accepts an optional
+/// rationale body, `rename` requires `--to` and refuses a body,
+/// and `edit` takes a body or `--to` by entry kind.
+#[derive(Debug, Args)]
+pub struct AuthoringVerbArgs {
+    /// Proposal identifier (notebook folder under `proposals/`).
+    #[arg(value_name = "proposal-id")]
+    pub proposal_id: String,
+
+    /// Differential document by rendered tree path (for example
+    /// `specifications/widget.md`).
+    #[arg(long)]
+    pub document: String,
+
+    /// Primary unit by exact name.
+    #[arg(long)]
+    pub unit: String,
+
+    /// Unit body as literal text. Mutually exclusive with
+    /// `--body-file`.
+    #[arg(long, conflicts_with = "body_file")]
+    pub body: Option<String>,
+
+    /// Read the unit body from this file instead (`-` reads
+    /// standard input). CLI-only; the MCP tools take a literal
+    /// body string.
+    #[arg(long = "body-file")]
+    pub body_file: Option<String>,
+
+    /// Destination unit name for `rename` (and for `edit` of a
+    /// renamed entry).
+    #[arg(long)]
+    pub to: Option<String>,
 }
 
 /// Views of `nbspec survey`. Bare `survey` (or the explicit

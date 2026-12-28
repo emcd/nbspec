@@ -1,4 +1,10 @@
 #[cfg(all(unix, feature = "live-nb"))]
+mod authoring_external;
+#[cfg(all(unix, feature = "live-nb"))]
+mod authoring_safety;
+#[cfg(all(unix, feature = "live-nb"))]
+mod authoring_verbs;
+#[cfg(all(unix, feature = "live-nb"))]
 mod complete_diff;
 #[cfg(all(unix, feature = "live-nb"))]
 mod designs_grammar;
