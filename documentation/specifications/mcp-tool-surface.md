@@ -1,14 +1,14 @@
-<!-- nbspec: change=add-designs-grammar notebook=nbspec note=proposals/add-designs-grammar/specifications/mcp_tool_surface.md hash=sha256:7b066a3af77571a240c507aed4fc7fb7e19ffa3a31e53d600f9a1c12b2697117 -->
+<!-- nbspec: change=add-block-addressed-authoring-verbs notebook=nbspec note=proposals/add-block-addressed-authoring-verbs/specifications/mcp_tool_surface.md hash=sha256:7d748c449b1544394954394d580cc971f906147537d7ae65c9d3827e822019d4 -->
 # mcp-tool-surface
 
 ## Requirements
 
 ### Requirement: Tool surface parity with the CLI
-The system SHALL expose one MCP tool per CLI verb: `create`, `display`, `validate`, `render`, `merge`, `review`, `import`, `export`, and `survey`.
+The system SHALL expose one MCP tool per CLI verb: `create`, `display`, `validate`, `render`, `merge`, `review`, `import`, `export`, `survey`, `add`, `modify`, `remove`, `rename`, and `edit`.
 
 #### Scenario: Every CLI verb has a corresponding tool
 - **WHEN** a client lists the server tools
-- **THEN** it sees exactly the nine tools above, named identically to the CLI verbs (for example `create` or `survey`)
+- **THEN** it sees exactly the fourteen tools above, named identically to the CLI verbs (for example `create`, `survey`, or `modify`)
 - **AND** the tool descriptions reference the corresponding CLI verb by name so a human reading tool metadata can map to the CLI
 
 ### Requirement: Entry point is `nbspec serve mcp`
@@ -16,12 +16,12 @@ The system SHALL be launched as a subcommand on the existing `nbspec` binary —
 
 #### Scenario: Operator starts the server from a project checkout
 - **WHEN** an operator runs `nbspec serve mcp` inside a git repository
-- **THEN** the server listens on stdio and serves the nine tools over the MCP protocol
+- **THEN** the server listens on stdio and serves the fourteen tools over the MCP protocol
 - **AND** the inherited `--notebook` flag, when provided, takes precedence over the git-derived notebook name
 
 #### Scenario: Single binary ships the MCP surface
 - **WHEN** a release is published (for example `cargo install nbspec`)
-- **THEN** the resulting binary exposes BOTH the existing CLI verbs (create, display, validate, render, merge, review, import, export, survey) AND the `serve mcp` subcommand on the same on-disk artifact
+- **THEN** the resulting binary exposes BOTH the existing CLI verbs (create, display, validate, render, merge, review, import, export, survey, add, modify, remove, rename, edit) AND the `serve mcp` subcommand on the same on-disk artifact
 - **AND** there is no separately-installed `nbspec-mcp` binary to coordinate
 
 ### Requirement: Parameter parity with the CLI
@@ -117,6 +117,12 @@ parameters per MCP convention).
   sweeps both collections (scope `all`)
 - **AND** `{"change_id": "add-foo"}` alone refuses; the migration
   is `{"target": "proposal", "proposal_id": "add-foo"}`
+
+#### Scenario: Authoring tools accept `document`, `unit`, `body`, and `to` parameters
+- **WHEN** a client calls `modify` with `proposal_id`, `document`, `unit`, and `body`
+- **THEN** the server returns the text and structured payload matching `nbspec modify <proposal-id> --document <tree-path> --unit <exact-name>` with the same body, including the structured `operation` naming the entry written
+- **AND** explicit nulls for `document`, `unit`, `body`, or `to` refuse as untyped rather than reading as omission
+- **AND** no `body_file` parameter is exposed; the body is a literal string on this transport
 
 ### Requirement: Notebook resolution held per server lifetime
 The system SHALL resolve the project notebook once at server
